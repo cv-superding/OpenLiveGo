@@ -1,0 +1,17 @@
+{
+  "id": "game-sts2",
+  "name": "杀戮尖塔 2",
+  "version": "1.0.0",
+  "author": "cv-superding",
+  "description": "读取 STS2-Agent 的只读状态与 SSE，提供牌局解说；附带 Mod 安装/模型配置工具。",
+  "type": "game",
+  "entry": "plugin.py",
+  "game": {
+    "kind": "sts2",
+    "name": "杀戮尖塔 2",
+    "defaultBaseUrl": "http://127.0.0.1:8080",
+    "capabilities": ["mod"],
+    "description": "需要安装 STS2-Agent Mod；只读游戏状态，不操作游戏。"
+  },
+  "tags": ["game", "sts2", "mod"]
+}

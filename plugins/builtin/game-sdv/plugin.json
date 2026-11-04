@@ -1,0 +1,17 @@
+{
+  "id": "game-sdv",
+  "name": "星露谷物语",
+  "version": "1.0.0",
+  "author": "cv-superding",
+  "description": "通过 NagiBridge-Remix 的本地 HTTP 状态做时间、地点、天气等简单播报。",
+  "type": "game",
+  "entry": "plugin.py",
+  "game": {
+    "kind": "sdv",
+    "name": "星露谷物语",
+    "defaultBaseUrl": "http://localhost:7842",
+    "capabilities": [],
+    "description": "需要 NagiBridge-Remix Mod；只轮询 /state，没有 SSE。"
+  },
+  "tags": ["game", "sdv"]
+}

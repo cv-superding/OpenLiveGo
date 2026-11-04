@@ -25,6 +25,7 @@
 
 - `python`：`entry` 指向 Python 文件，由主播程序加载钩子。
 - `persona`：`file` 指向 Markdown，启用后追加到角色卡提示词。
+- `game`：`entry` 指向 Python 文件，入口暴露 `create_game(ctx)`，由核心按 `games.json` 的 `kind` 加载游戏适配器；`game` 段声明 `kind`、名称、默认地址和能力。
 
 ## Python 钩子
 
@@ -47,6 +48,27 @@ def on_speech(text, ctx): ...
 - `ctx.status` / `ctx.memory` 读取当前状态和记忆。
 
 插件抛异常或异步钩子超过 3 秒只会跳过该插件，不影响直播主流程。
+
+## 游戏插件
+
+游戏插件使用 `type: "game"`，并在 `plugin.json` 额外写：
+
+```json
+{
+  "type": "game",
+  "entry": "plugin.py",
+  "game": {
+    "kind": "my-game",
+    "name": "我的游戏",
+    "defaultBaseUrl": "http://127.0.0.1:9000",
+    "capabilities": ["mod"]
+  }
+}
+```
+
+`plugin.py` 暴露 `create_game(ctx)`，返回 `host.game_api.GameAdapter` 子类。核心会调用 `create_topics()` 和 `create_reader(topics)`；有 `mod` 能力时，控制台的 Mod 工具会转发到适配器。
+
+官方游戏插件源码见 [DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)。
 
 ## 远程插件源
 
