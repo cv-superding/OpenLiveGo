@@ -39,6 +39,7 @@ const state = {
   music: null,
   env: null,
   mod: null,
+  modError: '',
   modStatus: null,
   persona: null,
   games: null,
@@ -906,6 +907,7 @@ async function loadConfig(force = false) {
     if (seq !== state.configSeq) return;
     state.env = env && env.ok ? env : null;
     state.mod = mod && mod.ok ? mod : null;
+    state.modError = mod && mod.ok === false ? (mod.message || '') : '';
     state.persona = persona && persona.ok ? persona : null;
     state.games = games && games.ok ? games : null;
     state.runtime = runtime && runtime.ok ? runtime : null;
@@ -1248,8 +1250,12 @@ function renderModFields() {
   box.replaceChildren();
   const mod = state.mod;
   if (!mod) {
-    box.appendChild(el('p', 'note', '读不到 Mod 配置。'));
-    setText('modState', '读取失败');
+    box.appendChild(el('p', 'note', state.modError || '当前游戏插件不提供 Mod 工具。'));
+    setText('modState', state.modError && state.modError.includes('不提供') ? '未提供' : '读取失败');
+    for (const id of ['installMod', 'checkInstallMod']) {
+      const button = $(id);
+      if (button) button.disabled = true;
+    }
     return;
   }
   const endpoint = mod.endpoint || {};
@@ -1380,9 +1386,16 @@ function gameSelect(label, value, kinds) {
   const select = document.createElement('select');
   select.dataset.g = 'kind';
   const entries = Object.entries(kinds || {});
-  if (!entries.length) entries.push(['generic', '通用 HTTP（读 JSON 状态）']);
+  const installed = new Set(entries.map(([key]) => key));
   for (const [key, name] of entries) select.appendChild(new Option(name, key));
-  select.value = value || 'generic';
+  if (value && !installed.has(value)) {
+    select.appendChild(new Option(`未安装游戏插件：${value}（去插件市场安装）`, value));
+  }
+  if (!entries.length && !value) {
+    select.appendChild(new Option('未安装游戏插件（去插件市场安装）', ''));
+  }
+  select.value = value || (entries[0] && entries[0][0]) || '';
+  if (!entries.length) select.disabled = true;
   wrap.appendChild(select);
   return wrap;
 }
@@ -1646,10 +1659,11 @@ async function saveGames() {
 function addGame() {
   if (!state.games) state.games = { active: '', games: [], kinds: {} };
   const current = state.games.games && state.games.games.length ? readGamesFromDom() : { active: '', games: [] };
+  const firstKind = Object.keys((state.games && state.games.kinds) || {})[0] || '';
   current.games.push({
     id: `game${Date.now().toString(36)}`,
     name: '新游戏',
-    kind: 'generic',
+    kind: firstKind,
     baseUrl: '',
     note: '',
     enabled: true,

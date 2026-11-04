@@ -61,6 +61,19 @@ except Exception:  # 项目代码缺失时插件页显示错误，不影响其�
 # 开一个黑窗口，一闪就关。控制台页每 3 秒查一次 OBS 进程，于是黑窗不停闪。
 # 所有「只取输出」的调用都必须带上这个标志。
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+def sts2_plugin_enabled() -> bool:
+    if plugin_market is None:
+        return False
+    try:
+        for item in plugin_market.enabled_plugins():
+            meta = item.get('manifest', {}).get('game') or {}
+            if meta.get('kind') == 'sts2':
+                return True
+    except Exception:
+        return False
+    return False
+
+
 GAME_CANDIDATES = [
     BASE / 'Slay the Spire 2',
     Path(r'C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2'),
@@ -275,10 +288,12 @@ class Api:
             else:
                 items['packages'] = {'ok': False, 'text': '虚拟环境还没建'}
 
-            game = find_game()
-            items['game'] = {'ok': bool(game), 'text': str(game) if game else '没找到游戏目录'}
+            mod_plugin = sts2_plugin_enabled()
+            game = find_game() if mod_plugin else None
+            if mod_plugin:
+                items['game'] = {'ok': bool(game), 'text': str(game) if game else '没找到游戏目录'}
 
-            if game:
+            if mod_plugin and game:
                 mods = game / 'mods'
                 dll = mods / 'STS2AIAgent.dll'
                 manifest = mods / 'mod_id.json'
@@ -298,7 +313,7 @@ class Api:
                     items['mod'] = {'ok': False, 'text': f'{version} · 有更新'}
                 if dll.is_file() and any(not (mods / n).is_file() for n in STATIC_FILES):
                     items['mod'] = {'ok': False, 'text': items['mod']['text'] + ' · 缺清单文件'}
-            else:
+            elif mod_plugin:
                 items['mod'] = {'ok': False, 'text': '找不到游戏'}
 
             alive = host_alive()
@@ -1071,7 +1086,7 @@ class Api:
 def main():
     api = Api()
     window = webview.create_window(
-        '大肥鱼直播助手',
+        'DaFeiYu-Live · 大肥鱼直播助手',
         url=(ui_dir() / 'index.html').as_uri(),
         js_api=api,
         width=1180,

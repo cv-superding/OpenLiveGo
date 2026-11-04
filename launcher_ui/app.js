@@ -80,8 +80,15 @@ function renderCheck(d) {
     const item = d.items[key];
     if (item) setRow(key, item.ok ? 'ok' : 'bad', item.text);
   }
+  // 游戏/Mod 是 game-sts2 插件提供的工具；没启用插件时整块隐藏，避免误导。
+  for (const key of ['game', 'mod']) {
+    const card = document.querySelector(`.card[data-key="${key}"]`);
+    if (card) card.hidden = !d.items[key];
+  }
+  const gamePath = document.querySelector('.path[data-kind="game"]');
+  if (gamePath) gamePath.hidden = !d.items.game;
 
-  state.modOk = Boolean(d.items.mod?.ok);
+  state.modOk = d.items.mod ? Boolean(d.items.mod.ok) : true;
   state.hostAlive = Boolean(d.items.host?.ok);
   const depsButton = $('btnInstallDeps');
   if (depsButton) {
@@ -476,15 +483,23 @@ function bindAvatarPicker() {
 /* ---------- 游戏配置 ---------- */
 
 let gamesCache = null;
+let gamesKindMeta = {};
 let gamesLoading = false;
 let gamesLoadSeq = 0;
 
 function gameCardHtml(g, kinds, isActive) {
   const entries = Object.entries(kinds || {});
-  if (!entries.length) entries.push(['generic', '通用 HTTP（读 JSON 状态）']);
-  const opts = entries
+  const installed = new Set(entries.map(([k]) => k));
+  let opts = entries
     .map(([k, label]) => `<option value="${esc(k)}"${k === g.kind ? ' selected' : ''}>${esc(label)}</option>`)
     .join('');
+  if (g.kind && !installed.has(g.kind)) {
+    opts += `<option value="${esc(g.kind)}" selected>未安装游戏插件：${esc(g.kind)}（去插件市场安装）</option>`;
+  }
+  if (!entries.length && !g.kind) {
+    opts = '<option value="">未安装游戏插件（去插件市场安装）</option>';
+  }
+  const disabled = entries.length ? '' : ' disabled';
   return `<div class="game-card${isActive ? ' is-active' : ''}" data-id="${esc(g.id)}">
     <div class="game-top">
       <span class="game-badge" data-kind="${esc(g.kind)}">${isActive ? '当前' : '备用'}</span>
@@ -493,7 +508,7 @@ function gameCardHtml(g, kinds, isActive) {
       <button type="button" class="ghost-btn" data-g-del>删除</button>
     </div>
     <div class="game-fields">
-      <label>适配器<select data-g="kind">${opts}</select></label>
+      <label>适配器<select data-g="kind"${disabled}>${opts}</select></label>
       <label>数据地址<input data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="http://127.0.0.1:8080"></label>
       <label class="game-note">备注<input data-g="note" value="${esc(g.note || '')}" placeholder="比如：需要先装对应 Mod"></label>
     </div>
@@ -505,7 +520,10 @@ function renderGames(data) {
   if (!body) return;
   const games = (data && data.games) || [];
   const kinds = (data && data.kinds) || {};
-  body.innerHTML = games.map((g) => gameCardHtml(g, kinds, g.id === data.active)).join('');
+  gamesKindMeta = (data && data.gameKinds) || {};
+  const empty = !Object.keys(kinds).length
+    ? '<p class="empty-note">还没有安装游戏插件。先在「插件市场」安装游戏插件并重启主播程序。</p>' : '';
+  body.innerHTML = empty + games.map((g) => gameCardHtml(g, kinds, g.id === data.active)).join('');
   bindGameCards();
 }
 
@@ -523,16 +541,10 @@ function readGamesFromDom() {
   // 保存时可能把 kind 写回空字符串。
   const result = { active: activeCard ? activeCard.dataset.id : (games[0] && games[0].id), games };
   if (gamesCache && gamesCache.kinds) result.kinds = gamesCache.kinds;
+  if (gamesCache && gamesCache.gameKinds) result.gameKinds = gamesCache.gameKinds;
   return result;
 }
 
-/* 每种适配器的默认地址。星露谷必须是 localhost —— 模组的 HttpListener
-   只注册了 localhost 前缀，写 127.0.0.1 会被系统直接 400 拒掉。 */
-const GAME_DEFAULT_URL = {
-  sts2: 'http://127.0.0.1:8080',
-  sdv: 'http://localhost:7842',
-  generic: '',
-};
 
 function bindGameCards() {
   document.querySelectorAll('[data-g-active]').forEach((btn) => {
@@ -552,7 +564,7 @@ function bindGameCards() {
       const card = sel.closest('.game-card');
       if (!card) return;
       const urlInput = card.querySelector('[data-g="baseUrl"]');
-      const fallback = GAME_DEFAULT_URL[sel.value] || '';
+      const fallback = (gamesKindMeta[sel.value] && gamesKindMeta[sel.value].defaultBaseUrl) || '';
       if (urlInput && fallback && !urlInput.value.trim()) urlInput.value = fallback;
     });
   });
@@ -622,10 +634,11 @@ async function saveGames() {
 
 function addGame() {
   const data = readGamesFromDom();
+  const firstKind = Object.keys((gamesCache && gamesCache.kinds) || {})[0] || '';
   data.games.push({
     id: `game${Date.now().toString(36)}`,
     name: '新游戏',
-    kind: 'generic',
+    kind: firstKind,
     baseUrl: '',
     note: '',
     enabled: true,
@@ -2190,7 +2203,7 @@ let pluginRemote = '';
 let pluginBusy = false;
 
 function pluginTypeName(type) {
-  return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type;
+  return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type === 'game' ? '游戏' : type;
 }
 
 function pluginSourceName(item) {
