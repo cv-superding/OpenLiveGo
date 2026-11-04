@@ -119,7 +119,9 @@ function renderCheck(d) {
   const gamePath = document.querySelector('.path[data-kind="game"]');
   if (gamePath) gamePath.hidden = !d.items.game;
 
-  state.modOk = d.items.mod ? Boolean(d.items.mod.ok) : true;
+  // 环境页不再展示 STS2 专用卡片；Mod 工具在控制台的游戏页里。
+  state.modOk = document.querySelector('.card[data-key="mod"]')
+    ? Boolean(d.items.mod?.ok) : true;
   state.hostAlive = Boolean(d.items.host?.ok);
   const envReady = Boolean(d.items.python?.ok && d.items.packages?.ok
     && (!d.items.config || d.items.config.ok));
