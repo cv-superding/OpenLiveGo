@@ -41,6 +41,37 @@ function appendLog(text, tone) {
 
 let progressHideTimer = 0;
 
+const SETUP_STEPS = {
+  venv: '虚拟环境', deps: 'Python 依赖', plugin: '扩展插件',
+  external: '外部程序', config: '密钥配置',
+};
+
+function setSetupStep(key, state, detail = '') {
+  const node = document.querySelector(`.setup-step[data-step="${key}"]`);
+  if (!node) return;
+  node.dataset.state = state || 'pending';
+  const text = node.querySelector('em');
+  if (text) text.textContent = detail || ({ pending: '待检查', running: '进行中', done: '已完成', warn: '需注意', skip: '可选', failed: '失败' }[state] || '待检查');
+}
+
+function resetSetupSteps() {
+  for (const key of Object.keys(SETUP_STEPS)) setSetupStep(key, 'pending', key === 'plugin' ? '可选' : '待检查');
+}
+
+function renderSetupStepsFromCheck(d) {
+  const items = d.items || {};
+  setSetupStep('venv', items.python?.ok ? 'done' : 'warn', items.python?.ok ? '已就绪' : '缺少 .venv');
+  setSetupStep('deps', items.packages?.ok ? 'done' : 'warn', items.packages?.ok ? '已安装' : (items.packages?.text || '未安装'));
+  if (items.plugin) {
+    setSetupStep('plugin', items.plugin.ok ? 'done' : 'skip',
+      items.plugin.ok ? '已启用' : '未安装（可选）');
+  } else {
+    setSetupStep('plugin', 'skip', '可选');
+  }
+  setSetupStep('external', items.obs?.ok ? 'done' : 'warn', items.obs?.ok ? '已找到 OBS' : '未找到 OBS');
+  setSetupStep('config', items.config?.ok ? 'done' : 'warn', items.config?.ok ? '已配置' : (items.config?.text || '缺少 .env'));
+}
+
 function setProgress(pct, text) {
   clearTimeout(progressHideTimer);
   const bars = [['progressWrap', 'progressFill', 'progressText'],
@@ -91,7 +122,8 @@ function renderCheck(d) {
   state.modOk = d.items.mod ? Boolean(d.items.mod.ok) : true;
   state.hostAlive = Boolean(d.items.host?.ok);
   const envReady = Boolean(d.items.python?.ok && d.items.packages?.ok
-    && (!d.items.plugin || d.items.plugin.ok) && (!d.items.config || d.items.config.ok));
+    && (!d.items.config || d.items.config.ok));
+  renderSetupStepsFromCheck(d);
   const hero = $('envSetup');
   if (hero) {
     hero.classList.toggle('is-ready', envReady);
@@ -1485,8 +1517,9 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnInstallDeps', 'btnMakeObs', 'btnOpenObs', 'btnLoginBili',
-                    'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
+  for (const id of ['btnSetupAll', 'setupWithGame', 'btnInstallDeps', 'btnMakeObs', 'btnOpenObs',
+                    'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork', 'btnTestNetwork',
+                    'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
     const button = $(id);
     if (button) button.disabled = busy;
   }
@@ -1568,10 +1601,12 @@ async function setupAll() {
   const button = $('btnSetupAll');
   const label = button ? button.querySelector('.btn-label') : null;
   if (button) button.classList.add('is-loading');
+  resetSetupSteps();
   setProgress(1, '检查运行环境…');
-  appendLog('开始一键配齐环境：虚拟环境 → 依赖 → 游戏插件', '');
+  appendLog('开始一键配齐环境：虚拟环境 → 依赖 → 可选游戏插件', '');
   try {
-    const result = await api.setup_environment();
+    const installGame = Boolean(!$('setupWithGame') || $('setupWithGame').checked);
+    const result = await api.setup_environment(installGame);
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     for (const warning of result.warnings || []) appendLog(`提示：${warning}`, 'warn');
     if (result.ok) {
@@ -2732,6 +2767,7 @@ window.addEventListener('pywebviewready', () => {
 
 /* 下面三个由 Python 用 evaluate_js 调用 */
 window.setProgress = setProgress;
+window.setSetupStep = setSetupStep;
 window.appendLog = appendLog;
 window.applyCheck = renderCheck;
 window.switchTab = switchTab;   // 便于用 URL hash 直接定位到某个页签

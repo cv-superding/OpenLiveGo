@@ -68,12 +68,15 @@
           <div class="env-setup-copy">
             <span class="env-setup-kicker">FIRST RUN</span>
             <h2>一键配齐运行环境</h2>
-            <p>自动创建虚拟环境、安装 Python 依赖，并安装当前选中的游戏插件；已有项目会跳过，不会重复下载。</p>
-            <div class="env-setup-steps">
-              <span><i></i>虚拟环境</span>
-              <span><i></i>依赖包</span>
-              <span><i></i>游戏插件</span>
+            <p>自动创建虚拟环境、安装依赖，并按需安装当前游戏插件；不播游戏可以取消勾选。</p>
+            <div class="env-setup-steps" id="setupSteps">
+              <span class="setup-step" data-step="venv" data-state="pending"><i></i><b>虚拟环境</b><em>待检查</em></span>
+              <span class="setup-step" data-step="deps" data-state="pending"><i></i><b>Python 依赖</b><em>待检查</em></span>
+              <span class="setup-step" data-step="plugin" data-state="skip"><i></i><b>扩展插件</b><em>可选</em></span>
+              <span class="setup-step" data-step="external" data-state="pending"><i></i><b>外部程序</b><em>待检查</em></span>
+              <span class="setup-step" data-step="config" data-state="pending"><i></i><b>密钥配置</b><em>待检查</em></span>
             </div>
+            <label class="env-setup-option"><input id="setupWithGame" type="checkbox" checked> 顺带安装当前游戏插件（不播游戏可取消）</label>
           </div>
           <button class="btn btn-primary env-setup-btn" id="btnSetupAll" type="button">
             <span class="btn-label">一键配齐环境</span>
@@ -96,19 +99,19 @@
             <span class="card-name">依赖包</span>
             <span class="card-value">—</span>
           </div>
-          <div class="card" data-key="game">
+          <div class="card" data-key="game" hidden>
             <span class="card-dot"></span>
             <span class="card-name">游戏目录</span>
             <span class="card-value">—</span>
           </div>
-          <div class="card" data-key="mod">
+          <div class="card" data-key="mod" hidden>
             <span class="card-dot"></span>
             <span class="card-name">Mod 版本</span>
             <span class="card-value">—</span>
           </div>
           <div class="card" data-key="plugin">
             <span class="card-dot"></span>
-            <span class="card-name">游戏插件</span>
+            <span class="card-name">扩展插件</span>
             <span class="card-value">—</span>
           </div>
           <div class="card" data-key="config">
@@ -125,7 +128,7 @@
 
         <h2 class="block-title">外部程序</h2>
         <div class="paths" id="pathList">
-          <div class="path" data-kind="game">
+          <div class="path" data-kind="game" hidden>
             <span class="card-dot"></span>
             <div class="path-body">
               <span class="path-name">游戏</span>

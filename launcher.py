@@ -296,7 +296,7 @@ class Api:
                 return f'已启用：{enabled[0]}', True
             if installed:
                 return f'未启用：{installed[0]}', False
-            return '未安装插件', False
+            return '未安装（可选）', False
         except Exception:
             return '读取插件状态失败', False
 
@@ -351,6 +351,13 @@ class Api:
             # 当前 games.json 选中的游戏是否有已启用的插件。启动器和主播程序共用同一份插件目录。
             plugin_text, plugin_ok = self._game_plugin_status()
             items['plugin'] = {'ok': plugin_ok, 'text': plugin_text}
+
+            try:
+                obs_hit = launcher_paths.detect('obs')
+                items['obs'] = {'ok': bool(obs_hit.get('ok')),
+                                'text': obs_hit.get('path') if obs_hit.get('ok') else '未找到'}
+            except Exception:
+                items['obs'] = {'ok': False, 'text': '检测失败'}
 
             # 只检查配置项是否存在，不读取/回显任何密钥值。
             env_path = PROJECT / '.env'
@@ -800,7 +807,7 @@ class Api:
         self._log('依赖安装完成', 'ok')
         return {'ok': True, 'message': '依赖安装完成'}
 
-    def setup_environment(self) -> dict:
+    def setup_environment(self, install_game: bool = True) -> dict:
         """一键配齐运行环境：虚拟环境 + Python 依赖 + 当前游戏插件。"""
         with _state['lock']:
             if _state['busy']:
@@ -809,24 +816,46 @@ class Api:
         try:
             if host_alive():
                 return {'ok': False, 'message': '先停止主播程序，再配环境'}
+            for key in ('venv', 'deps', 'plugin', 'external', 'config'):
+                self._push('setSetupStep', key, 'pending', '待检查')
+            self._push('setSetupStep', 'venv', 'running', '创建/检查中')
             self._push('setProgress', 2, '检查 Python 环境…')
             deps = self._install_dependencies(start=5, end=64)
             if not deps.get('ok'):
+                self._push('setSetupStep', 'venv', 'failed', '失败')
+                self._push('setSetupStep', 'deps', 'failed', '失败')
                 return deps
-            self._push('setProgress', 68, '准备当前游戏插件…')
-            plugin = self._install_current_game_plugin()
+            self._push('setSetupStep', 'venv', 'done', '已就绪')
+            self._push('setSetupStep', 'deps', 'done', '已就绪')
+            if install_game:
+                self._push('setSetupStep', 'plugin', 'running', '检查当前游戏插件')
+                self._push('setProgress', 68, '准备当前游戏插件…')
+                plugin = self._install_current_game_plugin()
+            else:
+                plugin = {'message': '已跳过游戏插件', 'warning': ''}
+            plugin_state = ('done' if not plugin.get('warning') else 'warn') if install_game else 'skip'
+            self._push('setSetupStep', 'plugin', plugin_state,
+                       '已就绪' if plugin_state == 'done' else ('需安装（可选）' if plugin_state == 'warn' else '已跳过（可选）'))
+            self._push('setSetupStep', 'external', 'running', '检查 OBS/游戏目录')
             self._push('setProgress', 88, '检查外部程序…')
             warnings = []
             if plugin.get('warning'):
                 warnings.append(plugin['warning'])
             try:
                 paths = launcher_paths.detect_all().get('items') or {}
-                if not (paths.get('obs') or {}).get('ok'):
+                obs_ok = bool((paths.get('obs') or {}).get('ok'))
+                if not obs_ok:
                     warnings.append('没找到 OBS Studio，稍后在环境页选择安装目录')
+                self._push('setSetupStep', 'external', 'done' if obs_ok else 'warn',
+                           '已找到 OBS' if obs_ok else '未找到 OBS')
             except Exception:
                 warnings.append('外部程序检测失败，请稍后重新检查')
-            if not (PROJECT / '.env').is_file():
+                self._push('setSetupStep', 'external', 'warn', '检测失败')
+            env_ok = (PROJECT / '.env').is_file()
+            if not env_ok:
                 warnings.append('还没有 .env，密钥和直播间号需要按说明填写')
+            self._push('setSetupStep', 'config', 'done' if env_ok else 'warn',
+                       '已就绪' if env_ok else '缺少 .env')
             self._push('setProgress', 100, '环境已配齐')
             self._log('一键配齐环境完成', 'ok')
             message = '环境已配齐：Python 依赖和当前游戏插件已就绪'
