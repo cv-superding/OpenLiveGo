@@ -32,6 +32,8 @@ _backup/
 # 构建产物
 build-launcher/
 dist-launcher/
+build/
+dist/
 *.spec.bak
 
 # ===== Python =====

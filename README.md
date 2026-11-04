@@ -44,11 +44,15 @@
 
 ### 方式一：图形启动器
 
-双击 `大肥鱼直播助手.exe`（或用源码跑）：
+双击根目录最新打包的 `DaFeiYu-Live.exe`。
+
+源码运行时双击 `启动大肥鱼直播助手.bat`（会优先选择能正常加载 pywebview 的 Python 3.13）；也可以手动运行：
 
 ```bat
-python launcher.py
+py -3.13 launcher.py
 ```
+
+> 不要用 Anaconda 的 `python launcher.py`：它的 `pythonnet/clr_loader` 可能损坏，会报 `module 'clr_loader' has no attribute 'Runtime'`。
 
 左边环境自检（Python / 依赖 / 游戏目录 / Mod 版本 / 主播程序），右边内嵌控制台。
 环境页可以安装/修复依赖（带进度条和实时日志）、设置代理模式与端口、生成 OBS 场景、
@@ -63,7 +67,8 @@ python launcher.py
 插件格式和远程源写法见 [plugins/README.md](plugins/README.md)。缺什么点一下装，Mod 有更新会提示。
 
 > 启动器**刻意不打包项目代码**：运行时按 exe 所在目录找同级的 `dafeiyu-vtuber`，
-> 所以改完 Python 代码不用重新打包。要自己出 exe 用 `大肥鱼直播助手.spec`（PyInstaller）。
+> 所以改完 Python 代码不用重新打包。要自己出 exe 用 `DaFeiYu-Live.spec`（PyInstaller）：
+`py -3.13 -m PyInstaller DaFeiYu-Live.spec`。
 
 ### 方式二：命令行
 
