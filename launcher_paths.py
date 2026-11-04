@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -103,12 +105,349 @@ def load_config() -> dict:
         return {}
 
 
-def save_config(data: dict) -> None:
+def save_config(data: dict) -> bool:
     try:
-        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+        tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + '.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG_PATH)
+        return True
     except OSError:
-        pass
+        return False
+
+
+# ---------- 运行设置（服务端口 / 代理） ----------
+
+DEFAULT_SERVER = {'host': '127.0.0.1', 'port': 8765}
+DEFAULT_NETWORK = {
+    'mode': 'system',
+    'host': '127.0.0.1',
+    'port': 7897,
+    'no_proxy': '127.0.0.1,localhost,::1',
+}
+NETWORK_MODES = ('system', 'proxy', 'direct')
+PROXY_KEYS = ('http_proxy', 'https_proxy', 'all_proxy',
+              'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')
+HOST_RE = re.compile(r'^[A-Za-z0-9.\-]{1,120}$')
+
+
+def _clean_runtime_server(value) -> dict:
+    raw = value if isinstance(value, dict) else {}
+    try:
+        port = int(raw.get('port', DEFAULT_SERVER['port']))
+    except (TypeError, ValueError):
+        port = DEFAULT_SERVER['port']
+    if not 1024 <= port <= 65535:
+        port = DEFAULT_SERVER['port']
+    return {'host': '127.0.0.1', 'port': port}
+
+
+def _clean_runtime_network(value) -> dict:
+    raw = value if isinstance(value, dict) else {}
+    mode = str(raw.get('mode') or 'system').strip().lower()
+    if mode not in NETWORK_MODES:
+        mode = 'system'
+    host = str(raw.get('host') or DEFAULT_NETWORK['host']).strip()
+    if not HOST_RE.match(host):
+        host = DEFAULT_NETWORK['host']
+    try:
+        port = int(raw.get('port', DEFAULT_NETWORK['port']))
+    except (TypeError, ValueError):
+        port = DEFAULT_NETWORK['port']
+    if not 1 <= port <= 65535:
+        port = DEFAULT_NETWORK['port']
+    no_proxy = str(raw.get('no_proxy') or DEFAULT_NETWORK['no_proxy']).strip()
+    if len(no_proxy) > 500:
+        no_proxy = DEFAULT_NETWORK['no_proxy']
+    return {'mode': mode, 'host': host, 'port': port, 'no_proxy': no_proxy}
+
+
+DEFAULT_CANVAS = {'width': 1920, 'height': 1080}
+PRESET_CANVAS = {'portrait': {'width': 1080, 'height': 1920}}
+PRESET_LAYOUTS = {
+    'portrait': {
+        'game': {'left': 24, 'top': 270, 'width': 1032, 'height': 581},
+        'danmaku': {'left': 590, 'top': 870, 'width': 466, 'height': 750},
+        'components': {
+            'status': {'left': 24, 'top': 24, 'width': 520, 'height': 220},
+            'subtitle': {'left': 24, 'top': 1750, 'width': 1032, 'height': 140},
+            'avatar': {'left': 0, 'top': 860, 'width': 540, 'height': 870},
+            'music': {'left': 568, 'top': 24, 'width': 488, 'height': 220},
+        },
+    },
+}
+DEFAULT_COMPONENTS = {
+    'status': {'left': 24, 'top': 24, 'width': 408, 'height': 258},
+    'subtitle': {'left': 456, 'top': 856, 'width': 1040, 'height': 200},
+    'avatar': {'left': 1390, 'top': 370, 'width': 600, 'height': 720},
+    'music': {'left': 660, 'top': 24, 'width': 600, 'height': 220},
+}
+DEFAULT_OBS = {
+    'preset': 'standard',
+    'canvas': dict(DEFAULT_CANVAS),
+    'game': {'left': 456, 'top': 24, 'width': 1440, 'height': 810},
+    'danmaku': {'left': 24, 'top': 300, 'width': 408, 'height': 756},
+    'components': {name: dict(rect) for name, rect in DEFAULT_COMPONENTS.items()},
+    'delay': 0,
+    'sources': {'stage': True, 'status': True, 'danmaku': True, 'subtitle': True,
+                'avatar': True, 'music': True},
+}
+OBS_SOURCES = ('stage', 'status', 'danmaku', 'subtitle', 'avatar', 'music')
+OBS_COMPONENTS = ('status', 'subtitle', 'avatar', 'music')
+CANVAS_W, CANVAS_H = 1920, 1080
+
+
+def _clean_obs_canvas(value, preset: str = '') -> dict:
+    base = PRESET_CANVAS.get(preset, DEFAULT_CANVAS)
+    raw = value if isinstance(value, dict) else base
+    result = {}
+    for key in ('width', 'height'):
+        fallback = base[key]
+        try:
+            number = int(raw.get(key, fallback))
+        except (TypeError, ValueError):
+            number = fallback
+        result[key] = max(320, min(3840, number))
+    return result
+
+
+def _clean_obs_rect(value, fallback, canvas: dict) -> dict:
+    raw = value if isinstance(value, dict) else {}
+    result = {}
+    for key in ('left', 'top', 'width', 'height'):
+        try:
+            number = int(raw.get(key, fallback[key]))
+        except (TypeError, ValueError):
+            number = fallback[key]
+        limit = canvas['width'] if key in ('left', 'width') else canvas['height']
+        result[key] = max(0, min(limit, number))
+    result['width'] = max(1, result['width'])
+    result['height'] = max(1, result['height'])
+    return result
+
+
+def _auto_obs_components(canvas: dict, game: dict, danmaku: dict) -> dict:
+    width, height = canvas['width'], canvas['height']
+    status_top = 24
+    status = {
+        'left': danmaku['left'], 'top': status_top, 'width': danmaku['width'],
+        'height': max(120, danmaku['top'] - status_top - 18),
+    }
+    subtitle_top = min(game['top'] + game['height'] + 22, height - 190)
+    subtitle = {
+        'left': game['left'], 'top': subtitle_top,
+        'width': max(480, game['width'] - 400),
+        'height': max(110, height - 24 - subtitle_top),
+    }
+    if width > height:
+        scale = width / 1920
+        avatar = {
+            'left': round(1390 * scale), 'top': round(370 * scale),
+            'width': round(600 * scale), 'height': round(720 * scale),
+        }
+        music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}
+    else:
+        avatar = {'left': round(width * 0.02), 'top': round(height * 0.43),
+                  'width': round(width * 0.56), 'height': round(height * 0.47)}
+        music = {'left': status['left'] + status['width'] + 24, 'top': 24,
+                 'width': max(1, width - (status['left'] + status['width'] + 48)),
+                 'height': 220}
+    return {'status': status, 'subtitle': subtitle, 'avatar': avatar,
+            'music': music}
+
+
+def _clean_obs(value) -> dict:
+    raw = value if isinstance(value, dict) else {}
+    preset = str(raw.get('preset') or DEFAULT_OBS['preset'])[:40]
+    preset_layout = PRESET_LAYOUTS.get(preset) or {}
+    canvas = _clean_obs_canvas(raw.get('canvas'), preset)
+    game = _clean_obs_rect(raw.get('game'), preset_layout.get('game', DEFAULT_OBS['game']), canvas)
+    danmaku = _clean_obs_rect(raw.get('danmaku'), preset_layout.get('danmaku', DEFAULT_OBS['danmaku']), canvas)
+    fallback = preset_layout.get('components') or _auto_obs_components(canvas, game, danmaku)
+    raw_components = raw.get('components') if isinstance(raw.get('components'), dict) else {}
+    components = {
+        name: _clean_obs_rect(raw_components.get(name), fallback[name], canvas)
+        for name in OBS_COMPONENTS
+    }
+    sources = raw.get('sources') if isinstance(raw.get('sources'), dict) else {}
+    try:
+        delay = float(raw.get('delay', 0))
+    except (TypeError, ValueError):
+        delay = 0
+    return {
+        'preset': preset,
+        'canvas': canvas,
+        'game': game,
+        'danmaku': danmaku,
+        'components': components,
+        'delay': max(0.0, min(30.0, delay)),
+        'sources': {name: bool(sources.get(name, DEFAULT_OBS['sources'][name])) for name in OBS_SOURCES},
+    }
+
+
+def _config_yaml_port() -> int:
+    try:
+        text = (BASE / 'dafeiyu-vtuber' / 'config.yaml').read_text(encoding='utf-8')
+    except OSError:
+        return DEFAULT_SERVER['port']
+    in_server = False
+    for line in text.splitlines():
+        if re.match(r'^server:\s*(#.*)?$', line):
+            in_server = True
+            continue
+        if not in_server:
+            continue
+        match = re.match(r'^\s+port:\s*(\d+)', line)
+        if match:
+            return int(match.group(1))
+        if line.strip() and not line.startswith((' ', '	')):
+            break
+    return DEFAULT_SERVER['port']
+
+
+def _config_yaml_proxy_mode() -> str:
+    try:
+        text = (BASE / 'dafeiyu-vtuber' / 'config.yaml').read_text(encoding='utf-8')
+    except OSError:
+        return 'system'
+    in_network = False
+    for line in text.splitlines():
+        if re.match(r'^network:\s*(#.*)?$', line):
+            in_network = True
+            continue
+        if not in_network:
+            continue
+        match = re.match(r'^\s+use_system_proxy:\s*(true|false)', line, re.I)
+        if match:
+            return 'system' if match.group(1).lower() == 'true' else 'direct'
+        if line.strip() and not line.startswith((' ', '	')):
+            break
+    return 'system'
+
+
+def runtime_settings(cfg: dict | None = None) -> dict:
+    """界面用：显式写过的段优先，否则回落到 config.yaml，再否则默认值。"""
+    data = cfg if cfg is not None else load_config()
+    server_raw = data.get('server') if isinstance(data.get('server'), dict) else None
+    if server_raw:
+        server = _clean_runtime_server(server_raw)
+    else:
+        server = {'host': '127.0.0.1', 'port': _config_yaml_port()}
+    network_raw = data.get('network') if isinstance(data.get('network'), dict) else None
+    if network_raw:
+        network = _clean_runtime_network(network_raw)
+    else:
+        network = {**DEFAULT_NETWORK, 'mode': _config_yaml_proxy_mode()}
+    return {
+        'server': server,
+        'network': network,
+        'obs': obs_settings(data),
+    }
+
+
+def _config_overlay() -> dict:
+    """轻量解析 config.yaml 的 overlay 段；启动器不依赖 PyYAML。"""
+    try:
+        text = (BASE / 'dafeiyu-vtuber' / 'config.yaml').read_text(encoding='utf-8')
+    except OSError:
+        return {}
+    in_overlay = False
+    section = ''
+    game, danmaku = {}, {}
+    delay = 0
+    for line in text.splitlines():
+        if re.match(r'^overlay:\s*(#.*)?$', line):
+            in_overlay = True
+            continue
+        if not in_overlay:
+            continue
+        if line.strip() and not line.startswith((' ', '	')):
+            break
+        match = re.match(r'^\s+(game|danmaku):\s*(#.*)?$', line)
+        if match:
+            section = match.group(1)
+            continue
+        match = re.match(r'^\s+game_delay_seconds:\s*([\d.]+)', line)
+        if match:
+            try:
+                delay = float(match.group(1))
+            except ValueError:
+                delay = 0
+            continue
+        match = re.match(r'^\s{4}(left|top|width|height):\s*(\d+)', line)
+        if match and section:
+            (game if section == 'game' else danmaku)[match.group(1)] = int(match.group(2))
+    if not game and not danmaku:
+        return {}
+    return {'game': game, 'danmaku': danmaku, 'delay': delay}
+
+
+def obs_settings(cfg: dict | None = None) -> dict:
+    raw = cfg if cfg is not None else load_config()
+    if isinstance(raw.get('obs'), dict):
+        return _clean_obs(raw['obs'])
+    overlay = _config_overlay()
+    if not overlay:
+        return _clean_obs(DEFAULT_OBS)
+    return _clean_obs({
+        'preset': 'custom',
+        'game': overlay.get('game') or DEFAULT_OBS['game'],
+        'danmaku': overlay.get('danmaku') or DEFAULT_OBS['danmaku'],
+        'delay': overlay.get('delay', 0),
+        'sources': DEFAULT_OBS['sources'],
+    })
+
+
+def save_obs_settings(obs) -> dict:
+    data = load_config()
+    folded = _clean_obs(obs)
+    data['obs'] = folded
+    if not save_config(data):
+        return {'ok': False, 'message': '写入 launcher_settings.json 失败', 'obs': folded}
+    return {'ok': True, 'message': 'OBS 预设已保存，重新生成场景后生效', 'obs': folded}
+
+
+
+def save_runtime_settings(server=None, network=None) -> dict:
+    data = load_config()
+    folded_server = _clean_runtime_server(server if server is not None else data.get('server'))
+    folded_network = _clean_runtime_network(network if network is not None else data.get('network'))
+    if folded_network['mode'] == 'proxy' and folded_network['port'] == folded_server['port']:
+        return {'ok': False, 'message': '代理端口不能和服务端口相同',
+                'server': folded_server, 'network': folded_network}
+    data['server'] = folded_server
+    data['network'] = folded_network
+    if not save_config(data):
+        return {'ok': False, 'message': '写入 launcher_settings.json 失败',
+                'server': folded_server, 'network': folded_network}
+    return {'ok': True, 'message': '已保存，重启主播程序后生效；改过服务端口请重新生成 OBS 场景',
+            'server': folded_server, 'network': folded_network}
+
+
+def proxy_url(network: dict) -> str:
+    return f"http://{network['host']}:{network['port']}"
+
+
+def apply_network_env(env: dict, network: dict) -> dict:
+    mode = network.get('mode') if network.get('mode') in NETWORK_MODES else 'system'
+    if mode == 'direct':
+        for key in PROXY_KEYS:
+            env.pop(key, None)
+        env['NO_PROXY'] = '*'
+        env['no_proxy'] = '*'
+        return env
+    elif mode == 'proxy':
+        url = proxy_url(network)
+        for key in PROXY_KEYS:
+            env[key] = url
+    parts = [p.strip() for p in str(network.get('no_proxy') or '').split(',') if p.strip()]
+    for host in ('127.0.0.1', 'localhost', '::1'):
+        if host not in parts:
+            parts.append(host)
+    no_proxy = ','.join(parts)
+    env['NO_PROXY'] = no_proxy
+    env['no_proxy'] = no_proxy
+    return env
 
 
 # ---------- 探测 ----------
@@ -194,19 +533,32 @@ def _from_registry(spec: dict) -> Path | None:
 
 
 def _from_process(name: str | None) -> Path | None:
-    """已经在跑的程序一定能拿到真实路径。"""
+    """已经在跑的程序一定能拿到真实路径。
+
+    Win11 24H2 起 WMIC 默认不再安装，所以不能再只依赖 wmic；找不到就直接
+    用 PowerShell 的 CIM 查询。两条路都只取 stdout，不弹窗。
+    """
     if not name:
         return None
-    try:
-        out = subprocess.run(['wmic', 'process', 'where', f"name='{name}'", 'get', 'ExecutablePath'],
-                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
-        text = (out.stdout or b'').decode('gbk', errors='replace')
-        for line in text.splitlines():
-            line = line.strip()
-            if line.lower().endswith('.exe') and Path(line).is_file():
-                return Path(line).parent
-    except (OSError, subprocess.SubprocessError):
-        pass
+    commands = []
+    if shutil.which('wmic'):
+        commands.append(['wmic', 'process', 'where', f"name='{name}'", 'get', 'ExecutablePath'])
+    commands.append([
+        'powershell', '-NoProfile', '-NonInteractive', '-Command',
+        f"(Get-CimInstance Win32_Process -Filter \"name='{name}'\" | "
+        f"Select-Object -First 1 -ExpandProperty ExecutablePath)",
+    ])
+    for command in commands:
+        try:
+            out = subprocess.run(command, capture_output=True, timeout=10, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for encoding in ('utf-8', 'gbk'):
+            text = (out.stdout or b'').decode(encoding, errors='replace')
+            for line in text.splitlines():
+                line = line.strip().strip('"')
+                if line.lower().endswith('.exe') and Path(line).is_file():
+                    return Path(line).parent
     return None
 
 
@@ -265,5 +617,6 @@ def remember(kind: str, directory: str) -> dict:
     cfg = load_config()
     paths = cfg.setdefault('paths', {})
     paths[kind] = str(hit)
-    save_config(cfg)
+    if not save_config(cfg):
+        return {'ok': False, 'message': '路径可用，但保存 launcher_settings.json 失败'}
     return {'ok': True, 'path': str(hit), 'message': '已记住'}

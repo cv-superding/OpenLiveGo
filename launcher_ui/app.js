@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 let state = { modOk: false, hostAlive: false, primary: 'install' };
 let api = null;
+let toolBusy = false;
 
 /* ---------- 渲染 ---------- */
 
@@ -24,6 +25,7 @@ function setRow(key, status, value) {
 }
 
 function appendLog(text, tone) {
+  const box = $('log');
   const line = document.createElement('div');
   line.className = 'log-line';
   if (tone) line.dataset.tone = tone;
@@ -32,18 +34,34 @@ function appendLog(text, tone) {
   const s = document.createElement('span');
   s.textContent = text;
   line.append(t, s);
-  $('log').appendChild(line);
-  $('log').scrollTop = $('log').scrollHeight;
+  box.appendChild(line);
+  while (box.children.length > 400) box.firstElementChild.remove();
+  box.scrollTop = box.scrollHeight;
 }
 
+let progressHideTimer = 0;
+
 function setProgress(pct, text) {
-  $('progressWrap').hidden = false;
-  $('progressFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  $('progressText').textContent = text || '';
+  clearTimeout(progressHideTimer);
+  const bars = [['progressWrap', 'progressFill', 'progressText'],
+                ['obsProgressWrap', 'obsProgressFill', 'obsProgressText']];
+  for (const [wrap, fill, label] of bars) {
+    const box = $(wrap);
+    if (!box) continue;
+    box.hidden = false;
+    $(fill).style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    $(label).textContent = text || '';
+  }
 }
 
 function hideProgress(delay = 0) {
-  setTimeout(() => { $('progressWrap').hidden = true; }, delay);
+  clearTimeout(progressHideTimer);
+  progressHideTimer = setTimeout(() => {
+    for (const id of ['progressWrap', 'obsProgressWrap']) {
+      const box = $(id);
+      if (box) box.hidden = true;
+    }
+  }, delay);
 }
 
 function setBusy(busy) {
@@ -65,6 +83,11 @@ function renderCheck(d) {
 
   state.modOk = Boolean(d.items.mod?.ok);
   state.hostAlive = Boolean(d.items.host?.ok);
+  const depsButton = $('btnInstallDeps');
+  if (depsButton) {
+    const packages = d.items.packages;
+    depsButton.textContent = packages && packages.ok ? '重装依赖' : '安装 / 修复依赖';
+  }
 
   if (state.modOk && state.hostAlive) {
     state.primary = 'idle';
@@ -118,11 +141,14 @@ async function loadPaths() {
 }
 
 function bindPaths() {
-  document.querySelectorAll('.ghost-btn').forEach((btn) => {
+  document.querySelectorAll('#pathList .ghost-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       // 找不到时按钮变成「去下载」，点它开官网而不是弹选择框
       if (btn.dataset.action === 'download') {
-        if (btn.dataset.url) api.open_url(btn.dataset.url);
+        if (btn.dataset.url) {
+          const r = await api.open_url(btn.dataset.url).catch(() => null);
+          if (r && !r.ok) appendLog(r.message || '打不开下载页', 'bad');
+        }
         return;
       }
       const kind = btn.dataset.kind;
@@ -154,7 +180,13 @@ const PLATFORM_STATE = {
 };
 
 let statusTimer = 0;
+let statusSeq = 0;
 let liveNow = false;
+let avatarLoaded = false;
+let avatarLoading = false;
+let avatarRetryAt = 0;
+let lastActivitySig = null;
+let previewAudio = null;
 
 function mini(id, text, tone) {
   const el = $(id);
@@ -176,8 +208,10 @@ async function pollStatus() {
   const body = $('consoleLive');
   if (!api) return;
 
+  const seq = ++statusSeq;
   let d = null;
   try { d = await api.get_status(); } catch { /* 服务可能刚好断，下一轮再试 */ }
+  if (seq !== statusSeq) return;   // 慢请求不能覆盖新状态
 
   if (!d || !d.ok) {
     body.hidden = true;
@@ -249,6 +283,92 @@ async function pollStatus() {
 
   $('mDiary').textContent = s.diary ? `memory\\${s.diary.replace('/', '\\')}` : '—';
   $('mDynamic').textContent = s.dynamic || '—';
+
+  // 主播程序起来之后形象列表才读得到；进控制台时补拉一次，失败就隔 10 秒再试。
+  if (!avatarLoaded && Date.now() - avatarRetryAt > 10000) {
+    avatarRetryAt = Date.now();
+    loadAvatarPacks();
+  }
+
+  renderActivity(d.activity || []);
+  renderGuidance(d.guidance || {});
+}
+
+const ACTIVITY_LABEL = { stream: '直播', speech: '她说', danmaku: '弹幕', media: '素材', avatar: '形象' };
+
+function renderActivity(items) {
+  const box = $('activityFeed');
+  if (!box) return;
+  const sig = items.map((item) => `${item.ts || 0}:${item.kind || ''}:${item.text || ''}`).join('|');
+  if (sig === lastActivitySig) return;   // 轮询没新内容就不重绘
+  lastActivitySig = sig;
+  const scroll = box.scrollTop;
+
+  box.replaceChildren();
+  const recent = items.slice(-10).reverse();
+  if (!recent.length) {
+    const empty = document.createElement('li');
+    empty.className = 'feed-empty';
+    empty.textContent = '开播后这里会显示弹幕、她说过的话和素材生成。';
+    box.appendChild(empty);
+    return;
+  }
+  for (const item of recent) {
+    const row = document.createElement('li');
+    row.className = 'feed-row';
+    row.dataset.kind = item.kind || '';
+    const badge = document.createElement('span');
+    badge.className = 'feed-badge';
+    badge.textContent = ACTIVITY_LABEL[item.kind] || item.kind || '动态';
+    const text = document.createElement('span');
+    text.className = 'feed-text';
+    text.textContent = item.text || '';
+    const time = document.createElement('time');
+    time.className = 'feed-time';
+    time.textContent = item.ts ? new Date(item.ts * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+    row.append(badge, text, time);
+    box.appendChild(row);
+  }
+  box.scrollTop = scroll;
+}
+
+function renderGuidance(g) {
+  const box = $('guidanceList');
+  if (!box) return;
+  const items = (g && g.items) || [];
+  box.replaceChildren();
+  if (!items.length) {
+    const row = document.createElement('div');
+    row.className = 'path';
+    const dot = document.createElement('span');
+    dot.className = 'card-dot';
+    const body = document.createElement('div');
+    body.className = 'path-body';
+    const text = document.createElement('span');
+    text.className = 'path-value';
+    text.textContent = '暂时还没有观众建议';
+    body.appendChild(text);
+    row.append(dot, body);
+    box.appendChild(row);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'path';
+    const dot = document.createElement('span');
+    dot.className = 'card-dot';
+    const body = document.createElement('div');
+    body.className = 'path-body';
+    const name = document.createElement('span');
+    name.className = 'path-name';
+    name.textContent = `${item.name || '观众'} · ${item.age != null ? item.age + ' 秒前' : ''}`;
+    const text = document.createElement('span');
+    text.className = 'path-value';
+    text.textContent = item.text || '';
+    body.append(name, text);
+    row.append(dot, body);
+    box.appendChild(row);
+  }
 }
 
 function startPolling() {
@@ -284,23 +404,32 @@ async function toggleLive() {
 let avatarItems = [];
 
 async function loadAvatarPacks() {
-  if (!api) return;
+  if (!api || avatarLoading) return;
   const sel = $('avatarPack');
   if (!sel) return;
-  const r = await api.get_avatar_packs().catch(() => null);
-  if (!r || !r.ok) {
-    sel.innerHTML = '<option>读不到形象列表</option>';
-    sel.disabled = true;
-    return;
+  avatarLoading = true;
+  try {
+    const r = await api.get_avatar_packs().catch(() => null);
+    if (!r || !r.ok) {
+      avatarLoaded = false;
+      sel.innerHTML = '<option>读不到形象列表</option>';
+      sel.disabled = true;
+      const box = $('avatarActions');
+      if (box) box.innerHTML = '';
+      return;
+    }
+    avatarLoaded = true;
+    avatarItems = r.items || [];
+    sel.disabled = false;
+    sel.innerHTML = avatarItems.map((it) => {
+      // 非商用包必须标明，避免用户拿去做商业直播
+      const warn = it.commercial ? '' : '（仅限非商用）';
+      return `<option value="${esc(it.pack)}"${it.current ? ' selected' : ''}>${esc(it.name)}${warn}</option>`;
+    }).join('');
+    renderAvatarActions();
+  } finally {
+    avatarLoading = false;
   }
-  avatarItems = r.items || [];
-  sel.disabled = false;
-  sel.innerHTML = avatarItems.map((it) => {
-    // 非商用包必须标明，避免用户拿去做商业直播
-    const warn = it.commercial ? '' : '（仅限非商用）';
-    return `<option value="${esc(it.pack)}"${it.current ? ' selected' : ''}>${esc(it.name)}${warn}</option>`;
-  }).join('');
-  renderAvatarActions();
 }
 
 function renderAvatarActions() {
@@ -347,9 +476,13 @@ function bindAvatarPicker() {
 /* ---------- 游戏配置 ---------- */
 
 let gamesCache = null;
+let gamesLoading = false;
+let gamesLoadSeq = 0;
 
 function gameCardHtml(g, kinds, isActive) {
-  const opts = Object.entries(kinds || {})
+  const entries = Object.entries(kinds || {});
+  if (!entries.length) entries.push(['generic', '通用 HTTP（读 JSON 状态）']);
+  const opts = entries
     .map(([k, label]) => `<option value="${esc(k)}"${k === g.kind ? ' selected' : ''}>${esc(label)}</option>`)
     .join('');
   return `<div class="game-card${isActive ? ' is-active' : ''}" data-id="${esc(g.id)}">
@@ -386,7 +519,11 @@ function readGamesFromDom() {
     note: card.querySelector('[data-g="note"]').value.trim(),
     enabled: true,
   }));
-  return { active: activeCard ? activeCard.dataset.id : (games[0] && games[0].id), games };
+  // kinds 是适配器的显示名表；重渲染时必须带上，否则下拉框会只剩空白，
+  // 保存时可能把 kind 写回空字符串。
+  const result = { active: activeCard ? activeCard.dataset.id : (games[0] && games[0].id), games };
+  if (gamesCache && gamesCache.kinds) result.kinds = gamesCache.kinds;
+  return result;
 }
 
 /* 每种适配器的默认地址。星露谷必须是 localhost —— 模组的 HttpListener
@@ -440,18 +577,28 @@ function bindGameCards() {
 async function loadGames(force = false) {
   const body = $('gamesBody');
   if (!api || !body) return;
+  // 页面已经渲染过就保留用户正在编辑的卡片；需要刷新点「重新读取」。
+  if (!force && body.querySelector('.game-card')) return;
+  if (!force && gamesLoading) return;
   if (!force && gamesCache) {
     renderGames(gamesCache);
     return;
   }
-  if (!gamesCache) body.innerHTML = '<p class="empty-note">正在读取游戏列表…</p>';
-  const r = await api.get_games().catch(() => null);
-  if (!r || !r.ok) {
-    body.innerHTML = `<p class="empty-note">${esc((r && r.message) || '读不到游戏配置，主播程序可能没启动。')}</p>`;
-    return;
+  const loadId = ++gamesLoadSeq;
+  gamesLoading = true;
+  try {
+    if (!gamesCache) body.innerHTML = '<p class="empty-note">正在读取游戏列表…</p>';
+    const r = await api.get_games().catch(() => null);
+    if (loadId !== gamesLoadSeq) return;
+    if (!r || !r.ok) {
+      body.innerHTML = `<p class="empty-note">${esc((r && r.message) || '读不到游戏配置，主播程序可能没启动。')}</p>`;
+      return;
+    }
+    gamesCache = r;
+    renderGames(r);
+  } finally {
+    if (loadId === gamesLoadSeq) gamesLoading = false;
   }
-  gamesCache = r;
-  renderGames(r);
 }
 
 async function saveGames() {
@@ -467,7 +614,7 @@ async function saveGames() {
       hint.dataset.tone = r && r.ok ? 'ok' : 'bad';
     }
     appendLog((r && r.message) || '保存失败', r && r.ok ? 'ok' : 'bad');
-    if (r && r.ok) gamesCache = null;   // 下次进入重新读
+    if (r && r.ok) gamesCache = { ...(gamesCache || {}), ...r };  // 保留 kinds
   } finally {
     btn.disabled = false;
   }
@@ -490,8 +637,15 @@ function addGame() {
 function bindGames() {
   const save = $('btnSaveGames');
   const add = $('btnAddGame');
+  const reload = $('btnReloadGames');
   if (save) save.addEventListener('click', saveGames);
   if (add) add.addEventListener('click', addGame);
+  if (reload) {
+    reload.addEventListener('click', () => {
+      gamesCache = null;
+      loadGames(true);
+    });
+  }
 }
 
 /* ---------- AI 生成（画图 / 视频，贴到画面） ---------- */
@@ -560,8 +714,9 @@ function bindMediaGen() {
   if (hide) {
     hide.addEventListener('click', async () => {
       if (!api) return;
-      await api.media_hide().catch(() => null);
-      appendLog('已收起贴图', '');
+      const r = await api.media_hide().catch(() => null);
+      if (r && r.ok) appendLog('已收起贴图', '');
+      else appendLog(`收起失败：${(r && r.message) || '主播程序没响应'}`, 'bad');
     });
   }
   ['mpX', 'mpY', 'mpW', 'mpH'].forEach((id) => {
@@ -571,7 +726,7 @@ function bindMediaGen() {
 }
 
 async function sendTestChat() {
-  if (!api) return;
+  if (!api || $('btnTestChat').disabled) return;
   const name = $('testName').value.trim() || '测试观众';
   const text = $('testText').value.trim();
   if (!text) {
@@ -597,15 +752,23 @@ async function sendTestChat() {
 }
 
 function switchTab(name) {
+  if (name !== 'settings' && previewAudio) {
+    previewAudio.pause();
+    previewAudio = null;
+  }
   document.querySelectorAll('.nav-item').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.tab === name);
   });
   document.querySelectorAll('.panel').forEach((p) => {
     p.classList.toggle('is-active', p.id === `panel-${name}`);
   });
+  const main = document.querySelector('.main');
+  if (main) main.scrollTop = 0;
   if (name === 'console') startPolling();
   else stopPolling();
   if (name === 'games') loadGames();
+  if (name === 'obs') loadObs();
+  if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
 }
 
@@ -639,12 +802,16 @@ async function onPrimary() {
       appendLog(`安装失败：${err}`, 'bad');
       hideProgress(0);
     }
-    setTimeout(refresh, r => r, 600);
+    setTimeout(refresh, 600);
   } else if (state.primary === 'start') {
     $('btnPrimary').textContent = '启动中…';
     try {
       const r = await api.start_host();
       appendLog(r.message || '', r.ok ? 'ok' : 'bad');
+      if (r.ok) {
+        avatarLoaded = false;
+        loadAvatarPacks();
+      }
     } catch (err) {
       appendLog(`启动失败：${err}`, 'bad');
     }
@@ -667,7 +834,8 @@ function ttsPreviewHtml() {
       <input id="ttsText" type="text" placeholder="试听文本（留空就说一句默认问候）" autocomplete="off">
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
-    <p class="ep-test ep-wide" id="ttsResult" hidden></p>`;
+    <p class="ep-test ep-wide" id="ttsResult" hidden></p>
+    <p class="ep-tip ep-wide">试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。</p>`;
 }
 
 function bindTtsPreview() {
@@ -686,8 +854,11 @@ function bindTtsPreview() {
       if (r && r.ok) {
         out.dataset.tone = 'ok';
         out.textContent = `合成完成${r.duration ? '，' + r.duration.toFixed(1) + ' 秒' : ''}`;
-        // 音频由主播程序提供，直接用 <audio> 播不受跨域限制
-        const audio = new Audio('http://127.0.0.1:8765' + r.audioUrl);
+        // Python 侧已补成绝对地址；端口变化时也不会播错地方
+        if (previewAudio) previewAudio.pause();
+        previewAudio = new Audio(r.audioUrl);
+        const audio = previewAudio;
+        audio.addEventListener('ended', () => { if (previewAudio === audio) previewAudio = null; });
         audio.play().catch(() => { out.textContent += '（点击页面后可播放）'; });
       } else {
         out.dataset.tone = 'bad';
@@ -724,6 +895,7 @@ async function loadPersona() {
   const msg = $('personaMsg');
   const r = await api.get_persona().catch(() => null);
   if (!r || !r.ok) {
+    personaCache = null;
     area.placeholder = (r && r.message) || '读不到人格卡';
     if (msg) { msg.textContent = (r && r.message) || ''; msg.dataset.tone = 'bad'; }
     return;
@@ -753,6 +925,10 @@ async function savePersona() {
     msg.textContent = (r && r.message) || '';
     msg.dataset.tone = r && r.ok ? 'ok' : 'bad';
   }
+  if (r && r.ok) {
+    // 同步缓存：否则切回设置页时 applyPersona 会用旧文本覆盖编辑框。
+    personaCache = { ...(personaCache || original || {}), ok: true, text, exists: true };
+  }
   appendLog(r && r.ok ? '人格卡已保存，下一句生效' : `人格卡保存失败：${(r && r.message) || ''}`,
             r && r.ok ? 'ok' : 'bad');
   return r;
@@ -771,7 +947,7 @@ function epRowHtml(ep, idx) {
     </div>
     <div class="ep-fields">
       <label>接口地址<input data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.deepseek.com/v1"></label>
-      <label>API Key<input data-ep="apiKey" type="password" value="" placeholder="${keyPh}" autocomplete="new-password"></label>
+      <label>API Key<input data-ep="apiKey" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
       <label>模型<input data-ep="model" value="${esc(ep.model || '')}" placeholder="deepseek-chat"></label>
     </div>
     <div class="ep-actions">
@@ -782,7 +958,12 @@ function epRowHtml(ep, idx) {
 }
 
 function renderEndpointList(items) {
-  const rows = (items || []).map((ep, i) => epRowHtml(ep, i)).join('');
+  // 一个都没有时也放一行空表单：新用户打开设置就能直接填，
+  // 不用先猜「+ 添加模型」才是入口。
+  const list = items && items.length
+    ? items
+    : [{ name: '', baseUrl: '', model: '', apiKeySet: false, apiKeyTail: '' }];
+  const rows = list.map((ep, i) => epRowHtml(ep, i)).join('');
   return `<div class="ep-list" id="epList">${rows}</div>
     <button type="button" class="ghost-btn ep-add" id="epAdd">+ 添加模型</button>
     <p class="ep-tip">按上面顺序依次尝试，某个限流或报错就自动换下一个。Key 留空表示不修改。</p>`;
@@ -886,8 +1067,10 @@ function fieldHtml(f, scope) {
   const label = `<span>${esc(f.name)}${f.secret && f.set ? '<em class="hint">已设置 ' + esc(f.value) + '</em>' : ''}</span>`;
 
   if (f.kind === 'select') {
+    // 运行时缺省是 elevenlabs；界面别默认显示 edge，否则用户以为用的是免费引擎。
+    const selected = f.value || (f.key === 'TTS_PROVIDER' ? 'elevenlabs' : '');
     const opts = (f.choices || [])
-      .map((c) => `<option value="${esc(c)}"${c === f.value ? ' selected' : ''}>${esc(c)}</option>`)
+      .map((c) => `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`)
       .join('');
     return `<label class="set-field" for="${id}">${label}<select id="${id}" data-scope="${scope}" data-key="${esc(f.key)}">${opts}</select></label>`;
   }
@@ -914,13 +1097,19 @@ function fieldHtml(f, scope) {
 
 let settingsCache = null;   // { env, mod } —— 上次成功读取的结果
 let personaCache = null;    // { text, path, exists }
+let envOriginal = {};       // 渲染时的字段值：保存时只提交真正改过的项
+let modOriginal = {};
+let settingsLoading = false;
+let settingsLoadSeq = 0;
 
 async function loadSettings(force = false) {
   const body = $('settingsBody');
   if (!api) return;
 
-  // 已有缓存就直接同步渲染。切页签时不再走「先清空 → 等接口 → 再填满」，
-  // 也就不会每次打开都闪一下，滚动位置和输入状态也能保住。
+  // 页面已经渲染过就直接返回。不能每次切页签都重建 DOM，
+  // 否则用户没保存的修改会被服务端旧值覆盖。要刷新请点「重新读取」。
+  if (!force && body.querySelector('.set-group')) return;
+  if (!force && settingsLoading) return;   // 预取还没回来时不要再发一个请求
   if (!force && settingsCache) {
     renderSettingsBody(settingsCache.env, settingsCache.mod);
     if (personaCache) applyPersona(personaCache);
@@ -928,56 +1117,64 @@ async function loadSettings(force = false) {
     return;
   }
 
-  // 只在完全没有内容时才放占位。已经渲染过就保留旧内容，
-  // 等新数据到了再整体替换——否则会出现「配置区被清空、人格卡还留着上次内容」
-  // 这种半渲染状态，用户看到的就是闪一下。
-  if (!body.querySelector('.set-group')) {
-    body.innerHTML = '<p class="empty-note">正在读取配置…</p>';
-  }
-
-  // 两个请求并行，把中间的空窗压到最短
-  const [env, mod] = await Promise.all([
-    api.get_env_config().catch(() => null),
-    api.get_mod_config().catch(() => null),
-  ]);
-  if (!env || !env.ok) {
-    // 配置是主播程序提供的，它没跑就什么都读不到。与其让用户对着
-    //「读不到配置」发呆，不如直接把启动按钮放在这里。
-    body.innerHTML = `<div class="empty">
-        <p class="empty-title">主播程序还没启动</p>
-        <p class="empty-note">${esc((env && env.message) || '设置项由主播程序读取，先把它启动起来。')}</p>
-        <button class="btn btn-primary" type="button" id="btnStartHere">启动主播程序</button>
-      </div>`;
-    const startBtn = $('btnStartHere');
-    if (startBtn) {
-      startBtn.addEventListener('click', async () => {
-        startBtn.disabled = true;
-        startBtn.textContent = '启动中，最多等 20 秒…';
-        try {
-          const r = await api.start_host();
-          appendLog((r && r.message) || '', r && r.ok ? 'ok' : 'bad');
-          if (r && r.ok) loadSettings(true);
-        } finally {
-          startBtn.disabled = false;
-          startBtn.textContent = '启动主播程序';
-        }
-      });
+  const loadId = ++settingsLoadSeq;
+  settingsLoading = true;
+  try {
+    // 只在完全没有内容时才放占位。已经渲染过就保留旧内容，
+    // 等新数据到了再整体替换——否则会出现「配置区被清空、人格卡还留着上次内容」
+    // 这种半渲染状态，用户看到的就是闪一下。
+    if (!body.querySelector('.set-group')) {
+      body.innerHTML = '<p class="empty-note">正在读取配置…</p>';
     }
-    const msg = $('personaMsg');
-    if (msg) { msg.textContent = '主播程序未启动，暂时读不到'; msg.dataset.tone = 'bad'; }
-    // 保存按钮在这时候点了也只会失败，直接禁掉更省事
-    const saveBtn = $('btnSaveSettings');
-    if (saveBtn) { saveBtn.disabled = true; saveBtn.title = '主播程序未启动'; }
-    settingsCache = null;
-    return;
+
+    // 两个请求并行，把中间的空窗压到最短
+    const [env, mod] = await Promise.all([
+      api.get_env_config().catch(() => null),
+      api.get_mod_config().catch(() => null),
+    ]);
+    // 用户点了「重新读取」或又触发一次加载时，旧结果不能再覆盖新结果。
+    if (loadId !== settingsLoadSeq) return;
+    if (!env || !env.ok) {
+      // 配置是主播程序提供的，它没跑就什么都读不到。与其让用户对着
+      //「读不到配置」发呆，不如直接把启动按钮放在这里。
+      body.innerHTML = `<div class="empty">
+          <p class="empty-title">主播程序还没启动</p>
+          <p class="empty-note">${esc((env && env.message) || '设置项由主播程序读取，先把它启动起来。')}</p>
+          <button class="btn btn-primary" type="button" id="btnStartHere">启动主播程序</button>
+        </div>`;
+      const startBtn = $('btnStartHere');
+      if (startBtn) {
+        startBtn.addEventListener('click', async () => {
+          startBtn.disabled = true;
+          startBtn.textContent = '启动中，最多等 20 秒…';
+          try {
+            const r = await api.start_host();
+            appendLog((r && r.message) || '', r && r.ok ? 'ok' : 'bad');
+            if (r && r.ok) loadSettings(true);
+          } finally {
+            startBtn.disabled = false;
+            startBtn.textContent = '启动主播程序';
+          }
+        });
+      }
+      const msg = $('personaMsg');
+      if (msg) { msg.textContent = '主播程序未启动，暂时读不到'; msg.dataset.tone = 'bad'; }
+      // 保存按钮在这时候点了也只会失败，直接禁掉更省事
+      const saveBtn = $('btnSaveSettings');
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.title = '主播程序未启动'; }
+      settingsCache = null;
+      return;
+    }
+
+    // 游戏 Mod 的配置在另一个文件里（%APPDATA%\STS2AIAgent\settings.json），已随上面并行取回
+    settingsCache = { env, mod };
+
+    renderSettingsBody(env, mod);
+    personaCache = null;   // 强制刷新一次人格卡
+    loadPersona();
+  } finally {
+    if (loadId === settingsLoadSeq) settingsLoading = false;
   }
-
-  // 游戏 Mod 的配置在另一个文件里（%APPDATA%\STS2AIAgent\settings.json），已随上面并行取回
-  settingsCache = { env, mod };
-
-  renderSettingsBody(env, mod);
-  personaCache = null;   // 强制刷新一次人格卡
-  loadPersona();
 }
 
 function renderSettingsBody(env, mod) {
@@ -1017,6 +1214,17 @@ function renderSettingsBody(env, mod) {
   bindEndpoints();
   bindTtsPreview();
   bindDouyinCheck();
+
+  // 只提交用户改过的非密钥字段：打开设置页再点保存，
+  // 不该把没填过的 TTS_PROVIDER 顺手写成一个隐式默认值。
+  envOriginal = {};
+  body.querySelectorAll('[data-scope="env"][data-key]').forEach((node) => {
+    envOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
+  });
+  modOriginal = {};
+  body.querySelectorAll('[data-scope="mod"][data-key]').forEach((node) => {
+    modOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
+  });
 }
 
 /* 抖音直播间的「验证」：粘贴完立刻试解析，不用等重启才发现连错房间 */
@@ -1059,6 +1267,23 @@ function bindDouyinCheck() {
   });
 }
 
+function settingsFormSignature() {
+  const fields = [...document.querySelectorAll('#settingsBody [data-scope][data-key]')]
+    .map((node) => [node.dataset.scope, node.dataset.key, node.value]);
+  const endpoints = [...document.querySelectorAll('.ep-row')].map((row) => {
+    const get = (key) => {
+      const node = row.querySelector(`[data-ep="${key}"]`);
+      return node ? node.value : '';
+    };
+    return { name: get('name'), baseUrl: get('baseUrl'), model: get('model'), apiKey: get('apiKey') };
+  });
+  return JSON.stringify({
+    fields,
+    endpoints,
+    persona: $('personaText') ? $('personaText').value : '',
+  });
+}
+
 async function saveSettings() {
   const btn = $('btnSaveSettings');
   btn.disabled = true;
@@ -1068,52 +1293,1081 @@ async function saveSettings() {
   document.querySelectorAll('#settingsBody [data-key]').forEach((el) => {
     const v = el.value.trim();
     if (!v) return;  // 空值一律不提交
-    if (el.dataset.scope === 'mod') mod[el.dataset.key] = v;
-    else env[el.dataset.key] = v;
-  });
-
-  // 模型端点列表：只有接口地址和模型都填了才算有效，避免保存出连不上的空项
-  if (document.querySelector('.ep-row')) {
-    const items = readEndpoints().filter((e) => e.baseUrl && e.model);
-    if (!items.length) {
-      appendLog('至少要有一个填好接口地址和模型的端点', 'bad');
-      btn.disabled = false;
+    if (el.dataset.scope === 'mod') {
+      if (el.type === 'password') {
+        if (v) mod[el.dataset.key] = v;   // 空 = 不修改
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(modOriginal, el.dataset.key) && modOriginal[el.dataset.key] === v) return;
+      mod[el.dataset.key] = v;
       return;
     }
-    if (!items.some((e) => e.apiKey)) {
-      // 全新添加的端点 key 必须填；已有端点留空表示沿用原 key
-      const known = document.querySelectorAll('.ep-row [data-ep="apiKey"]');
-      const hasExisting = [...known].some((i) => (i.placeholder || '').includes('已设置'));
-      if (!hasExisting) {
-        appendLog('新端点必须填 API Key', 'bad');
+    if (el.type === 'password') {
+      env[el.dataset.key] = v;   // 密钥框留空 = 不修改，填了就是新值
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(envOriginal, el.dataset.key) && envOriginal[el.dataset.key] === v) return;
+    env[el.dataset.key] = v;
+  });
+
+  // 模型端点列表：每一行单独校验。不能只看「整张表里有没有一个 key」——
+  // 老端点有 key、新加的那行没填时，服务端会静默丢掉新端点。
+  const epRows = [...document.querySelectorAll('.ep-row')];
+  if (epRows.length) {
+    const all = readEndpoints();
+    const existingEndpoints = (settingsCache && settingsCache.env && settingsCache.env.endpoints) || [];
+    const touched = all.some((item) => item.baseUrl || item.model || item.apiKey);
+    // 还没有任何模型端点、用户也没碰这一段时，不要因为它是空的就
+    // 挡住「只改直播间/语音/Mod」的保存。
+    if (touched || existingEndpoints.length) {
+      const items = [];
+      for (let i = 0; i < all.length; i += 1) {
+        const item = all[i];
+        if (!item.baseUrl || !item.model) continue;
+        const keyInput = epRows[i] ? epRows[i].querySelector('[data-ep="apiKey"]') : null;
+        const existing = Boolean(keyInput && (keyInput.placeholder || '').includes('已设置'));
+        if (!item.apiKey && !existing) {
+          appendLog(`第 ${i + 1} 个模型端点还没填 API Key`, 'bad');
+          btn.disabled = false;
+          return;
+        }
+        items.push(item);
+      }
+      if (!items.length) {
+        appendLog('至少要有一个填好接口地址和模型的端点', 'bad');
         btn.disabled = false;
         return;
       }
+      env.endpoints = items;
     }
-    env.endpoints = items;
   }
 
+  const beforeSignature = settingsFormSignature();
   const done = [];
+  let failed = false;
+  let reloadAfterSave = false;
   try {
     if (Object.keys(env).length) {
       const r = await api.save_env_config(env);
+      if (!r.ok) failed = true;
       done.push(r.ok ? '用户配置已保存' : `用户配置：${r.message}`);
       if (r.ok) appendLog('用户配置已保存，重启主播程序后生效', 'ok');
       else appendLog(`保存失败：${r.message}`, 'bad');
     }
     if (Object.keys(mod).length) {
       const r = await api.save_mod_config(mod);
+      if (!r.ok) failed = true;
       done.push(r.ok ? 'Mod 配置已保存' : `Mod 配置：${r.message}`);
       if (r.ok) appendLog('Mod 配置已保存，重开游戏后生效', 'ok');
       else appendLog(`Mod 配置保存失败：${r.message}`, 'bad');
     }
-    if (!done.length) appendLog('没有改动', '');
-    await savePersona();   // 人格卡单独保存，改了就立刻生效
-    settingsCache = null;  // 让下一次进入设置页重新读取
+    const persona = await savePersona();   // 人格卡单独保存，改了就立刻生效
+    if (persona && !persona.ok) failed = true;
+    if (!done.length && !persona) appendLog('没有改动', '');
+    if (failed) {
+      appendLog('保存未全部成功，当前输入已保留', 'bad');
+    } else {
+      reloadAfterSave = settingsFormSignature() === beforeSignature;
+      if (reloadAfterSave) {
+        settingsCache = null;  // 全部成功且表单没再变，才让下次进入设置页重新读取
+      } else {
+        appendLog('保存期间表单有新改动，未自动刷新', 'warn');
+      }
+    }
+  } catch (err) {
+    failed = true;
+    appendLog(`保存失败：${err}`, 'bad');
   } finally {
     btn.disabled = false;
-    loadSettings(true);
+    // 失败或保存期间又改了表单时不重读，避免清空当前输入。
+    if (reloadAfterSave) loadSettings(true);
   }
+}
+
+/* ---------- 网络与服务 ---------- */
+
+function setNetworkModeState() {
+  const proxy = $('netMode').value === 'proxy';
+  for (const id of ['netHost', 'netPort']) {
+    const node = $(id);
+    if (node) node.disabled = !proxy;
+  }
+}
+
+function fillNetwork(data) {
+  if (!data || !data.network) return;
+  $('netMode').value = data.network.mode || 'system';
+  $('netHost').value = data.network.host || '127.0.0.1';
+  $('netPort').value = data.network.port || 7897;
+  $('serverPort').value = (data.server && data.server.port) || data.currentPort || 8765;
+  setNetworkModeState();
+  const hint = $('netHint');
+  if (hint) {
+    if (data.restartRequired) hint.textContent = `已保存服务端口 ${data.server.port}，重启主播程序后生效`;
+    else if (data.hostRunning) hint.textContent = `当前服务端口 ${data.currentPort || ''}`;
+    else hint.textContent = '主播程序未启动';
+  }
+}
+
+async function loadNetwork() {
+  if (!api) return;
+  const hint = $('netHint');
+  try {
+    const data = await api.get_runtime_config();
+    if (data && data.ok) fillNetwork(data);
+    else if (hint) hint.textContent = (data && data.message) || '读不到网络设置';
+  } catch (err) {
+    if (hint) hint.textContent = `读不到网络设置：${err}`;
+  }
+}
+
+function readNetworkForm() {
+  return {
+    server: { port: Number($('serverPort').value) },
+    network: {
+      mode: $('netMode').value,
+      host: ($('netHost').value || '').trim(),
+      port: Number($('netPort').value),
+    },
+  };
+}
+
+function validateNetworkForm(payload) {
+  const mode = payload.network.mode;
+  if (!['system', 'proxy', 'direct'].includes(mode)) return '代理模式不合法';
+  if (mode === 'proxy') {
+    if (!payload.network.host) return '手动代理需要填地址';
+    if (!Number.isInteger(payload.network.port) || payload.network.port < 1 || payload.network.port > 65535) {
+      return '代理端口要在 1~65535 之间';
+    }
+  }
+  if (!Number.isInteger(payload.server.port) || payload.server.port < 1024 || payload.server.port > 65535) {
+    return '服务端口要在 1024~65535 之间';
+  }
+  if (mode === 'proxy' && payload.network.port === payload.server.port) {
+    return '代理端口不能和服务端口相同';
+  }
+  return '';
+}
+
+function setToolBusy(busy) {
+  for (const id of ['btnInstallDeps', 'btnMakeObs', 'btnOpenObs', 'btnLoginBili',
+                    'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
+    const button = $(id);
+    if (button) button.disabled = busy;
+  }
+}
+
+async function saveNetwork() {
+  if (!api || toolBusy) return;
+  const payload = readNetworkForm();
+  const error = validateNetworkForm(payload);
+  if (error) {
+    appendLog(error, 'bad');
+    return;
+  }
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnSaveNetwork');
+  const label = button.textContent;
+  button.textContent = '保存中…';
+  try {
+    const result = await api.save_runtime_config(payload);
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    if (result.ok) {
+      fillNetwork(result);
+      const hint = $('netHint');
+      if (hint) hint.textContent = result.hostRunning
+        ? '网络设置已保存，重启主播程序后生效'
+        : '网络设置已保存，下次启动生效';
+    }
+  } catch (err) {
+    appendLog(`保存网络设置失败：${err}`, 'bad');
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+}
+
+async function testNetwork() {
+  if (!api || toolBusy) return;
+  const payload = readNetworkForm();
+  const error = validateNetworkForm(payload);
+  if (error) {
+    appendLog(error, 'bad');
+    return;
+  }
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnTestNetwork');
+  const label = button.textContent;
+  button.textContent = '测试中…';
+  appendLog('正在测试 DeepSeek / ElevenLabs 连通性…', '');
+  try {
+    const result = await api.test_network({ network: payload.network });
+    if (result && result.ok) {
+      for (const item of result.results || []) {
+        appendLog(`${item.name === 'deepseek' ? 'DeepSeek' : 'ElevenLabs'}：${item.message}`,
+                  item.ok ? 'ok' : 'bad');
+      }
+      const hint = $('netHint');
+      if (hint) hint.textContent = (result.results || []).every((item) => item.ok)
+        ? '公网连通正常'
+        : '有目标连不上，看日志';
+    } else {
+      appendLog((result && result.message) || '测试失败', 'bad');
+    }
+  } catch (err) {
+    appendLog(`测试失败：${err}`, 'bad');
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+}
+
+async function installDependencies() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnInstallDeps');
+  const label = button.textContent;
+  button.textContent = '安装中…';
+  setProgress(2, '准备安装依赖…');
+  appendLog('开始安装 / 修复 Python 依赖…', '');
+  try {
+    const result = await api.install_dependencies();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    if (result.ok) {
+      setProgress(100, '依赖安装完成');
+      hideProgress(1500);
+    } else {
+      hideProgress(0);
+    }
+  } catch (err) {
+    appendLog(`安装依赖失败：${err}`, 'bad');
+    hideProgress(0);
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+    refresh();
+  }
+}
+
+async function makeObsScene() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnMakeObs');
+  const label = button.textContent;
+  button.textContent = '生成中…';
+  setProgress(2, '准备生成 OBS 场景…');
+  try {
+    const result = await api.make_obs_scene();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    if (result.ok) {
+      setProgress(100, 'OBS 场景已生成');
+      hideProgress(1500);
+    } else {
+      hideProgress(0);
+    }
+  } catch (err) {
+    appendLog(`生成 OBS 场景失败：${err}`, 'bad');
+    hideProgress(0);
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+}
+
+async function openObs() {
+  if (!api || toolBusy) return;
+  try {
+    const result = await api.open_obs();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    appendLog(`打开 OBS 失败：${err}`, 'bad');
+  }
+}
+
+async function loginBilibili() {
+  if (!api || toolBusy) return;
+  try {
+    const result = await api.login_bilibili();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    appendLog(`打开登录窗口失败：${err}`, 'bad');
+  }
+}
+
+async function stopHostAction() {
+  if (!api || toolBusy) return;
+  if (!window.confirm('停止主播程序？正在播放的语音会中断。')) return;
+  toolBusy = true;
+  setToolBusy(true);
+  setObsBusy(true);
+  try {
+    const result = await api.stop_host();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    stopPolling();
+    refresh();
+  } catch (err) {
+    appendLog(`停止失败：${err}`, 'bad');
+  } finally {
+    toolBusy = false;
+    setToolBusy(false);
+    setObsBusy(false);
+  }
+}
+
+async function restartHostAction() {
+  if (!api || toolBusy) return;
+  if (!window.confirm('重启主播程序？正在播放的语音会中断。')) return;
+  toolBusy = true;
+  setToolBusy(true);
+  setObsBusy(true);
+  setProgress(5, '重启主播程序…');
+  try {
+    const result = await api.restart_host();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    if (result.ok) {
+      avatarLoaded = false;
+      loadAvatarPacks();
+      loadNetwork();
+      loadObs();
+      hideProgress(1200);
+      refresh();
+    } else {
+      hideProgress(0);
+    }
+  } catch (err) {
+    appendLog(`重启失败：${err}`, 'bad');
+    hideProgress(0);
+  } finally {
+    toolBusy = false;
+    setToolBusy(false);
+    setObsBusy(false);
+  }
+}
+
+/* ---------- OBS 预设 ---------- */
+
+const OBS_PRESETS = {
+  standard: {
+    name: '标准横屏',
+    canvas: { width: 1920, height: 1080 },
+    game: { left: 456, top: 24, width: 1440, height: 810 },
+    danmaku: { left: 24, top: 300, width: 408, height: 756 },
+    components: {
+      status: { left: 24, top: 24, width: 408, height: 258 },
+      subtitle: { left: 456, top: 856, width: 1040, height: 200 },
+      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      music: { left: 660, top: 24, width: 600, height: 220 },
+    },
+    delay: 0,
+    sources: { stage: true, status: true, danmaku: true, subtitle: true, avatar: true, music: true },
+  },
+  right: {
+    name: '弹幕在右',
+    canvas: { width: 1920, height: 1080 },
+    game: { left: 24, top: 24, width: 1440, height: 810 },
+    danmaku: { left: 1488, top: 24, width: 408, height: 330 },
+    components: {
+      status: { left: 1488, top: 24, width: 408, height: 258 },
+      subtitle: { left: 24, top: 856, width: 1040, height: 200 },
+      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      music: { left: 24, top: 24, width: 600, height: 220 },
+    },
+    delay: 0,
+    sources: { stage: true, status: false, danmaku: true, subtitle: true, avatar: true, music: true },
+  },
+  fullscreen: {
+    name: '游戏全屏 + 浮层',
+    canvas: { width: 1920, height: 1080 },
+    game: { left: 0, top: 0, width: 1920, height: 1080 },
+    danmaku: { left: 24, top: 330, width: 408, height: 510 },
+    components: {
+      status: { left: 24, top: 24, width: 408, height: 288 },
+      subtitle: { left: 0, top: 890, width: 1520, height: 166 },
+      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      music: { left: 660, top: 24, width: 600, height: 220 },
+    },
+    delay: 0,
+    sources: { stage: false, status: true, danmaku: true, subtitle: true, avatar: true, music: true },
+  },
+  minimal: {
+    name: '极简',
+    canvas: { width: 1920, height: 1080 },
+    game: { left: 456, top: 24, width: 1440, height: 810 },
+    danmaku: { left: 24, top: 300, width: 408, height: 756 },
+    components: {
+      status: { left: 24, top: 24, width: 408, height: 258 },
+      subtitle: { left: 456, top: 856, width: 1040, height: 200 },
+      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      music: { left: 660, top: 24, width: 600, height: 220 },
+    },
+    delay: 0,
+    sources: { stage: true, status: false, danmaku: false, subtitle: true, avatar: true, music: false },
+  },
+  portrait: {
+    name: '竖屏直播 9:16',
+    canvas: { width: 1080, height: 1920 },
+    game: { left: 24, top: 270, width: 1032, height: 581 },
+    danmaku: { left: 590, top: 870, width: 466, height: 750 },
+    components: {
+      status: { left: 24, top: 24, width: 520, height: 220 },
+      subtitle: { left: 24, top: 1750, width: 1032, height: 140 },
+      avatar: { left: 0, top: 860, width: 540, height: 870 },
+      music: { left: 568, top: 24, width: 488, height: 220 },
+    },
+    delay: 0,
+    sources: { stage: true, status: true, danmaku: true, subtitle: true, avatar: true, music: true },
+  },
+};
+
+const OBS_COMPONENTS = ['status', 'subtitle', 'avatar', 'music'];
+const OBS_SOURCES = ['stage', 'status', 'danmaku', 'subtitle', 'avatar', 'music'];
+const OBS_PART_LABELS = {
+  game: '游戏画面', danmaku: '弹幕', status: '状态卡',
+  subtitle: '字幕', avatar: '形象', music: '点歌台',
+};
+let obsBusy = false;
+let obsDirty = false;
+let obsLoadSeq = 0;
+let obsCanvasState = { width: 1920, height: 1080 };
+
+function obsInt(node, fallback) {
+  const value = Number(node && node.value);
+  return Number.isFinite(value) ? Math.round(value) : fallback;
+}
+
+function obsCanvasDims() {
+  const [width, height] = String($('obsCanvas').value || '1920x1080').split('x').map(Number);
+  return { width: width || 1920, height: height || 1080 };
+}
+
+function ensureObsCanvasOption(canvas) {
+  const select = $('obsCanvas');
+  if (!select) return;
+  const value = `${canvas.width}x${canvas.height}`;
+  if (![...select.options].some((option) => option.value === value)) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = `${canvas.width} × ${canvas.height}（自定义）`;
+    select.appendChild(option);
+  }
+  select.value = value;
+}
+
+function componentInputs(name) {
+  const row = document.querySelector(`#obsComponents [data-component="${name}"]`);
+  if (!row) return null;
+  const out = {};
+  row.querySelectorAll('[data-prop]').forEach((input) => { out[input.dataset.prop] = input; });
+  return out;
+}
+
+function setObsFields(obs) {
+  const canvas = obs.canvas || {};
+  ensureObsCanvasOption({
+    width: Number(canvas.width) || 1920,
+    height: Number(canvas.height) || 1080,
+  });
+  const game = obs.game || {};
+  const danmaku = obs.danmaku || {};
+  $('ogL').value = game.left ?? 456;
+  $('ogT').value = game.top ?? 24;
+  $('ogW').value = game.width ?? 1440;
+  $('ogH').value = game.height ?? 810;
+  $('odL').value = danmaku.left ?? 24;
+  $('odT').value = danmaku.top ?? 282;
+  $('odW').value = danmaku.width ?? 408;
+  $('odH').value = danmaku.height ?? 774;
+  $('obsDelay').value = obs.delay ?? 0;
+  const components = obs.components || {};
+  for (const name of OBS_COMPONENTS) {
+    const inputs = componentInputs(name);
+    const rect = components[name] || {};
+    if (!inputs) continue;
+    for (const prop of ['left', 'top', 'width', 'height']) {
+      inputs[prop].value = rect[prop] ?? 0;
+    }
+  }
+  const sources = obs.sources || {};
+  document.querySelectorAll('#obsSources [data-source]').forEach((input) => {
+    input.checked = sources[input.dataset.source] !== false;
+  });
+  obsCanvasState = { ...obsCanvasDims() };
+  renderObsPreview();
+}
+
+function detectObsPreset(obs) {
+  const sameRect = (a, b) => a && b
+    && Number(a.left) === Number(b.left) && Number(a.top) === Number(b.top)
+    && Number(a.width) === Number(b.width) && Number(a.height) === Number(b.height);
+  const sameSize = (a, b) => a && b
+    && Number(a.width) === Number(b.width) && Number(a.height) === Number(b.height);
+  const sameSources = (a, b) => Object.entries(b).every(([key, value]) => Boolean(a && a[key]) === value);
+  for (const [key, preset] of Object.entries(OBS_PRESETS)) {
+    const sameComponents = OBS_COMPONENTS.every((name) => sameRect(
+      obs.components && obs.components[name], preset.components[name]));
+    if (sameSize(obs.canvas, preset.canvas) && sameRect(obs.game, preset.game)
+        && sameRect(obs.danmaku, preset.danmaku) && sameComponents
+        && Number(obs.delay || 0) === Number(preset.delay) && sameSources(obs.sources, preset.sources)) {
+      return key;
+    }
+  }
+  return '';
+}
+
+function fillObsForm(obs) {
+  const preset = OBS_PRESETS[obs.preset] ? obs.preset : detectObsPreset(obs);
+  document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => {
+    radio.checked = radio.value === preset;
+  });
+  setObsFields(obs);
+  const hint = $('obsPresetHint');
+  if (hint) hint.textContent = preset ? `当前预设：${OBS_PRESETS[preset].name}` : '当前是自定义布局；修改后点「应用并生成场景」。';
+}
+
+function markObsCustom() {
+  obsDirty = true;
+  document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => { radio.checked = false; });
+  const hint = $('obsPresetHint');
+  if (hint) hint.textContent = '当前是自定义布局；修改后点「应用并生成场景」。';
+}
+
+function selectObsPreset(name) {
+  const preset = OBS_PRESETS[name];
+  if (!preset) return;
+  obsDirty = true;
+  setObsFields({ ...preset, preset });
+  const hint = $('obsPresetHint');
+  if (hint) hint.textContent = `已选择「${preset.name}」，点「应用并生成场景」写入 OBS。`;
+}
+
+function readObsForm() {
+  const checked = document.querySelector('input[name="obsPreset"]:checked');
+  const sources = {};
+  document.querySelectorAll('#obsSources [data-source]').forEach((input) => {
+    sources[input.dataset.source] = input.checked;
+  });
+  const components = {};
+  for (const name of OBS_COMPONENTS) {
+    const inputs = componentInputs(name);
+    components[name] = inputs ? {
+      left: obsInt(inputs.left), top: obsInt(inputs.top),
+      width: obsInt(inputs.width), height: obsInt(inputs.height),
+    } : { left: 0, top: 0, width: 1, height: 1 };
+  }
+  return {
+    preset: checked ? checked.value : 'custom',
+    canvas: obsCanvasDims(),
+    game: { left: obsInt($('ogL')), top: obsInt($('ogT')), width: obsInt($('ogW')), height: obsInt($('ogH')) },
+    danmaku: { left: obsInt($('odL')), top: obsInt($('odT')), width: obsInt($('odW')), height: obsInt($('odH')) },
+    components,
+    delay: Number($('obsDelay').value),
+    sources,
+  };
+}
+
+function obsRectOf(obs, part) {
+  if (part === 'game' || part === 'danmaku') return obs[part];
+  return obs.components[part];
+}
+
+function writeObsRect(part, rect) {
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, Math.round(value)));
+  const values = {
+    left: clamp(rect.left, 0, 3840),
+    top: clamp(rect.top, 0, 3840),
+    width: clamp(rect.width, 1, 3840),
+    height: clamp(rect.height, 1, 3840),
+  };
+  if (part === 'game') {
+    $('ogL').value = values.left; $('ogT').value = values.top;
+    $('ogW').value = values.width; $('ogH').value = values.height;
+  } else if (part === 'danmaku') {
+    $('odL').value = values.left; $('odT').value = values.top;
+    $('odW').value = values.width; $('odH').value = values.height;
+  } else {
+    const inputs = componentInputs(part);
+    if (inputs) {
+      inputs.left.value = values.left; inputs.top.value = values.top;
+      inputs.width.value = values.width; inputs.height.value = values.height;
+    }
+  }
+}
+
+function renderObsPreview() {
+  const stage = $('obsPreview');
+  const canvasEl = $('obsPreviewCanvas');
+  if (!stage || !canvasEl) return;
+  const obs = readObsForm();
+  const { width, height } = obs.canvas;
+  const padding = 20;   // .obs-preview 左右/上下各 10px，别让画布被裁掉
+  const maxWidth = Math.max(240, stage.clientWidth - padding);
+  const maxHeight = Math.max(240, Math.min(500, window.innerHeight * 0.52) - padding);
+  const scale = Math.min(maxWidth / width, maxHeight / height);
+  canvasEl.style.width = `${Math.round(width * scale)}px`;
+  canvasEl.style.height = `${Math.round(height * scale)}px`;
+  canvasEl.style.aspectRatio = `${width} / ${height}`;
+  stage.style.height = `${Math.round(height * scale) + padding}px`;
+  $('obsPreviewDims').textContent = `${width}×${height}`;
+  document.querySelectorAll('#obsPreviewCanvas [data-part]').forEach((node) => {
+    const part = node.dataset.part;
+    const rect = obsRectOf(obs, part);
+    if (!rect) return;
+    node.style.left = `${rect.left / width * 100}%`;
+    node.style.top = `${rect.top / height * 100}%`;
+    node.style.width = `${rect.width / width * 100}%`;
+    node.style.height = `${rect.height / height * 100}%`;
+    const off = part !== 'game' && obs.sources[part] === false;
+    node.classList.toggle('is-off', off);
+    const label = node.querySelector('span');
+    if (label) {
+      label.textContent = `${OBS_PART_LABELS[part]}${off ? '（未启用）' : ''}`;
+    }
+  });
+}
+
+function scaleObsRects(next) {
+  const prev = obsCanvasState;
+  if (prev.width === next.width && prev.height === next.height) return;
+  const sx = next.width / prev.width;
+  const sy = next.height / prev.height;
+  const forms = readObsForm();
+  const scaleRect = (rect) => {
+    let left = Math.round(rect.left * sx);
+    let top = Math.round(rect.top * sy);
+    let width = Math.max(1, Math.round(rect.width * sx));
+    let height = Math.max(1, Math.round(rect.height * sy));
+    left = Math.min(left, next.width - 1);
+    top = Math.min(top, next.height - 1);
+    width = Math.min(width, next.width - left);
+    height = Math.min(height, next.height - top);
+    return { left, top, width, height };
+  };
+  for (const part of ['game', 'danmaku', ...OBS_COMPONENTS]) {
+    writeObsRect(part, scaleRect(obsRectOf(forms, part)));
+  }
+  obsCanvasState = { ...next };
+}
+
+function validateObsForm(obs) {
+  const { width, height } = obs.canvas;
+  const checkRect = (rect, label) => {
+    const values = [rect.left, rect.top, rect.width, rect.height];
+    if (!values.every((value) => Number.isInteger(value) && value >= 0)) return `${label}的四个坐标都要是非负整数`;
+    if (rect.width < 1 || rect.height < 1) return `${label}宽高要大于 0`;
+    if (rect.left + rect.width > width || rect.top + rect.height > height) {
+      return `${label}超出 ${width}×${height} 画布`;
+    }
+    return '';
+  };
+  return checkRect(obs.game, '游戏区域')
+    || checkRect(obs.danmaku, '弹幕区域')
+    || OBS_COMPONENTS.map((name) => checkRect(obs.components[name], `${OBS_PART_LABELS[name]}组件`)).find(Boolean)
+    || (obs.delay < 0 || obs.delay > 30 ? '游戏延迟要在 0~30 秒之间' : '');
+}
+
+function bindObsPreview() {
+  const stage = $('obsPreview');
+  const canvasEl = $('obsPreviewCanvas');
+  if (!stage || !canvasEl) return;
+  let drag = null;
+  canvasEl.addEventListener('pointerdown', (event) => {
+    if (obsBusy) return;
+    const partNode = event.target.closest('[data-part]');
+    if (!partNode) return;
+    const handle = Boolean(event.target.closest('.obs-preview-handle'));
+    const part = partNode.dataset.part;
+    const obs = readObsForm();
+    const rect = obsRectOf(obs, part);
+    if (!rect) return;
+    const rectPx = canvasEl.getBoundingClientRect();
+    const scale = rectPx.width / obs.canvas.width;
+    drag = {
+      part, handle, scale,
+      startX: event.clientX, startY: event.clientY,
+      rect: { ...rect },
+      canvas: { ...obs.canvas },
+    };
+    event.preventDefault();
+    event.stopPropagation();
+    const move = (moveEvent) => {
+      if (!drag) return;
+      const dx = (moveEvent.clientX - drag.startX) / drag.scale;
+      const dy = (moveEvent.clientY - drag.startY) / drag.scale;
+      const { width, height } = drag.canvas;
+      const next = { ...drag.rect };
+      if (drag.handle) {
+        next.width = Math.max(40, Math.min(width - next.left, drag.rect.width + dx));
+        next.height = Math.max(30, Math.min(height - next.top, drag.rect.height + dy));
+      } else {
+        next.left = Math.max(0, Math.min(width - next.width, drag.rect.left + dx));
+        next.top = Math.max(0, Math.min(height - next.height, drag.rect.top + dy));
+      }
+      writeObsRect(drag.part, next);
+      markObsCustom();
+      renderObsPreview();
+    };
+    const up = () => {
+      drag = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  window.addEventListener('resize', () => {
+    if (!obsBusy) renderObsPreview();
+  });
+}
+
+function setObsBusy(busy) {
+  for (const id of ['btnObsApply', 'btnObsSave', 'btnObsOpen', 'btnObsPreview', 'btnObsRestart', 'btnObsRefresh']) {
+    const button = $(id);
+    if (button) button.disabled = busy;
+  }
+  document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => { radio.disabled = busy; });
+  document.querySelectorAll('#obsCustom input, #obsCustom select').forEach((input) => { input.disabled = busy; });
+  const preview = $('obsPreview');
+  if (preview) preview.classList.toggle('is-busy', busy);
+}
+
+async function loadObs(force = false) {
+  if (!api) return;
+  if (!force && obsDirty) return;   // 保留还没保存的布局修改
+  const seq = ++obsLoadSeq;
+  try {
+    const data = await api.get_obs_config();
+    // OBS 探测可能要几秒；等待期间用户已经选预设/拖布局时，不能拿旧值盖掉。
+    if (seq !== obsLoadSeq || (!force && obsDirty)) return;
+    if (!data || !data.ok) {
+      const hint = $('obsHint');
+      if (hint) hint.textContent = (data && data.message) || '读不到 OBS 配置';
+      return;
+    }
+    const running = Boolean(data.obsRunning);
+    $('obsState').textContent = running ? '运行中（生成前请先退出）' : '没开';
+    $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
+    $('obsScenePath').textContent = data.scenePath
+      ? `${data.scenePath}${data.sceneExists ? ' · 已生成' : ' · 还没生成'}`
+      : '—';
+    $('obsProfilePath').textContent = data.profilePath || '—';
+    $('obsExePath').textContent = data.obsPath || '没找到 OBS';
+    fillObsForm(data.obs || {});
+    obsDirty = false;
+    const hint = $('obsHint');
+    if (hint) {
+      hint.textContent = data.hostRunning
+        ? '布局改动要重启主播程序才会应用；生成场景前先退出 OBS。'
+        : '主播程序未启动；布局和场景保存后，下次启动生效。生成场景前先退出 OBS。';
+    }
+  } catch (err) {
+    if (seq !== obsLoadSeq) return;
+    const hint = $('obsHint');
+    if (hint) hint.textContent = `读取 OBS 配置失败：${err}`;
+  }
+}
+
+async function saveObs(generate = false) {
+  if (!api || obsBusy || toolBusy) return;
+  const obs = readObsForm();
+  const error = validateObsForm(obs);
+  if (error) {
+    $('obsHint').textContent = error;
+    appendLog(error, 'bad');
+    return;
+  }
+  obsBusy = true;
+  toolBusy = true;
+  setObsBusy(true);
+  setToolBusy(true);
+  const button = generate ? $('btnObsApply') : $('btnObsSave');
+  const label = button.textContent;
+  button.textContent = generate ? '应用并生成中…' : '保存中…';
+  try {
+    const saved = await api.save_obs_config({ obs });
+    appendLog(saved.message || '', saved.ok ? 'ok' : 'bad');
+    if (!saved.ok) {
+      $('obsHint').textContent = saved.message || '保存 OBS 布局失败';
+      return;
+    }
+    if (!generate) {
+      obsDirty = false;
+      await loadObs();
+      $('obsHint').textContent = saved.hostRunning
+        ? '布局已保存；点「重启主播程序」后生效。'
+        : '布局已保存；下次启动主播程序生效。';
+      return;
+    }
+    if (saved.obsRunning) {
+      $('obsHint').textContent = '布局已保存，但 OBS 正在运行；先完全退出 OBS 再点「应用并生成场景」。';
+      return;
+    }
+    setProgress(3, '生成 OBS 场景…');
+    const result = await api.make_obs_scene();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    if (result.ok) {
+      setProgress(100, 'OBS 场景已生成');
+      hideProgress(1400);
+      obsDirty = false;
+      await loadObs();
+      $('obsHint').textContent = saved.hostRunning
+        ? '场景已生成；点「重启主播程序」后布局生效。'
+        : '场景已生成；启动主播程序后布局生效。';
+    } else {
+      hideProgress(0);
+      $('obsHint').textContent = result.message || '生成 OBS 场景失败';
+    }
+  } catch (err) {
+    appendLog(`OBS 操作失败：${err}`, 'bad');
+    $('obsHint').textContent = `OBS 操作失败：${err}`;
+    hideProgress(0);
+  } finally {
+    button.textContent = label;
+    obsBusy = false;
+    toolBusy = false;
+    setObsBusy(false);
+    setToolBusy(false);
+  }
+}
+
+async function openObsFromPage() {
+  if (!api || obsBusy || toolBusy) return;
+  obsBusy = true;
+  setObsBusy(true);
+  try {
+    const result = await api.open_obs();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    $('obsHint').textContent = result.message || '';
+  } catch (err) {
+    $('obsHint').textContent = `打开 OBS 失败：${err}`;
+  } finally {
+    obsBusy = false;
+    setObsBusy(false);
+  }
+}
+
+async function previewObs() {
+  if (!api || obsBusy || toolBusy) return;
+  obsBusy = true;
+  setObsBusy(true);
+  try {
+    const result = await api.open_preview();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    $('obsHint').textContent = result.message || '';
+  } catch (err) {
+    $('obsHint').textContent = `打开预览失败：${err}`;
+  } finally {
+    obsBusy = false;
+    setObsBusy(false);
+  }
+}
+
+/* ---------- 插件市场 ---------- */
+
+let pluginItems = [];
+let pluginRemote = '';
+let pluginBusy = false;
+
+function pluginTypeName(type) {
+  return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type;
+}
+
+function pluginSourceName(item) {
+  if (item.builtin) return '内置';
+  if (item.source === 'remote') return '社区源';
+  return '已安装';
+}
+
+function renderPlugins() {
+  const grid = $('pluginGrid');
+  if (!grid) return;
+  grid.replaceChildren();
+  const search = ($('pluginSearch').value || '').trim().toLowerCase();
+  const type = $('pluginType').value;
+  const items = pluginItems.filter((item) => {
+    if (type && item.type !== type) return false;
+    if (!search) return true;
+    const haystack = [item.name, item.description, item.author, ...(item.tags || [])].join(' ').toLowerCase();
+    return haystack.includes(search);
+  });
+  if (!items.length) {
+    grid.appendChild(Object.assign(document.createElement('p'), {
+      className: 'empty-note',
+      textContent: pluginItems.length ? '没有匹配的插件' : '当前插件源里还没有插件',
+    }));
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement('article');
+    card.className = `plugin-card${item.installed ? ' is-installed' : ''}${item.enabled ? ' is-enabled' : ''}`;
+
+    const top = document.createElement('div');
+    top.className = 'plugin-top';
+    const name = document.createElement('span');
+    name.className = 'plugin-name';
+    name.textContent = item.name;
+    const version = document.createElement('span');
+    version.className = 'plugin-version';
+    version.textContent = `v${item.version}`;
+    top.append(name, version);
+    card.appendChild(top);
+
+    const meta = document.createElement('div');
+    meta.className = 'plugin-meta';
+    meta.textContent = `${item.author || '未知作者'} · ${pluginTypeName(item.type)} · ${pluginSourceName(item)}`;
+    card.appendChild(meta);
+
+    const desc = document.createElement('p');
+    desc.className = 'plugin-desc';
+    desc.textContent = item.description || '没有说明';
+    card.appendChild(desc);
+
+    if ((item.tags || []).length) {
+      const tags = document.createElement('div');
+      tags.className = 'plugin-tags';
+      for (const tag of item.tags) {
+        const chip = document.createElement('span');
+        chip.className = 'tag';
+        chip.textContent = tag;
+        tags.appendChild(chip);
+      }
+      card.appendChild(tags);
+    }
+
+    const status = document.createElement('div');
+    status.className = 'plugin-status';
+    if (!item.installed) {
+      status.textContent = '未安装';
+    } else if (item.enabled) {
+      status.textContent = item.updateAvailable ? `已启用 · 可更新到 v${item.version}` : '已启用';
+      status.dataset.tone = item.updateAvailable ? 'warn' : 'ok';
+    } else {
+      status.textContent = '已安装 · 已停用';
+    }
+    card.appendChild(status);
+
+    const actions = document.createElement('div');
+    actions.className = 'plugin-actions';
+    const addAction = (label, action, kind = 'ghost') => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = kind === 'primary' ? 'btn btn-primary' : 'ghost-btn';
+      button.textContent = label;
+      button.disabled = pluginBusy;
+      button.addEventListener('click', () => runPluginAction(item, action));
+      actions.appendChild(button);
+    };
+    if (!item.installed) {
+      addAction('安装', 'install', 'primary');
+    } else {
+      addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
+      if (item.updateAvailable) addAction('更新', 'update', 'primary');
+      addAction('卸载', 'uninstall');
+    }
+    card.appendChild(actions);
+    grid.appendChild(card);
+  }
+}
+
+async function loadPlugins() {
+  if (!api) return;
+  const grid = $('pluginGrid');
+  try {
+    const data = await api.list_plugins();
+    if (!data || !data.ok) {
+      if (grid) grid.innerHTML = '<p class="empty-note">读不到插件列表</p>';
+      return;
+    }
+    pluginItems = data.items || [];
+    pluginRemote = data.remoteSource || '';
+    const sourceInput = $('pluginSource');
+    if (sourceInput && document.activeElement !== sourceInput) sourceInput.value = pluginRemote;
+    const hint = $('pluginSourceHint');
+    if (hint) hint.textContent = pluginRemote
+      ? `当前：远程插件源 ${pluginRemote}`
+      : '当前：内置插件源。远程源只加载清单，安装前会再次确认。';
+    renderPlugins();
+  } catch (err) {
+    if (grid) grid.innerHTML = '<p class="empty-note">读取插件列表失败</p>';
+    appendLog(`读取插件列表失败：${err}`, 'bad');
+  }
+}
+
+async function runPluginAction(item, action) {
+  if (!api || pluginBusy) return;
+  if (action === 'install' || action === 'update') {
+    if (!item.builtin) {
+      const source = item.download || '远程地址';
+      if (!window.confirm(`「${item.name}」来自：${source}\n插件会以本机权限运行，确定安装？`)) return;
+    }
+  }
+  if (action === 'uninstall' && !window.confirm(`卸载「${item.name}」？`)) return;
+
+  pluginBusy = true;
+  renderPlugins();
+  const labels = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用' };
+  try {
+    let result;
+    if (action === 'install') result = await api.install_plugin(item.id);
+    else if (action === 'update') result = await api.update_plugin(item.id);
+    else if (action === 'uninstall') result = await api.uninstall_plugin(item.id);
+    else result = await api.set_plugin_enabled(item.id, action === 'enable');
+    const hint = $('pluginHint');
+    if (hint) hint.textContent = (result && result.message) || `${labels[action]}完成`;
+    appendLog((result && result.message) || `${item.name}：${labels[action]}完成`, result && result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    appendLog(`插件操作失败：${err}`, 'bad');
+  } finally {
+    pluginBusy = false;
+    await loadPlugins();
+  }
+}
+
+async function loadPluginSource() {
+  if (!api || pluginBusy) return;
+  const url = ($('pluginSource').value || '').trim();
+  if (!url) {
+    $('pluginHint').textContent = '先填插件源地址';
+    return;
+  }
+  pluginBusy = true;
+  renderPlugins();
+  try {
+    const result = await api.refresh_plugin_catalog(url);
+    $('pluginHint').textContent = (result && result.message) || '插件源已加载';
+    appendLog((result && result.message) || '插件源已加载', result && result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    $('pluginHint').textContent = `加载插件源失败：${err}`;
+  } finally {
+    pluginBusy = false;
+    await loadPlugins();
+  }
+}
+
+async function clearPluginSource() {
+  if (!api || pluginBusy) return;
+  try {
+    const result = await api.clear_plugin_source();
+    appendLog((result && result.message) || '已清除远程插件源', result && result.ok ? 'ok' : 'bad');
+  } finally {
+    await loadPlugins();
+  }
+}
+
+async function openPluginDir() {
+  if (!api) return;
+  const result = await api.open_plugin_dir().catch(() => null);
+  if (result && !result.ok) appendLog(result.message || '打不开插件目录', 'bad');
 }
 
 /* ---------- 启动 ---------- */
@@ -1126,19 +2380,77 @@ function bind() {
   $('btnRefresh').addEventListener('click', refresh);
   $('btnBack').addEventListener('click', () => switchTab('env'));
   $('btnLive').addEventListener('click', toggleLive);
+  $('btnOpenControl').addEventListener('click', async () => {
+    if (!api) return;
+    const r = await api.open_control().catch(() => null);
+    if (r && !r.ok) appendLog(r.message || '打不开控制台', 'bad');
+  });
+  $('btnSaveNetwork').addEventListener('click', saveNetwork);
+  $('btnTestNetwork').addEventListener('click', testNetwork);
+  $('btnObsApply').addEventListener('click', () => saveObs(true));
+  $('btnObsSave').addEventListener('click', () => saveObs(false));
+  $('btnObsOpen').addEventListener('click', openObsFromPage);
+  $('btnObsPreview').addEventListener('click', previewObs);
+  $('btnObsRestart').addEventListener('click', restartHostAction);
+  $('btnObsRefresh').addEventListener('click', () => loadObs(true));
+  $('btnLoadPluginSource').addEventListener('click', loadPluginSource);
+  $('btnClearPluginSource').addEventListener('click', clearPluginSource);
+  $('btnPluginRefresh').addEventListener('click', loadPlugins);
+  $('btnPluginOpenDir').addEventListener('click', openPluginDir);
+  $('btnPluginRestart').addEventListener('click', restartHostAction);
+  $('pluginSearch').addEventListener('input', renderPlugins);
+  $('pluginType').addEventListener('change', renderPlugins);
+  document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => {
+    radio.addEventListener('change', () => { if (radio.checked) selectObsPreset(radio.value); });
+  });
+  document.querySelectorAll('#obsCustom input, #obsCustom select').forEach((input) => {
+    const event = input.tagName === 'SELECT' ? 'change' : 'input';
+    input.addEventListener(event, () => {
+      if (obsBusy) return;
+      if (input.id === 'obsCanvas') {
+        const next = obsCanvasDims();
+        scaleObsRects(next);
+      }
+      markObsCustom();
+      renderObsPreview();
+    });
+  });
+  bindObsPreview();
+  $('btnReloadNetwork').addEventListener('click', loadNetwork);
+  $('netMode').addEventListener('change', setNetworkModeState);
+  $('btnInstallDeps').addEventListener('click', installDependencies);
+  $('btnMakeObs').addEventListener('click', makeObsScene);
+  $('btnOpenObs').addEventListener('click', openObs);
+  $('btnLoginBili').addEventListener('click', loginBilibili);
+  $('btnRestartHost').addEventListener('click', restartHostAction);
+  $('btnStopHost').addEventListener('click', stopHostAction);
+  $('btnReloadAvatars').addEventListener('click', () => {
+    avatarLoaded = false;
+    avatarRetryAt = 0;
+    loadAvatarPacks();
+  });
   $('btnTestChat').addEventListener('click', sendTestChat);
+  $('testText').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) sendTestChat();
+  });
   bindGames();
   bindAvatarPicker();
   bindMediaGen();
   loadAvatarPacks();
   // 回车直接发，少点一次
   $('btnSaveSettings').addEventListener('click', saveSettings);
+  $('btnReloadSettings').addEventListener('click', () => {
+    settingsCache = null;
+    personaCache = null;
+    loadSettings(true);
+  });
 
   // 启动就预取配置：等用户点开设置页时缓存已经就绪，连第一次都不会闪。
   // 放在 setTimeout 里避免和首屏渲染抢时间。
   setTimeout(() => { loadSettings().catch(() => {}); }, 400);
   bindPaths();
   loadPaths();
+  loadNetwork();
   refresh();
 }
 

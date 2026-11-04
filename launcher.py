@@ -17,11 +17,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -47,6 +50,12 @@ def ui_dir() -> Path:
 
 BASE = app_dir()
 PROJECT = BASE / 'dafeiyu-vtuber'
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+try:
+    from host import plugin_market
+except Exception:  # 项目代码缺失时插件页显示错误，不影响其他功能
+    plugin_market = None
 
 # 打包成 --windowed 后自身没有控制台，但子进程（tasklist / python / wmic）会自己
 # 开一个黑窗口，一闪就关。控制台页每 3 秒查一次 OBS 进程，于是黑窗不停闪。
@@ -60,7 +69,69 @@ GAME_CANDIDATES = [
 ]
 BUILD_DLL = BASE / 'STS2-Agent-dafeiyu' / 'STS2AIAgent' / 'bin' / 'Release' / 'net9.0' / 'STS2AIAgent.dll'
 STATIC_FILES = ('STS2AIAgent.pck', 'mod_id.json')
-HOST_PORT = 8765
+
+
+def _read_host_port() -> int:
+    """主播程序端口：优先 launcher_settings.json 的 server.port，其次 config.yaml。"""
+    try:
+        raw = launcher_paths.load_config()
+        server = raw.get('server') if isinstance(raw.get('server'), dict) else {}
+        port = int(server.get('port') or 0)
+        if 1024 <= port <= 65535:
+            return port
+    except Exception:
+        pass
+    try:
+        text = (PROJECT / 'config.yaml').read_text(encoding='utf-8')
+    except OSError:
+        return 8765
+    in_server = False
+    for line in text.splitlines():
+        if re.match(r'^server:\s*(#.*)?$', line):
+            in_server = True
+            continue
+        if not in_server:
+            continue
+        match = re.match(r'^\s+port:\s*(\d+)', line)
+        if match:
+            return int(match.group(1))
+        if line.strip() and not line.startswith((' ', '\t', '#')):
+            break
+    return 8765
+
+
+# 系统代理（梯子）会把 127.0.0.1 的请求也接走，代理端对本地端口通常直接 502。
+# 主播程序和启动器在同一台机器上，所有本机请求一律绕过代理。
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _active_host_port() -> int | None:
+    """主播程序运行时会写 runtime/host-port.txt；优先用它，避免改了端口后
+    启动器找不到还跑在旧端口上的进程。文件可能是崩溃留下的，先验证健康。"""
+    port_file = PROJECT / 'runtime' / 'host-port.txt'
+    try:
+        port = int(port_file.read_text(encoding='utf-8').strip())
+        if not 1024 <= port <= 65535:
+            return None
+    except (OSError, ValueError):
+        return None
+    try:
+        with _LOCAL_OPENER.open(f'http://127.0.0.1:{port}/health', timeout=1.5) as response:
+            if response.status == 200:
+                return port
+    except Exception:
+        try:
+            port_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return None
+
+
+HOST_PORT = _active_host_port() or _read_host_port()
+
+
+def local_open(url, timeout=5):
+    return _LOCAL_OPENER.open(url, timeout=timeout)
 
 
 def sha256_of(path: Path) -> str:
@@ -92,7 +163,7 @@ def obs_running() -> bool:
 
 def host_alive() -> bool:
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/health', timeout=2) as r:
+        with local_open(f'http://127.0.0.1:{HOST_PORT}/health', timeout=2) as r:
             return r.status == 200
     except Exception:
         return False
@@ -290,16 +361,32 @@ class Api:
             return {'ok': False, 'message': f'安装失败：{type(exc).__name__}: {exc}'}
 
     def start_host(self) -> dict:
+        global HOST_PORT
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在安装/处理其他任务，完成后再启动'}
+        new_port = _read_host_port()
+        if new_port != HOST_PORT:
+            if host_alive():   # 旧端口还有进程：先重启，别起两个
+                return {'ok': False, 'message': f'端口已改为 {new_port}，先点「重启主播程序」'}
+            HOST_PORT = new_port
         if host_alive():
             return {'ok': True, 'message': '主播程序已经在运行了'}
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.settimeout(0.4)
+                probe.connect(('127.0.0.1', HOST_PORT))
+            return {'ok': False, 'message': f'端口 {HOST_PORT} 已被其他程序监听，换一个服务端口'}
+        except OSError:
+            pass  # 连不上通常就是空闲；TIME_WAIT 也不会误报
         py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
         if not py.is_file():
-            return {'ok': False, 'message': '虚拟环境不存在，先跑 bootstrap.bat'}
+            return {'ok': False, 'message': '虚拟环境不存在，先安装依赖或跑 bootstrap.bat'}
         try:
             env = dict(os.environ)
-            # 本地网关和抖音都不能走系统代理，否则 127.0.0.1 的请求会被代理端挡掉
-            for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
-                env.pop(k, None)
+            # 代理模式（system / proxy / direct）来自运行设置；pip 和主播程序用同一套。
+            launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
+            env['PYTHONUTF8'] = '1'
             flags = subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0
             _state['host_proc'] = subprocess.Popen([str(py), '-m', 'host.app'], cwd=str(PROJECT),
                                               env=env, creationflags=flags)
@@ -311,6 +398,374 @@ class Api:
                 return {'ok': True, 'message': '主播程序已就绪，控制台会自动加载'}
             time.sleep(0.5)
         return {'ok': False, 'message': '等了 20 秒还没就绪，看弹出的控制台窗口里的报错'}
+
+    def stop_host(self) -> dict:
+        """先让主播程序自己优雅退出；失败再终止启动器拉起的那个进程。"""
+        global HOST_PORT
+        if not host_alive():
+            _state['host_proc'] = None
+            return {'ok': True, 'message': '主播程序本来就没在运行'}
+        base = f'http://127.0.0.1:{HOST_PORT}'
+        try:
+            req = urllib.request.Request(
+                base + '/api/shutdown', data=b'{}',
+                headers={'Content-Type': 'application/json', 'Origin': base},
+                method='POST')
+            with local_open(req, timeout=5):
+                pass
+        except Exception:
+            pass
+        for _ in range(16):
+            if not host_alive():
+                _state['host_proc'] = None
+                return {'ok': True, 'message': '主播程序已停止'}
+            time.sleep(0.5)
+        proc = _state.get('host_proc')
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            _state['host_proc'] = None
+            if not host_alive():
+                return {'ok': True, 'message': '主播程序已停止'}
+        return {'ok': False, 'message': '停止超时，请手动关闭主播程序窗口'}
+
+    def restart_host(self) -> dict:
+        global HOST_PORT
+        stopped = self.stop_host()
+        if not stopped.get('ok'):
+            return stopped
+        HOST_PORT = _read_host_port()
+        time.sleep(0.4)
+        started = self.start_host()
+        if started.get('ok'):
+            started['message'] = f'主播程序已重启，端口 {HOST_PORT}'
+        return started
+
+    # ---------- 运行设置 / 网络 ----------
+
+    def get_runtime_config(self) -> dict:
+        runtime = launcher_paths.runtime_settings()
+        return {
+            'ok': True,
+            **runtime,
+            'currentPort': HOST_PORT,
+            'restartRequired': runtime['server']['port'] != HOST_PORT,
+            'hostRunning': host_alive(),
+        }
+
+    def save_runtime_config(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '参数不对'}
+        server = payload.get('server') if isinstance(payload.get('server'), dict) else None
+        network = payload.get('network') if isinstance(payload.get('network'), dict) else None
+        result = launcher_paths.save_runtime_settings(server, network)
+        result.update({
+            'currentPort': HOST_PORT,
+            'restartRequired': result.get('server', {}).get('port') != HOST_PORT,
+            'hostRunning': host_alive(),
+        })
+        return result
+
+    def test_network(self, payload: dict | None = None) -> dict:
+        """用当前/指定的代理设置测试 DeepSeek 和 ElevenLabs 的连通性。"""
+        payload = payload if isinstance(payload, dict) else {}
+        runtime = launcher_paths.runtime_settings()
+        incoming = payload.get('network')
+        network = launcher_paths._clean_runtime_network({
+            **runtime['network'],
+            **(incoming if isinstance(incoming, dict) else {}),
+        })
+        mode = network['mode']
+        if mode == 'proxy':
+            proxy = launcher_paths.proxy_url(network)
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({'http': proxy, 'https': proxy}))
+        elif mode == 'direct':
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        else:
+            opener = urllib.request.build_opener()
+
+        targets = {'deepseek': 'https://api.deepseek.com', 'elevenlabs': 'https://api.elevenlabs.io'}
+        results = []
+        for name, url in targets.items():
+            started = time.monotonic()
+            try:
+                request = urllib.request.Request(url, headers={'User-Agent': 'DaFeiYu-Launcher/1.0'})
+                with opener.open(request, timeout=10) as response:
+                    latency = int((time.monotonic() - started) * 1000)
+                    results.append({'name': name, 'ok': True, 'status': response.status,
+                                    'latency': latency, 'message': f'HTTP {response.status}，{latency} ms'})
+            except urllib.error.HTTPError as exc:
+                latency = int((time.monotonic() - started) * 1000)
+                results.append({'name': name, 'ok': True, 'status': exc.code,
+                                'latency': latency, 'message': f'HTTP {exc.code}，{latency} ms'})
+            except Exception as exc:
+                results.append({'name': name, 'ok': False, 'status': None,
+                                'latency': None, 'message': f'连不上：{type(exc).__name__}'})
+        return {'ok': True, 'results': results}
+
+    # ---------- 插件市场 ----------
+
+    def _network_opener(self):
+        network = launcher_paths.runtime_settings()['network']
+        mode = network.get('mode')
+        if mode == 'proxy':
+            url = launcher_paths.proxy_url(network)
+            return urllib.request.build_opener(urllib.request.ProxyHandler({'http': url, 'https': url}))
+        if mode == 'direct':
+            return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return urllib.request.build_opener()
+
+    def list_plugins(self) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'items': [], 'message': '项目里的插件模块不可用'}
+        return plugin_market.catalog()
+
+    def install_plugin(self, plugin_id: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.install(plugin_id, force=False, opener=self._network_opener())
+
+    def update_plugin(self, plugin_id: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.install(plugin_id, force=True, opener=self._network_opener())
+
+    def uninstall_plugin(self, plugin_id: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.uninstall(plugin_id)
+
+    def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.set_enabled(plugin_id, bool(enabled))
+
+    def refresh_plugin_catalog(self, url: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.refresh_remote(url, opener=self._network_opener())
+
+    def clear_plugin_source(self) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.clear_remote()
+
+    def open_plugin_dir(self) -> dict:
+        folder = BASE / 'plugins'
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if os.name == 'nt':
+                os.startfile(str(folder))
+            else:
+                import subprocess
+                subprocess.Popen(['xdg-open', str(folder)])
+            return {'ok': True, 'message': f'已打开 {folder}'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'打开插件目录失败：{exc}'}
+
+    # ---------- OBS 预设 ----------
+
+    def get_obs_config(self) -> dict:
+        appdata = os.environ.get('APPDATA')
+        obs_dir = Path(appdata) / 'obs-studio' if appdata else None
+        scene_path = obs_dir / 'basic' / 'scenes' / 'DaFeiYu.json' if obs_dir else None
+        profile_path = obs_dir / 'basic' / 'profiles' / 'DaFeiYu' / 'basic.ini' if obs_dir else None
+        hit = launcher_paths.detect('obs')
+        return {
+            'ok': True,
+            'obs': launcher_paths.obs_settings(),
+            'obsRunning': obs_running(),
+            'hostRunning': host_alive(),
+            'obsPath': hit.get('path') if hit.get('ok') else '',
+            'scenePath': str(scene_path) if scene_path else '',
+            'sceneExists': bool(scene_path and scene_path.is_file()),
+            'profilePath': str(profile_path) if profile_path else '',
+            'profileExists': bool(profile_path and profile_path.is_file()),
+            'previewUrl': f'http://127.0.0.1:{HOST_PORT}/overlay/preview/' if host_alive() else '',
+        }
+
+    def save_obs_config(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '参数不对'}
+        result = launcher_paths.save_obs_settings(payload.get('obs') if isinstance(payload.get('obs'), dict) else payload)
+        result.update({'hostRunning': host_alive(), 'currentPort': HOST_PORT, 'obsRunning': obs_running()})
+        return result
+
+    def open_preview(self) -> dict:
+        if not host_alive():
+            return {'ok': False, 'message': '主播程序没启动，先启动再看预览'}
+        return self.open_url(f'http://127.0.0.1:{HOST_PORT}/overlay/preview/')
+
+    # ---------- 环境安装 / 外部程序 ----------
+
+    def _venv_python(self) -> Path:
+        return PROJECT / '.venv' / 'Scripts' / 'python.exe'
+
+    def _find_bootstrap_python(self) -> list[str] | None:
+        if not getattr(sys, 'frozen', False) and sys.version_info >= (3, 11):
+            return [sys.executable]
+        for version in ('3.12', '3.13', '3.11'):
+            try:
+                check = subprocess.run(['py', f'-{version}', '-c', 'import sys'],
+                                       capture_output=True, timeout=10, creationflags=NO_WINDOW)
+                if check.returncode == 0:
+                    return ['py', f'-{version}']
+            except (OSError, subprocess.SubprocessError):
+                continue
+        found = shutil.which('python')
+        return [found] if found else None
+
+    def _stream_process(self, command, env, start, end, label):
+        creation = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+        proc = subprocess.Popen(
+            command, cwd=str(PROJECT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=creation, text=True, encoding='utf-8', errors='replace', bufsize=1,
+        )
+        lines, step = [], 0
+        for raw in proc.stdout:
+            line = re.sub(r'\x1b\[[0-9;]*m', '', (raw or '')).rstrip()
+            if not line:
+                continue
+            lines.append(line)
+            if len(lines) > 300:
+                lines = lines[-300:]
+            step += 1
+            pct = min(end, start + min(end - start - 2, int(step * 1.6)))
+            self._log(line[:300])
+            self._push('setProgress', pct, f'{label}…')
+        return proc.wait(), lines
+
+    def install_dependencies(self) -> dict:
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
+            _state['busy'] = True
+        try:
+            return self._install_dependencies()
+        finally:
+            _state['busy'] = False
+
+    def _install_dependencies(self) -> dict:
+        if host_alive():
+            return {'ok': False, 'message': '先停止主播程序，再安装/更新依赖'}
+        py = self._venv_python()
+        if not py.is_file():
+            boot = self._find_bootstrap_python()
+            if not boot:
+                return {'ok': False, 'message': '没找到可用的 Python 3.11+，先安装 Python'}
+            self._push('setProgress', 4, '创建虚拟环境…')
+            self._log('正在创建 .venv…')
+            try:
+                created = subprocess.run(
+                    [*boot, '-m', 'venv', str(PROJECT / '.venv')],
+                    cwd=str(PROJECT), capture_output=True, timeout=180, creationflags=NO_WINDOW,
+                    text=True, encoding='utf-8', errors='replace')
+            except (OSError, subprocess.SubprocessError) as exc:
+                return {'ok': False, 'message': f'创建虚拟环境失败：{exc}'}
+            if created.returncode != 0:
+                tail = (created.stderr or created.stdout or '').strip().splitlines()[-3:]
+                return {'ok': False, 'message': '创建虚拟环境失败：' + (' / '.join(tail) or '未知错误')}
+            py = self._venv_python()
+        if not py.is_file():
+            return {'ok': False, 'message': '虚拟环境里没有 python.exe'}
+        requirements = PROJECT / 'requirements.txt'
+        if not requirements.is_file():
+            return {'ok': False, 'message': 'requirements.txt 不存在'}
+        env = dict(os.environ)
+        launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
+        env['PYTHONUTF8'] = '1'
+        self._push('setProgress', 12, '安装依赖…')
+        self._log('开始安装 Python 依赖（日志较多，请稍候）…')
+        try:
+            code, lines = self._stream_process(
+                [str(py), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(requirements)],
+                env, 14, 94, '安装依赖')
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {'ok': False, 'message': f'启动 pip 失败：{exc}'}
+        if code != 0:
+            tail = ' / '.join(line.strip() for line in (lines or [])[-3:] if line.strip())
+            return {'ok': False, 'message': f'依赖安装失败（退出码 {code}）：{tail or "看日志"}'}
+        try:
+            verify = subprocess.run(
+                [str(py), '-c', 'import aiohttp, yaml, dotenv, pypinyin'],
+                capture_output=True, timeout=60, creationflags=NO_WINDOW)
+            if verify.returncode != 0:
+                return {'ok': False, 'message': '安装完成但导入检查失败，看日志末尾'}
+        except (OSError, subprocess.SubprocessError):
+            pass
+        self._push('setProgress', 100, '依赖安装完成')
+        self._log('依赖安装完成', 'ok')
+        return {'ok': True, 'message': '依赖安装完成'}
+
+    def make_obs_scene(self) -> dict:
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
+            _state['busy'] = True
+        try:
+            if obs_running():
+                return {'ok': False, 'message': '先完全退出 OBS，再生成场景配置'}
+            py = self._venv_python()
+            script = PROJECT / 'scripts' / 'make_obs.py'
+            if not py.is_file():
+                return {'ok': False, 'message': '虚拟环境不存在，先安装依赖'}
+            if not script.is_file():
+                return {'ok': False, 'message': '找不到 scripts/make_obs.py'}
+            env = dict(os.environ)
+            env['PYTHONUTF8'] = '1'
+            self._push('setProgress', 5, '生成 OBS 场景…')
+            try:
+                code, lines = self._stream_process([str(py), str(script)], env, 8, 96, '生成 OBS 场景')
+            except (OSError, subprocess.SubprocessError) as exc:
+                return {'ok': False, 'message': f'启动脚本失败：{exc}'}
+            if code != 0:
+                tail = ' / '.join(line.strip() for line in (lines or [])[-2:] if line.strip())
+                return {'ok': False, 'message': f'生成失败：{tail or "看日志"}'}
+            self._push('setProgress', 100, 'OBS 场景已生成')
+            return {'ok': True, 'message': 'OBS 场景已生成，现在可以打开 OBS'}
+        finally:
+            _state['busy'] = False
+
+    def open_obs(self) -> dict:
+        hit = launcher_paths.detect('obs')
+        if not hit.get('ok'):
+            return {'ok': False, 'message': '没找到 OBS，先在环境页选择安装目录'}
+        bat = BASE / 'obs.bat'
+        if not bat.is_file():
+            bat = PROJECT / 'obs.bat'
+        try:
+            if bat.is_file():
+                subprocess.Popen(['cmd', '/c', str(bat)], cwd=str(BASE),
+                                 creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
+            else:
+                exe = Path(hit['path']) / 'obs64.exe'
+                if not exe.is_file():
+                    return {'ok': False, 'message': '没找到 obs64.exe'}
+                subprocess.Popen([str(exe)], cwd=str(exe.parent))
+            return {'ok': True, 'message': '正在打开 OBS'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'打开 OBS 失败：{exc}'}
+
+    def login_bilibili(self) -> dict:
+        py = self._venv_python()
+        script = PROJECT / 'scripts' / 'login_bilibili.py'
+        if not py.is_file():
+            return {'ok': False, 'message': '虚拟环境不存在，先安装依赖'}
+        if not script.is_file():
+            return {'ok': False, 'message': '找不到 scripts/login_bilibili.py'}
+        try:
+            subprocess.Popen([str(py), str(script)], cwd=str(PROJECT),
+                             creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
+            return {'ok': True, 'message': '已打开登录窗口，用 B站 App 扫码即可'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'打开登录窗口失败：{exc}'}
 
     def detect_paths(self) -> dict:
         """游戏 / OBS / 直播伴侣的自动定位结果。"""
@@ -340,15 +795,21 @@ class Api:
             return {'ok': False, 'message': '不支持的链接'}
         import webbrowser
         try:
-            webbrowser.open(url)
+            opened = webbrowser.open(url)
+            if not opened:
+                return {'ok': False, 'message': '系统没有可用的默认浏览器'}
             return {'ok': True}
         except Exception as exc:
             return {'ok': False, 'message': str(exc)}
 
+    def open_control(self) -> dict:
+        """在默认浏览器打开 Web 控制台（完整配置/形象/素材都在这里）。"""
+        return self.open_url(f'http://127.0.0.1:{HOST_PORT}/overlay/control/')
+
     def get_env_config(self) -> dict:
         """用户级配置（模型 key / 语音 / 房间号），已脱敏。"""
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/env-config', timeout=4) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/env-config', timeout=4) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到配置：{type(exc).__name__}'}
@@ -363,7 +824,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with local_open(req, timeout=10) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
@@ -371,7 +832,7 @@ class Api:
     def get_mod_config(self) -> dict:
         """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。"""
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/mod-config', timeout=4) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/mod-config', timeout=4) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到 Mod 配置：{type(exc).__name__}'}
@@ -386,7 +847,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with local_open(req, timeout=10) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
@@ -406,7 +867,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with local_open(req, timeout=15) as r:
                 data = json.loads(r.read().decode('utf-8'))
             return {'ok': bool(data.get('ok')), 'message': '已投递，等她回应'}
         except Exception as exc:
@@ -415,7 +876,7 @@ class Api:
     def get_avatar_packs(self) -> dict:
         """可用形象包列表。"""
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/avatar/packs', timeout=8) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/avatar/packs', timeout=8) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到形象列表：{type(exc).__name__}'}
@@ -436,7 +897,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with local_open(req, timeout=timeout) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'请求失败：{type(exc).__name__}'}
@@ -452,7 +913,7 @@ class Api:
 
     def media_list(self) -> dict:
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/media/list', timeout=10) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/media/list', timeout=10) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到素材：{type(exc).__name__}', 'items': []}
@@ -469,7 +930,7 @@ class Api:
     def get_games(self) -> dict:
         """游戏列表与当前选中的游戏。"""
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/games', timeout=8) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/games', timeout=8) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到游戏配置：{type(exc).__name__}'}
@@ -480,7 +941,7 @@ class Api:
     def get_persona(self) -> dict:
         """人格卡（系统提示词）。改完下一句就生效，不用重启。"""
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/persona', timeout=6) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/persona', timeout=6) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到人格卡：{type(exc).__name__}'}
@@ -495,7 +956,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with local_open(req, timeout=15) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}'}
@@ -510,7 +971,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with local_open(req, timeout=40) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'测试失败：{type(exc).__name__}'}
@@ -524,10 +985,15 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},
                 method='POST')
-            with urllib.request.urlopen(req, timeout=40) as r:
-                return json.loads(r.read().decode('utf-8'))
+            with local_open(req, timeout=40) as r:
+                data = json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'试听失败：{type(exc).__name__}'}
+        # 启动器页面是 file://，相对路径会被解析到本地文件；这里补成绝对地址。
+        url = data.get('audioUrl')
+        if data.get('ok') and isinstance(url, str) and url.startswith('/'):
+            data['audioUrl'] = f'http://127.0.0.1:{HOST_PORT}{url}'
+        return data
 
     def check_douyin(self, value: str) -> dict:
         """试解析直播间地址，看能不能认出房间。用户在设置页点「验证」时调。"""
@@ -535,7 +1001,7 @@ class Api:
             return {'ok': False, 'message': '先填内容再验证'}
         try:
             query = urllib.parse.quote(value.strip(), safe='')
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/douyin-check?value={query}',
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/douyin-check?value={query}',
                                         timeout=30) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
@@ -552,7 +1018,7 @@ class Api:
         缺任何一环就只报告缺口，不让界面显示「直播中」。
         """
         try:
-            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/status', timeout=3) as r:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/status', timeout=3) as r:
                 data = json.loads(r.read().decode('utf-8'))
         except Exception:
             return {'ok': False}
@@ -561,7 +1027,7 @@ class Api:
             'obs': obs_running(),
             'platform': data.get('bilibili') == 'connected',
             'avatar': bool(data.get('avatar_ready')),
-            'game': bool(data.get('game_online')),
+            'game': bool(data.get('game_online') or data.get('game_stream')),
         }
         # 游戏只是解说素材，不挡开播；前三环缺一样观众就看不到画面
         ready = link['obs'] and link['platform'] and link['avatar']
@@ -580,7 +1046,7 @@ class Api:
                 headers={'Content-Type': 'application/json',
                          'Origin': f'http://127.0.0.1:{HOST_PORT}'},  # 接口要求同源 Origin
                 method='POST')
-            with urllib.request.urlopen(req, timeout=20):
+            with local_open(req, timeout=20):
                 pass
             return {'ok': True, 'message': '已下播，她会先道别再整理记忆' if action == 'end' else '已开播'}
         except Exception as exc:

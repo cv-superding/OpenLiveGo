@@ -32,6 +32,14 @@
           <span class="nav-icon" aria-hidden="true">◆</span>
           <span>游戏</span>
         </button>
+        <button class="nav-item" data-tab="obs" type="button">
+          <span class="nav-icon" aria-hidden="true">▣</span>
+          <span>OBS 预设</span>
+        </button>
+        <button class="nav-item" data-tab="plugins" type="button">
+          <span class="nav-icon" aria-hidden="true">✦</span>
+          <span>插件市场</span>
+        </button>
         <button class="nav-item" data-tab="settings" type="button">
           <span class="nav-icon" aria-hidden="true">⚙</span>
           <span>设置</span>
@@ -111,6 +119,38 @@
           </div>
         </div>
 
+        <h2 class="block-title">安装与网络</h2>
+        <div class="set-group">
+          <div class="set-head">
+            <h3>网络与端口</h3>
+            <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
+          </div>
+          <div class="set-fields">
+            <label class="set-field"><span>代理模式</span>
+              <select id="netMode">
+                <option value="system">跟随系统代理</option>
+                <option value="proxy">手动代理</option>
+                <option value="direct">直连</option>
+              </select>
+            </label>
+            <label class="set-field"><span>代理地址</span>
+              <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
+            </label>
+            <label class="set-field"><span>代理端口</span>
+              <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
+            </label>
+            <label class="set-field"><span>服务端口</span>
+              <input id="serverPort" type="number" min="1024" max="65535" value="8765">
+            </label>
+          </div>
+          <div class="set-actions">
+            <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
+            <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
+            <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
+            <span class="save-hint" id="netHint"></span>
+          </div>
+        </div>
+
         <div class="progress-wrap" id="progressWrap" hidden>
           <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
           <p class="progress-text" id="progressText"></p>
@@ -120,6 +160,14 @@
           <button class="btn btn-primary" id="btnPrimary" type="button">安装 / 更新 Mod</button>
           <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
         </div>
+
+        <div class="actions">
+          <button class="btn btn-ghost" id="btnInstallDeps" type="button">安装 / 修复依赖</button>
+          <button class="btn btn-ghost" id="btnMakeObs" type="button">生成 OBS 场景</button>
+          <button class="btn btn-ghost" id="btnOpenObs" type="button">打开 OBS</button>
+          <button class="btn btn-ghost" id="btnLoginBili" type="button">B站扫码登录</button>
+        </div>
+        <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；B站扫码登录会打开一个新控制台窗口。</p>
 
         <h2 class="block-title">日志</h2>
         <div class="log" id="log" aria-live="polite"></div>
@@ -158,11 +206,15 @@
 
           <div class="actions">
             <button class="btn btn-primary" id="btnLive" type="button">开播</button>
+            <button class="btn btn-ghost" id="btnOpenControl" type="button">浏览器控制台</button>
+            <button class="btn btn-ghost" id="btnRestartHost" type="button">重启主播程序</button>
+            <button class="btn btn-ghost" id="btnStopHost" type="button">停止主播程序</button>
           </div>
 
           <h2 class="block-title">形象</h2>
           <div class="avatar-row">
             <select id="avatarPack" class="avatar-select"></select>
+            <button class="ghost-btn" id="btnReloadAvatars" type="button">刷新</button>
             <div class="avatar-actions" id="avatarActions"></div>
           </div>
           <p class="test-tip" id="avatarTip">换形象后 OBS 里的形象页会自动重载。</p>
@@ -192,6 +244,20 @@
             <button class="btn btn-ghost" id="btnTestChat" type="button">发送</button>
           </div>
           <p class="test-tip">和真实弹幕走完全一样的链路。注意：OBS 里的形象页没连上时，她只会处理到「准备说话」这一步，不会真的出声。</p>
+
+          <h2 class="block-title">观众建议板</h2>
+          <div class="paths" id="guidanceList">
+            <div class="path">
+              <span class="card-dot"></span>
+              <div class="path-body">
+                <span class="path-value">暂时还没有观众建议</span>
+              </div>
+            </div>
+          </div>
+          <p class="test-tip">她回弹幕时听出的打法建议会摆在这里，打牌的 AI 每次决策前会看一眼，自己决定听不听。</p>
+
+          <h2 class="block-title">最近动态</h2>
+          <ol class="feed" id="activityFeed" aria-live="polite"></ol>
 
           <h2 class="block-title">记录</h2>
           <div class="paths">
@@ -225,8 +291,219 @@
         <div class="actions">
           <button class="btn btn-primary" id="btnSaveGames" type="button">保存游戏配置</button>
           <button class="btn btn-ghost" id="btnAddGame" type="button">+ 添加游戏</button>
+          <button class="btn btn-ghost" id="btnReloadGames" type="button">重新读取</button>
           <span class="save-hint" id="gamesHint"></span>
         </div>
+      </section>
+
+      <section class="panel" id="panel-obs">
+        <header class="page-head">
+          <h1>OBS 预设</h1>
+          <p>横屏 / 竖屏、常用组件和画面源；拖动预览里的色块就能调位置和大小，再一键写入 OBS 场景</p>
+        </header>
+
+        <div class="paths" id="obsStatusList">
+          <div class="path" id="obsStateRow">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">OBS 状态</span>
+              <span class="path-value" id="obsState">检测中…</span>
+            </div>
+          </div>
+          <div class="path">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">场景集合</span>
+              <span class="path-value" id="obsScenePath">—</span>
+            </div>
+          </div>
+          <div class="path">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">配置文件</span>
+              <span class="path-value" id="obsProfilePath">—</span>
+            </div>
+          </div>
+          <div class="path">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">OBS 程序</span>
+              <span class="path-value" id="obsExePath">—</span>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="block-title">画面预设</h2>
+        <div class="obs-presets" id="obsPresets">
+          <label class="obs-preset" data-preset="standard">
+            <input type="radio" name="obsPreset" value="standard">
+            <span class="obs-preset-name">标准横屏</span>
+            <span class="obs-preset-desc">左侧状态/弹幕，右侧游戏画面</span>
+          </label>
+          <label class="obs-preset" data-preset="right">
+            <input type="radio" name="obsPreset" value="right">
+            <span class="obs-preset-name">弹幕在右</span>
+            <span class="obs-preset-desc">游戏靠左，弹幕放到右上（不显示状态卡）</span>
+          </label>
+          <label class="obs-preset" data-preset="fullscreen">
+            <input type="radio" name="obsPreset" value="fullscreen">
+            <span class="obs-preset-name">游戏全屏 + 浮层</span>
+            <span class="obs-preset-desc">游戏铺满画布，状态/弹幕/字幕浮在上面</span>
+          </label>
+          <label class="obs-preset" data-preset="minimal">
+            <input type="radio" name="obsPreset" value="minimal">
+            <span class="obs-preset-name">极简</span>
+            <span class="obs-preset-desc">只保留舞台、游戏、字幕和形象</span>
+          </label>
+          <label class="obs-preset" data-preset="portrait">
+            <input type="radio" name="obsPreset" value="portrait">
+            <span class="obs-preset-name">竖屏直播 9:16</span>
+            <span class="obs-preset-desc">1080×1920：游戏在上，形象居中，弹幕在右，适合手机平台</span>
+          </label>
+        </div>
+        <p class="test-tip" id="obsPresetHint">选择预设会填入下面的布局，可以再微调；修改后点「应用并生成场景」。</p>
+
+        <h2 class="block-title">布局预览</h2>
+        <div class="obs-preview-head">
+          <span class="obs-preview-dims" id="obsPreviewDims">1920×1080</span>
+          <span class="obs-preview-tip">拖动色块移动，拖右下角的小方块缩放；虚线表示该画面源未启用</span>
+        </div>
+        <div class="obs-preview" id="obsPreview">
+          <div class="obs-preview-canvas" id="obsPreviewCanvas">
+            <div class="obs-preview-part" data-part="game"><span>游戏画面</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+            <div class="obs-preview-part" data-part="danmaku"><span>弹幕</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+            <div class="obs-preview-part" data-part="status"><span>状态卡</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+            <div class="obs-preview-part" data-part="subtitle"><span>字幕</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+            <div class="obs-preview-part" data-part="avatar"><span>形象</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+            <div class="obs-preview-part" data-part="music"><span>点歌台</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+          </div>
+        </div>
+
+        <details class="obs-custom" id="obsCustom">
+          <summary>自定义布局</summary>
+          <div class="obs-grid">
+            <label class="set-field"><span>画布尺寸</span>
+              <select id="obsCanvas">
+                <option value="1920x1080">1920 × 1080（横屏）</option>
+                <option value="1280x720">1280 × 720（横屏）</option>
+                <option value="1080x1920">1080 × 1920（竖屏）</option>
+                <option value="720x1280">720 × 1280（竖屏）</option>
+              </select>
+            </label>
+            <label class="set-field"><span>游戏区域</span>
+              <div class="obs-quad">
+                <input id="ogL" type="number" min="0" placeholder="左">
+                <input id="ogT" type="number" min="0" placeholder="上">
+                <input id="ogW" type="number" min="1" placeholder="宽">
+                <input id="ogH" type="number" min="1" placeholder="高">
+              </div>
+            </label>
+            <label class="set-field"><span>弹幕区域</span>
+              <div class="obs-quad">
+                <input id="odL" type="number" min="0" placeholder="左">
+                <input id="odT" type="number" min="0" placeholder="上">
+                <input id="odW" type="number" min="1" placeholder="宽">
+                <input id="odH" type="number" min="1" placeholder="高">
+              </div>
+            </label>
+            <label class="set-field"><span>游戏画面延迟（秒）</span>
+              <input id="obsDelay" type="number" min="0" max="30" step="0.5" value="0">
+            </label>
+            <div class="set-field is-wide"><span>常用组件（左 / 上 / 宽 / 高）</span>
+              <div class="obs-components" id="obsComponents">
+                <div class="obs-component-row" data-component="status">
+                  <b>状态卡</b>
+                  <input type="number" data-prop="left" min="0" placeholder="左">
+                  <input type="number" data-prop="top" min="0" placeholder="上">
+                  <input type="number" data-prop="width" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" min="1" placeholder="高">
+                </div>
+                <div class="obs-component-row" data-component="subtitle">
+                  <b>字幕</b>
+                  <input type="number" data-prop="left" min="0" placeholder="左">
+                  <input type="number" data-prop="top" min="0" placeholder="上">
+                  <input type="number" data-prop="width" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" min="1" placeholder="高">
+                </div>
+                <div class="obs-component-row" data-component="avatar">
+                  <b>形象</b>
+                  <input type="number" data-prop="left" min="0" placeholder="左">
+                  <input type="number" data-prop="top" min="0" placeholder="上">
+                  <input type="number" data-prop="width" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" min="1" placeholder="高">
+                </div>
+                <div class="obs-component-row" data-component="music">
+                  <b>点歌台</b>
+                  <input type="number" data-prop="left" min="0" placeholder="左">
+                  <input type="number" data-prop="top" min="0" placeholder="上">
+                  <input type="number" data-prop="width" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" min="1" placeholder="高">
+                </div>
+              </div>
+            </div>
+            <div class="set-field is-wide"><span>显示的画面源</span>
+              <div class="obs-sources" id="obsSources">
+                <label><input type="checkbox" data-source="stage" checked> 舞台背景</label>
+                <label><input type="checkbox" data-source="status" checked> 状态卡</label>
+                <label><input type="checkbox" data-source="danmaku" checked> 弹幕</label>
+                <label><input type="checkbox" data-source="subtitle" checked> 字幕</label>
+                <label><input type="checkbox" data-source="avatar" checked> 形象/声音</label>
+                <label><input type="checkbox" data-source="music" checked> 点歌台/音乐</label>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <div class="progress-wrap" id="obsProgressWrap" hidden>
+          <div class="progress-track"><div class="progress-fill" id="obsProgressFill"></div></div>
+          <p class="progress-text" id="obsProgressText"></p>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btnObsApply" type="button">应用并生成场景</button>
+          <button class="btn btn-ghost" id="btnObsSave" type="button">只保存布局</button>
+          <button class="btn btn-ghost" id="btnObsOpen" type="button">打开 OBS</button>
+          <button class="btn btn-ghost" id="btnObsPreview" type="button">打开预览</button>
+          <button class="btn btn-ghost" id="btnObsRestart" type="button">重启主播程序</button>
+          <button class="btn btn-ghost" id="btnObsRefresh" type="button">重新读取</button>
+        </div>
+        <p class="test-tip" id="obsHint">应用预设后需要重启主播程序，OBS 里的画面才会按新布局排列。生成场景前要先退出 OBS。</p>
+        <p class="test-tip">「打开预览」会显示全部叠层；实际 OBS 画面以「显示的画面源」勾选为准。改了服务端口后要重新生成场景，OBS 等待页才会跳到新端口。</p>
+      </section>
+
+      <section class="panel" id="panel-plugins">
+        <header class="page-head">
+          <h1>插件市场</h1>
+          <p>安装、启停和卸载插件；插件会以本机权限运行，只装可信来源</p>
+        </header>
+
+        <div class="plugin-source">
+          <label class="set-field"><span>插件源</span>
+            <div class="inline-test">
+              <input id="pluginSource" type="text" placeholder="https://example.com/plugins.json" autocomplete="off" spellcheck="false">
+              <button class="btn btn-small" id="btnLoadPluginSource" type="button">加载源</button>
+              <button class="btn btn-ghost" id="btnClearPluginSource" type="button">恢复内置</button>
+            </div>
+          </label>
+          <p class="test-tip" id="pluginSourceHint">当前：内置插件源。远程源只加载清单，安装前会再次确认。</p>
+        </div>
+
+        <div class="plugin-toolbar">
+          <input id="pluginSearch" type="text" placeholder="搜索插件…" autocomplete="off">
+          <select id="pluginType">
+            <option value="">全部类型</option>
+            <option value="python">运行时</option>
+            <option value="persona">人设</option>
+          </select>
+          <button class="btn btn-ghost" id="btnPluginRefresh" type="button">刷新</button>
+          <button class="btn btn-ghost" id="btnPluginOpenDir" type="button">插件目录</button>
+          <button class="btn btn-ghost" id="btnPluginRestart" type="button">重启主播程序</button>
+        </div>
+
+        <div class="plugin-grid" id="pluginGrid">
+          <p class="empty-note">正在读取插件列表…</p>
+        </div>
+        <p class="test-tip" id="pluginHint">插件安装/启停后需要重启主播程序才会生效。</p>
       </section>
 
       <section class="panel" id="panel-settings">
@@ -256,6 +533,7 @@
 
         <div class="actions">
           <button class="btn btn-primary" id="btnSaveSettings" type="button">保存设置</button>
+          <button class="btn btn-ghost" id="btnReloadSettings" type="button">重新读取</button>
           <span class="save-hint" id="saveHint"></span>
         </div>
       </section>
