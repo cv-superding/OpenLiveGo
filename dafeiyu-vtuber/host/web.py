@@ -386,7 +386,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         # collect() 里会查进程、扫目录，放到线程池里，别卡住状态轮询。
         data = await asyncio.get_running_loop().run_in_executor(
             None, preflight.collect, secrets, bool(hub.status.get('game_online')),
-            hub.status.get('bilibili') or 'disabled')
+            hub.status.get('bilibili') or 'disabled', getattr(hub, 'game_adapter', None))
         return web.json_response({'ok': True, **data})
     app.router.add_get('/api/preflight', preflight_check)
 
@@ -494,25 +494,37 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
 
     app.router.add_post('/api/shutdown', shutdown_host)
 
+    def _mod_adapter():
+        adapter = getattr(hub, 'game_adapter', None)
+        if adapter is not None and 'mod' in (getattr(adapter, 'capabilities', ()) or ()):
+            return adapter
+        return None
+
     async def mod_status(request):
-        from . import modinstall
-        result = await asyncio.get_running_loop().run_in_executor(None, modinstall.status)
+        adapter = _mod_adapter()
+        if adapter is None:
+            return web.json_response({'ok': False, 'message': '当前游戏插件不提供 Mod 工具'})
+        result = await asyncio.get_running_loop().run_in_executor(None, adapter.mod_status)
         return web.json_response({'ok': True, **result})
 
     async def install_mod(request):
-        # 复制 DLL 是同步磁盘操作，放 executor；游戏在跑时 install() 自己会拒绝。
+        # 复制 DLL 是同步磁盘操作，放 executor；游戏在跑时插件自己会拒绝。
         if not _same_origin(request):
             raise web.HTTPForbidden()
-        from . import modinstall
-        result = await asyncio.get_running_loop().run_in_executor(None, modinstall.install)
+        adapter = _mod_adapter()
+        if adapter is None:
+            return web.json_response({'ok': False, 'message': '当前游戏插件不提供 Mod 工具'})
+        result = await asyncio.get_running_loop().run_in_executor(None, adapter.install_mod)
         return web.json_response(result)
 
     async def mod_config(request):
-        from . import modconfig
+        adapter = _mod_adapter()
+        if adapter is None:
+            return web.json_response({'ok': False, 'message': '当前游戏插件不提供 Mod 工具'})
         if request.method == 'GET':
             def _read():
                 try:
-                    return modconfig.read()
+                    return adapter.mod_config_read()
                 except (OSError, RuntimeError) as exc:
                     return {'ok': False, 'message': str(exc)}
             # read() 里会查游戏进程（tasklist），别在事件循环里跑。
@@ -525,7 +537,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             raise web.HTTPBadRequest()
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
-        result = await asyncio.get_running_loop().run_in_executor(None, modconfig.write, body)
+        result = await asyncio.get_running_loop().run_in_executor(None, adapter.mod_config_write, body)
         return web.json_response(result)
 
     app.router.add_get('/api/mod-status', mod_status)
@@ -1040,12 +1052,14 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
 
     async def games_config(request):
         """多游戏配置：读/写游戏列表和当前选中的游戏。"""
-        from .games import GameStore, KINDS
+        from .games import GameStore
         store = GameStore(ROOT / 'games.json')
+        game_kinds = getattr(hub, 'game_kinds', {}) or {}
+        kinds = {kind: info.get('name') or kind for kind, info in game_kinds.items()}
 
         if request.method == 'GET':
             data = store.read()
-            return web.json_response({'ok': True, 'kinds': KINDS, **data})
+            return web.json_response({'ok': True, 'kinds': kinds, 'gameKinds': game_kinds, **data})
 
         if not _same_origin(request):
             raise web.HTTPForbidden()

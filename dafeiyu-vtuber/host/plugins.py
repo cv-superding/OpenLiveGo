@@ -8,6 +8,9 @@
   on_game_event(kind, data, ctx)
   on_speech(text, ctx)
 
+游戏插件（type=game）不挂这些钩子，而是暴露 create_game(ctx)；
+核心按 games.json 的 kind 调用它。
+
 钩子可以同步或 async；异常只会跳过这个插件，不影响直播主流程。
 插件是本机可信代码，不做沙箱；市场界面会明确提示来源和风险。
 """
@@ -60,12 +63,13 @@ class PluginManager:
         self.timeout = timeout
         self.plugins = []
         self.personas = []
+        self.games = []
         self.tasks = set()
 
     # ---------- 加载 ----------
 
     def load(self):
-        self.plugins, self.personas = [], []
+        self.plugins, self.personas, self.games = [], [], []
         for item in plugin_market.enabled_plugins():
             manifest = item['manifest']
             folder = Path(item['path'])
@@ -78,11 +82,15 @@ class PluginManager:
                         text = path.read_text(encoding='utf-8-sig').strip()
                         if text:
                             self.personas.append(text[:PERSONA_LIMIT])
+                elif manifest['type'] == 'game':
+                    self._load_game(folder, manifest)
             except Exception as exc:  # 单个插件坏掉不能拖垮主播程序
                 log.warning('Plugin %s load failed (%s)', manifest.get('id'), type(exc).__name__)
-        if self.plugins or self.personas:
-            log.info('Plugins loaded: %s', ', '.join(
-                [p['id'] for p in self.plugins] + [f'persona:{i}' for i, _ in enumerate(self.personas)]))
+        loaded = [p['id'] for p in self.plugins] + [f'persona:{i}' for i, _ in enumerate(self.personas)]
+        if self.games:
+            loaded += [f'game:{g["manifest"].get("game", {}).get("kind", g["id"])}' for g in self.games]
+        if loaded:
+            log.info('Plugins loaded: %s', ', '.join(loaded))
         return self
 
     def _load_python(self, folder: Path, manifest: dict):
@@ -108,6 +116,49 @@ class PluginManager:
                     hooks[name] = candidate
         if hooks:
             self.plugins.append({'id': manifest['id'], 'hooks': hooks, 'ctx': ctx, 'manifest': manifest})
+
+    def _load_game(self, folder: Path, manifest: dict):
+        entry = (folder / manifest['entry']).resolve()
+        if not entry.is_relative_to(folder.resolve()) or not entry.is_file():
+            raise ValueError('游戏插件入口文件不合法')
+        spec = importlib.util.spec_from_file_location(
+            f'host_game_{manifest["id"].replace("-", "_")}', entry,
+            submodule_search_locations=[str(folder.resolve())])
+        if spec is None or spec.loader is None:
+            raise ValueError('游戏插件无法加载')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        factory = getattr(module, 'create_game', None)
+        if not callable(factory):
+            raise ValueError('游戏插件缺少 create_game(ctx)')
+        meta = manifest.get('game') if isinstance(manifest.get('game'), dict) else {}
+        kind = str(meta.get('kind') or manifest['id']).strip()
+        if not kind:
+            raise ValueError('游戏插件缺少 kind')
+        self.games.append({'id': manifest['id'], 'manifest': manifest, 'factory': factory,
+                           'folder': str(folder), 'kind': kind})
+
+    def game_kinds(self) -> dict:
+        result = {}
+        for item in self.games:
+            meta = item['manifest'].get('game') or {}
+            kind = item['kind']
+            result[kind] = {
+                'kind': kind,
+                'name': str(meta.get('name') or item['manifest'].get('name') or kind)[:80],
+                'defaultBaseUrl': str(meta.get('defaultBaseUrl') or '')[:500],
+                'description': str(meta.get('description') or item['manifest'].get('description') or '')[:300],
+                'capabilities': [str(x)[:24] for x in (meta.get('capabilities') or []) if isinstance(x, str)][:16],
+                'plugin': item['id'],
+            }
+        return result
+
+    def create_game(self, kind: str, ctx):
+        for item in self.games:
+            if item['kind'] != kind:
+                continue
+            return item['factory'](ctx)
+        return None
 
     def persona_text(self) -> str:
         if not self.personas:

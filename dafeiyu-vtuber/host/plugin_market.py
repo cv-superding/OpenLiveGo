@@ -12,6 +12,7 @@
 type:
   python  -> entry 指向 .py，由 host/plugins.py 加载钩子
   persona -> file 指向 .md，启用后追加到角色卡提示词
+  game    -> entry 指向 .py，暴露 create_game(ctx)，由核心加载游戏适配器
 
 远程插件：remote_catalog.json 里的条目带 download（zip）和可选 sha256；
 安装时会解压、校验清单、拒绝路径穿越。插件以本机权限运行，界面必须让
@@ -38,7 +39,7 @@ INSTALLED = PLUGINS / 'installed'
 CATALOG = PLUGINS / 'catalog.json'
 REMOTE = PLUGINS / 'remote_catalog.json'
 STATE = PLUGINS / 'state.json'
-TYPES = ('python', 'persona')
+TYPES = ('python', 'persona', 'game')
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 MAX_CATALOG_BYTES = 1_000_000
 MAX_PLUGIN_BYTES = 20_000_000
@@ -99,9 +100,10 @@ def read_manifest(folder: Path) -> dict | None:
         'homepage': str(data.get('homepage') or '')[:500],
         'entry': str(data.get('entry') or ''),
         'file': str(data.get('file') or ''),
+        'game': data.get('game') if isinstance(data.get('game'), dict) else {},
     }
     try:
-        target = _safe_relative(folder, manifest['entry'] if kind == 'python' else manifest['file'])
+        target = _safe_relative(folder, manifest['entry'] if kind in ('python', 'game') else manifest['file'])
         if not target.is_file():
             return None
     except (ValueError, OSError):
@@ -166,6 +168,7 @@ def _entry_from_remote(item: dict) -> dict | None:
         'type': kind,
         'tags': [str(x)[:24] for x in (item.get('tags') or []) if isinstance(x, str)][:8],
         'homepage': str(item.get('homepage') or '')[:500],
+        'game': item.get('game') if isinstance(item.get('game'), dict) else {},
         'source': 'remote',
         'builtin': False,
         'download': download,
@@ -330,6 +333,38 @@ def uninstall(plugin_id: str) -> dict:
     state.pop(plugin_id, None)
     _write_json(STATE, state)
     return {'ok': True, 'message': '已卸载，重启主播程序后生效'}
+
+
+def ensure_game_plugin(kind: str) -> str | None:
+    """当前 games.json 选中的游戏如果是内置游戏插件，升级后自动安装一次。
+
+    只处理 builtin/ 里的游戏插件；用户自己从远程安装的插件由 PluginManager 直接加载。
+    已经安装但被禁用的插件不会强行启用，避免覆盖用户选择。
+    """
+    kind = str(kind or '').strip()
+    if not kind:
+        return None
+    for folder in (INSTALLED.iterdir() if INSTALLED.is_dir() else []):
+        if not folder.is_dir():
+            continue
+        manifest = read_manifest(folder)
+        meta = manifest.get('game') if manifest else None
+        if isinstance(meta, dict) and meta.get('kind') == kind:
+            return manifest['id']
+    if not BUILTIN.is_dir():
+        return None
+    for folder in sorted(BUILTIN.iterdir()):
+        if not folder.is_dir():
+            continue
+        manifest = read_manifest(folder)
+        meta = manifest.get('game') if manifest else None
+        if not isinstance(meta, dict) or meta.get('kind') != kind:
+            continue
+        if read_manifest(_in_installed(manifest['id'])):
+            return manifest['id']
+        result = install(manifest['id'])
+        return manifest['id'] if result.get('ok') else None
+    return None
 
 
 def enabled_plugins() -> list[dict]:

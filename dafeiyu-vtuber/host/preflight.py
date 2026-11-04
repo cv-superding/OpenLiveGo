@@ -138,15 +138,17 @@ def check_dotnet() -> dict:
                  '只有自己改游戏 Mod 才需要；不改就不用装', group='mod')
 
 
-def check_game_mod() -> list:
-    """游戏目录 + Mod 安装状态 + Mod 自己的模型配置。"""
-    try:
-        from . import modinstall, modconfig
-    except ImportError as exc:  # 模块缺失不该让整页崩掉
-        return [_item('mod_check', 'Mod 检测', 'warn', f'检查模块不可用：{exc}', group='mod')]
+def check_game_mod(adapter=None) -> list:
+    """游戏目录 + Mod 安装状态由当前游戏插件提供。"""
+    if adapter is None or 'mod' not in (getattr(adapter, 'capabilities', ()) or ()):
+        return [_item('mod_plugin', '游戏 Mod', 'warn', '当前游戏插件不提供 Mod 工具',
+                      '安装带 Mod 能力的游戏插件后再检查', group='mod')]
 
     items = []
-    st = modinstall.status()
+    try:
+        st = adapter.mod_status()
+    except Exception as exc:
+        return [_item('mod_check', 'Mod 检测', 'warn', f'检查失败：{type(exc).__name__}', group='mod')]
 
     if not st['game_dir']:
         items.append(_item('game_dir', '游戏目录', 'bad', '没找到安装位置',
@@ -168,7 +170,7 @@ def check_game_mod() -> list:
                                '这两个文件游戏用来识别 Mod，从一个完整安装里复制过来', group='mod'))
 
     try:
-        cfg = modconfig.read()
+        cfg = adapter.mod_config_read()
     except (OSError, RuntimeError) as exc:
         items.append(_item('mod_config', 'Mod 模型配置', 'warn', f'读不到：{exc}', group='mod'))
         return items
@@ -237,10 +239,10 @@ def check_secrets(secrets: dict) -> list:
     return items
 
 
-def collect(secrets: dict, game_online: bool, platform_status: str) -> dict:
+def collect(secrets: dict, game_online: bool, platform_status: str, adapter=None) -> dict:
     runtime = [check_python(), check_packages(), check_ffmpeg(), check_dotnet()]
     stream = [check_obs(), check_obs_scene()]
-    mod = check_game_mod()
+    mod = check_game_mod(adapter)
     config = check_secrets(secrets)
 
     game = (_item('game', '游戏连接', 'ok', '已连接 127.0.0.1:8080', group='stream')

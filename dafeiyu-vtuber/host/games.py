@@ -16,16 +16,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 log = logging.getLogger('host.games')
 
-# kind -> 展示名。新增适配器时在这里登记。
-KINDS = {
-    'sts2': '杀戮尖塔 2（内置完整支持）',
-    'sdv': '星露谷物语（NagiBridge-Remix）',
-    'generic': '通用 HTTP（读 JSON 状态）',
-}
+# 游戏类型由已安装的游戏插件提供；这里保留空映射以兼容旧调用。
+KINDS = {}
+KIND_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
 DEFAULT = {
     'active': 'sts2',
@@ -45,8 +43,8 @@ DEFAULT = {
 def _clean(item: dict, idx: int) -> dict | None:
     if not isinstance(item, dict):
         return None
-    kind = str(item.get('kind') or 'generic').strip()
-    if kind not in KINDS:
+    kind = str(item.get('kind') or 'generic').strip()[:64]
+    if not KIND_RE.match(kind):
         kind = 'generic'
     base = str(item.get('baseUrl') or '').strip().rstrip('/')
     gid = str(item.get('id') or '').strip() or f'game{idx + 1}'
