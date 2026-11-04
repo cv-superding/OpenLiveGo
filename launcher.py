@@ -4,8 +4,8 @@
 
 界面是本地 HTML（launcher_ui/），用 pywebview 的 EdgeChromium 内核渲染，
 所以能做出 Web 那套圆角和阴影。Python 只做三件事，通过 js_api 暴露给页面：
-  1. 环境检查（Python / 依赖 / 游戏目录 / Mod 版本 / 主播程序）
-  2. 安装或更新游戏 Mod，带进度
+  1. 环境检查（Python / 依赖 / 插件提供的游戏工具 / 主播程序）
+  2. 安装或更新 game-sts2 插件提供的 Mod 工具，带进度
   3. 启动主播程序
 
 刻意不打包项目代码：运行时按 exe 所在目录找同级的 dafeiyu-vtuber，
