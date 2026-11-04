@@ -1,6 +1,6 @@
-# 大肥鱼直播助手
+# DaFeiYu-Live · 大肥鱼直播助手
 
-一个在 B 站直播《杀戮尖塔 2》的中文 AI 虚拟主播，外加一只会动的桌面宠物。
+一个可扩展的中文 AI 虚拟主播直播助手：核心负责弹幕、语音、形象、OBS 画面和插件运行时；具体游戏以插件安装。默认配置是《杀戮尖塔 2》，外加一只会动的桌面宠物。
 
 她自己打牌、自己解说、自己回弹幕 —— 对观众来说就是一个人。
 
@@ -36,7 +36,7 @@
 
 - Windows 10 / 11，**Python 3.12**
 - **OBS Studio 30+**
-- 《杀戮尖塔 2》（Steam 版）
+- 想直播的游戏（默认示例是 Steam 版《杀戮尖塔 2》，需安装对应游戏插件）
 - 两把 **DeepSeek** key（打牌一把、说话一把；用同一把也能跑，但费用和限额会算在一起）
 - **ElevenLabs** key + 一个中文音色 voice ID
 - 一个 B 站小号，用来读弹幕（扫码登录，Cookie 只存本机）
@@ -57,7 +57,7 @@ python launcher.py
 也可以自定义画布尺寸；应用后重启主播程序即可生效。
 观众弹幕可以点图、点视频（「帮我画 …」「生成视频：…」，视频可在描述前加「竖屏/横屏」），
 也可以「点歌 歌名」；把音频放进 `dafeiyu-vtuber/music/`，OBS 点歌台源负责播放。
-侧边栏「插件市场」可以安装/启停/卸载插件（内置整点报时、打卡回应、人设扩展包），
+侧边栏「插件市场」可以安装/启停/卸载插件（游戏插件、整点报时、打卡回应、人设扩展包）；游戏插件单独维护在 [DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)，
 也支持加载远程插件源；插件以本机权限运行，安装前请确认来源，启停后重启主播程序生效。
 插件格式和远程源写法见 [plugins/README.md](plugins/README.md)。缺什么点一下装，Mod 有更新会提示。
 
@@ -126,6 +126,13 @@ python tools\normalize_actions.py
 原因写在 [PET-README.md](PET-README.md) 里。
 
 ---
+
+## 插件与游戏
+
+- 核心仓库不包含具体游戏读取逻辑；游戏插件通过 `plugin.json` 的 `game` 段声明 `kind`、默认地址和能力，入口暴露 `create_game(ctx)`。
+- 内置游戏插件在 `plugins/builtin/`，可在启动器「插件市场」安装；启动时如果当前 `games.json` 选中的是内置游戏，会自动补装一次以兼容旧配置。
+- 官方插件源码/更新源：[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)（目前 Private）。
+- 内置整点报时、打卡回应、人设扩展包仍是通用插件；游戏插件与普通插件使用同一套安装/启停/卸载流程。
 
 ## 已知限制
 
