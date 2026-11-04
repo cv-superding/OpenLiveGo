@@ -268,6 +268,38 @@ class Api:
     所以实例上不存任何状态，全部放在模块级 _state 里。
     """
 
+    def _game_plugin_status(self) -> tuple[str, bool]:
+        if plugin_market is None:
+            return '插件模块不可用', False
+        try:
+            games = json.loads((PROJECT / 'games.json').read_text(encoding='utf-8'))
+            active = str(games.get('active') or '').strip()
+            items = games.get('games') or []
+            current = next((g for g in items if isinstance(g, dict) and str(g.get('id') or '') == active), {})
+            kind = str(current.get('kind') or '').strip()
+            if not kind:
+                return '还没选择游戏', False
+            enabled = []
+            installed = []
+            for item in plugin_market.enabled_plugins():
+                meta = item.get('manifest', {}).get('game') or {}
+                if meta.get('kind') == kind:
+                    enabled.append(item['id'])
+            installed_root = getattr(plugin_market, 'INSTALLED', None)
+            if installed_root and Path(installed_root).is_dir():
+                for folder in Path(installed_root).iterdir():
+                    manifest = plugin_market.read_manifest(folder) if folder.is_dir() else None
+                    meta = manifest.get('game') if manifest else None
+                    if isinstance(meta, dict) and meta.get('kind') == kind:
+                        installed.append(manifest['id'])
+            if enabled:
+                return f'已启用：{enabled[0]}', True
+            if installed:
+                return f'未启用：{installed[0]}', False
+            return '未安装插件', False
+        except Exception:
+            return '读取插件状态失败', False
+
     def check(self) -> dict:
         items = {}
         try:
@@ -315,6 +347,35 @@ class Api:
                     items['mod'] = {'ok': False, 'text': items['mod']['text'] + ' · 缺清单文件'}
             elif mod_plugin:
                 items['mod'] = {'ok': False, 'text': '找不到游戏'}
+
+            # 当前 games.json 选中的游戏是否有已启用的插件。启动器和主播程序共用同一份插件目录。
+            plugin_text, plugin_ok = self._game_plugin_status()
+            items['plugin'] = {'ok': plugin_ok, 'text': plugin_text}
+
+            # 只检查配置项是否存在，不读取/回显任何密钥值。
+            env_path = PROJECT / '.env'
+            if not env_path.is_file():
+                items['config'] = {'ok': False, 'text': '缺少 .env'}
+            else:
+                try:
+                    text = env_path.read_text(encoding='utf-8')
+                except OSError:
+                    text = ''
+                values = {}
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line or line.startswith('#') or '=' not in line:
+                        continue
+                    key, value = line.split('=', 1)
+                    values[key.strip()] = value.strip()
+                missing = []
+                if not values.get('DEEPSEEK_HOST_API_KEY'):
+                    missing.append('DeepSeek')
+                if not (values.get('DOUYIN_ROOM_ID') or values.get('BILI_ROOM_ID')):
+                    missing.append('直播间号')
+                items['config'] = ({'ok': True, 'text': '密钥与直播间已配置'}
+                                   if not missing else
+                                   {'ok': False, 'text': '缺少：' + ' / '.join(missing)})
 
             alive = host_alive()
             items['host'] = {'ok': alive, 'text': '正在运行' if alive else '未启动'}
@@ -614,6 +675,22 @@ class Api:
         result.update({'hostRunning': host_alive(), 'currentPort': HOST_PORT, 'obsRunning': obs_running()})
         return result
 
+    def edit_env(self) -> dict:
+        """打开 .env；不存在时先从模板复制一份，避免用户对着空白文件猜字段。"""
+        env_path = PROJECT / '.env'
+        example = PROJECT / '.env.example'
+        try:
+            if not env_path.is_file() and example.is_file():
+                shutil.copy2(example, env_path)
+            env_path.touch(exist_ok=True)
+            if os.name == 'nt':
+                os.startfile(str(env_path))
+            else:
+                subprocess.Popen(['xdg-open', str(env_path)])
+            return {'ok': True, 'message': '已打开 .env；填好密钥和直播间号后点「重新检查」'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'打开 .env 失败：{exc}'}
+
     def open_preview(self) -> dict:
         if not host_alive():
             return {'ok': False, 'message': '主播程序没启动，先启动再看预览'}
@@ -668,7 +745,10 @@ class Api:
         finally:
             _state['busy'] = False
 
-    def _install_dependencies(self) -> dict:
+    def _install_dependencies(self, start: int = 0, end: int = 100) -> dict:
+        span = max(0, end - start)
+        def pct(value):
+            return start + round(span * value / 100)
         if host_alive():
             return {'ok': False, 'message': '先停止主播程序，再安装/更新依赖'}
         py = self._venv_python()
@@ -676,7 +756,7 @@ class Api:
             boot = self._find_bootstrap_python()
             if not boot:
                 return {'ok': False, 'message': '没找到可用的 Python 3.11+，先安装 Python'}
-            self._push('setProgress', 4, '创建虚拟环境…')
+            self._push('setProgress', pct(4), '创建虚拟环境…')
             self._log('正在创建 .venv…')
             try:
                 created = subprocess.run(
@@ -697,12 +777,12 @@ class Api:
         env = dict(os.environ)
         launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
         env['PYTHONUTF8'] = '1'
-        self._push('setProgress', 12, '安装依赖…')
+        self._push('setProgress', pct(12), '安装依赖…')
         self._log('开始安装 Python 依赖（日志较多，请稍候）…')
         try:
             code, lines = self._stream_process(
                 [str(py), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(requirements)],
-                env, 14, 94, '安装依赖')
+                env, pct(14), pct(94), '安装依赖')
         except (OSError, subprocess.SubprocessError) as exc:
             return {'ok': False, 'message': f'启动 pip 失败：{exc}'}
         if code != 0:
@@ -716,9 +796,69 @@ class Api:
                 return {'ok': False, 'message': '安装完成但导入检查失败，看日志末尾'}
         except (OSError, subprocess.SubprocessError):
             pass
-        self._push('setProgress', 100, '依赖安装完成')
+        self._push('setProgress', pct(100), '依赖安装完成')
         self._log('依赖安装完成', 'ok')
         return {'ok': True, 'message': '依赖安装完成'}
+
+    def setup_environment(self) -> dict:
+        """一键配齐运行环境：虚拟环境 + Python 依赖 + 当前游戏插件。"""
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
+            _state['busy'] = True
+        try:
+            if host_alive():
+                return {'ok': False, 'message': '先停止主播程序，再配环境'}
+            self._push('setProgress', 2, '检查 Python 环境…')
+            deps = self._install_dependencies(start=5, end=64)
+            if not deps.get('ok'):
+                return deps
+            self._push('setProgress', 68, '准备当前游戏插件…')
+            plugin = self._install_current_game_plugin()
+            self._push('setProgress', 88, '检查外部程序…')
+            warnings = []
+            if plugin.get('warning'):
+                warnings.append(plugin['warning'])
+            try:
+                paths = launcher_paths.detect_all().get('items') or {}
+                if not (paths.get('obs') or {}).get('ok'):
+                    warnings.append('没找到 OBS Studio，稍后在环境页选择安装目录')
+            except Exception:
+                warnings.append('外部程序检测失败，请稍后重新检查')
+            if not (PROJECT / '.env').is_file():
+                warnings.append('还没有 .env，密钥和直播间号需要按说明填写')
+            self._push('setProgress', 100, '环境已配齐')
+            self._log('一键配齐环境完成', 'ok')
+            message = '环境已配齐：Python 依赖和当前游戏插件已就绪'
+            if warnings:
+                message += '；注意：' + '；'.join(warnings)
+            return {'ok': True, 'message': message, 'warnings': warnings,
+                    'plugin': plugin.get('message', '')}
+        except Exception as exc:
+            return {'ok': False, 'message': f'配环境失败：{type(exc).__name__}: {exc}'}
+        finally:
+            _state['busy'] = False
+
+    def _install_current_game_plugin(self) -> dict:
+        if plugin_market is None:
+            return {'ok': True, 'message': '插件模块不可用，跳过游戏插件', 'warning': '插件模块不可用'}
+        try:
+            data = json.loads((PROJECT / 'games.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {'ok': True, 'message': '没有 games.json，跳过游戏插件',
+                    'warning': '没有读到 games.json，无法自动安装游戏插件'}
+        active = str(data.get('active') or '').strip()
+        games = data.get('games') if isinstance(data.get('games'), list) else []
+        current = next((g for g in games if isinstance(g, dict) and str(g.get('id') or '') == active), None)
+        kind = str((current or {}).get('kind') or '').strip()
+        if not kind:
+            return {'ok': True, 'message': '还没选择游戏，跳过游戏插件',
+                    'warning': '还没在游戏页选择游戏，无法自动安装游戏插件'}
+        plugin_id = plugin_market.ensure_game_plugin(kind, force=True)
+        if plugin_id:
+            return {'ok': True, 'message': f'游戏插件已就绪：{plugin_id}'}
+        return {'ok': True, 'message': f'没有找到可自动安装的 {kind} 游戏插件',
+                'warning': f'没有找到 {kind} 的内置游戏插件，请到插件市场安装'}
 
     def make_obs_scene(self) -> dict:
         with _state['lock']:

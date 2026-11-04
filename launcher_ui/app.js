@@ -76,7 +76,7 @@ function renderCheck(d) {
     setBusy(false);
     return;
   }
-  for (const key of ['python', 'packages', 'game', 'mod', 'host']) {
+  for (const key of ['python', 'packages', 'plugin', 'config', 'game', 'mod', 'host']) {
     const item = d.items[key];
     if (item) setRow(key, item.ok ? 'ok' : 'bad', item.text);
   }
@@ -90,6 +90,24 @@ function renderCheck(d) {
 
   state.modOk = d.items.mod ? Boolean(d.items.mod.ok) : true;
   state.hostAlive = Boolean(d.items.host?.ok);
+  const envReady = Boolean(d.items.python?.ok && d.items.packages?.ok
+    && (!d.items.plugin || d.items.plugin.ok) && (!d.items.config || d.items.config.ok));
+  const hero = $('envSetup');
+  if (hero) {
+    hero.classList.toggle('is-ready', envReady);
+    const kicker = hero.querySelector('.env-setup-kicker');
+    const title = hero.querySelector('h2');
+    const note = hero.querySelector('p');
+    const setupLabel = hero.querySelector('.btn-label');
+    if (kicker) kicker.textContent = envReady ? 'READY' : 'FIRST RUN';
+    if (title) title.textContent = envReady ? '运行环境已就绪' : '一键配齐运行环境';
+    if (note) note.textContent = envReady
+      ? 'Python 环境和依赖已经安装；需要修复或重装时再点一次即可。'
+      : '自动创建虚拟环境、安装依赖并安装当前游戏插件；已有项目会自动跳过。';
+    if (setupLabel && !$('btnSetupAll').classList.contains('is-loading')) {
+      setupLabel.textContent = envReady ? '重新检查 / 修复环境' : '一键配齐环境';
+    }
+  }
   const depsButton = $('btnInstallDeps');
   if (depsButton) {
     const packages = d.items.packages;
@@ -1543,6 +1561,47 @@ async function testNetwork() {
   }
 }
 
+async function setupAll() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnSetupAll');
+  const label = button ? button.querySelector('.btn-label') : null;
+  if (button) button.classList.add('is-loading');
+  setProgress(1, '检查运行环境…');
+  appendLog('开始一键配齐环境：虚拟环境 → 依赖 → 游戏插件', '');
+  try {
+    const result = await api.setup_environment();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    for (const warning of result.warnings || []) appendLog(`提示：${warning}`, 'warn');
+    if (result.ok) {
+      setProgress(100, '环境已配齐');
+      hideProgress(1800);
+    } else {
+      hideProgress(0);
+    }
+  } catch (err) {
+    appendLog(`配环境失败：${err}`, 'bad');
+    hideProgress(0);
+  } finally {
+    if (button) button.classList.remove('is-loading');
+    if (label) label.textContent = '一键配齐环境';
+    toolBusy = false;
+    setToolBusy(false);
+    refresh();
+  }
+}
+
+async function editEnvFile() {
+  if (!api) return;
+  try {
+    const result = await api.edit_env();
+    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    appendLog(`打开 .env 失败：${err}`, 'bad');
+  }
+}
+
 async function installDependencies() {
   if (!api || toolBusy) return;
   toolBusy = true;
@@ -2444,10 +2503,12 @@ function bind() {
   bindObsPreview();
   $('btnReloadNetwork').addEventListener('click', loadNetwork);
   $('netMode').addEventListener('change', setNetworkModeState);
+  $('btnSetupAll').addEventListener('click', setupAll);
   $('btnInstallDeps').addEventListener('click', installDependencies);
   $('btnMakeObs').addEventListener('click', makeObsScene);
   $('btnOpenObs').addEventListener('click', openObs);
   $('btnLoginBili').addEventListener('click', loginBilibili);
+  $('btnEditEnv').addEventListener('click', editEnvFile);
   $('btnRestartHost').addEventListener('click', restartHostAction);
   $('btnStopHost').addEventListener('click', stopHostAction);
   $('btnReloadAvatars').addEventListener('click', () => {

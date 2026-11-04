@@ -54,6 +54,8 @@ py -3.13 launcher.py
 
 > 不要用 Anaconda 的 `python launcher.py`：它的 `pythonnet/clr_loader` 可能损坏，会报 `module 'clr_loader' has no attribute 'Runtime'`。
 
+首次打开环境页点 **「一键配齐环境」**：会创建/修复 `.venv`、安装依赖、安装当前选中的游戏插件，并显示实时进度；OBS 场景仍需在「OBS 预设」页单独生成（生成前先退出 OBS）。
+
 左边环境自检（Python / 依赖 / 游戏目录 / Mod 版本 / 主播程序），右边内嵌控制台。
 环境页可以安装/修复依赖（带进度条和实时日志）、设置代理模式与端口、生成 OBS 场景、
 打开 OBS、B站扫码登录；控制台可以停止/重启主播程序。侧边栏「OBS 预设」提供标准横屏、

@@ -335,7 +335,7 @@ def uninstall(plugin_id: str) -> dict:
     return {'ok': True, 'message': '已卸载，重启主播程序后生效'}
 
 
-def ensure_game_plugin(kind: str) -> str | None:
+def ensure_game_plugin(kind: str, force: bool = False) -> str | None:
     """当前 games.json 选中的游戏如果是内置游戏插件，升级后自动安装一次。
 
     只处理 builtin/ 里的游戏插件；用户自己从远程安装的插件由 PluginManager 直接加载。
@@ -343,7 +343,7 @@ def ensure_game_plugin(kind: str) -> str | None:
     """
     kind = str(kind or '').strip()
     migrated = PLUGINS / '.games-migrated'
-    if not kind or migrated.exists():
+    if not kind or (migrated.exists() and not force):
         return None
     for folder in (INSTALLED.iterdir() if INSTALLED.is_dir() else []):
         if not folder.is_dir():

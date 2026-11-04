@@ -63,6 +63,28 @@
           <p>检查依赖、定位外部程序、管理插件与游戏工具</p>
         </header>
 
+        <div class="env-setup" id="envSetup">
+          <div class="env-setup-glow" aria-hidden="true"></div>
+          <div class="env-setup-copy">
+            <span class="env-setup-kicker">FIRST RUN</span>
+            <h2>一键配齐运行环境</h2>
+            <p>自动创建虚拟环境、安装 Python 依赖，并安装当前选中的游戏插件；已有项目会跳过，不会重复下载。</p>
+            <div class="env-setup-steps">
+              <span><i></i>虚拟环境</span>
+              <span><i></i>依赖包</span>
+              <span><i></i>游戏插件</span>
+            </div>
+          </div>
+          <button class="btn btn-primary env-setup-btn" id="btnSetupAll" type="button">
+            <span class="btn-label">一键配齐环境</span>
+          </button>
+        </div>
+
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          <p class="progress-text" id="progressText"></p>
+        </div>
+
         <div class="cards" id="list">
           <div class="card" data-key="python">
             <span class="card-dot"></span>
@@ -82,6 +104,16 @@
           <div class="card" data-key="mod">
             <span class="card-dot"></span>
             <span class="card-name">Mod 版本</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="plugin">
+            <span class="card-dot"></span>
+            <span class="card-name">游戏插件</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="config">
+            <span class="card-dot"></span>
+            <span class="card-name">密钥配置</span>
             <span class="card-value">—</span>
           </div>
           <div class="card" data-key="host">
@@ -151,11 +183,6 @@
           </div>
         </div>
 
-        <div class="progress-wrap" id="progressWrap" hidden>
-          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
-          <p class="progress-text" id="progressText"></p>
-        </div>
-
         <div class="actions">
           <button class="btn btn-primary" id="btnPrimary" type="button">安装 / 更新 Mod</button>
           <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
@@ -166,6 +193,7 @@
           <button class="btn btn-ghost" id="btnMakeObs" type="button">生成 OBS 场景</button>
           <button class="btn btn-ghost" id="btnOpenObs" type="button">打开 OBS</button>
           <button class="btn btn-ghost" id="btnLoginBili" type="button">B站扫码登录</button>
+          <button class="btn btn-ghost" id="btnEditEnv" type="button">编辑 .env</button>
         </div>
         <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；B站扫码登录会打开一个新控制台窗口。</p>
 
