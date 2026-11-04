@@ -6,6 +6,11 @@
   "description": "每到整点让大肥鱼报一次时间，顺口提醒大家喝水或活动一下。",
   "type": "python",
   "entry": "plugin.py",
-  "tags": ["直播", "互动"],
-  "homepage": ""
+  "tags": [
+    "直播",
+    "互动"
+  ],
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/general/hourly-chime",
+  "readmeFile": "README.md"
 }

@@ -98,6 +98,9 @@ def read_manifest(folder: Path) -> dict | None:
         'type': kind,
         'tags': [str(x)[:24] for x in (data.get('tags') or []) if isinstance(x, str)][:8],
         'homepage': str(data.get('homepage') or '')[:500],
+        'repository': str(data.get('repository') or '')[:500],
+        'license': str(data.get('license') or '')[:80],
+        'readmeFile': str(data.get('readmeFile') or 'README.md')[:80],
         'entry': str(data.get('entry') or ''),
         'file': str(data.get('file') or ''),
         'game': data.get('game') if isinstance(data.get('game'), dict) else {},
@@ -168,12 +171,26 @@ def _entry_from_remote(item: dict) -> dict | None:
         'type': kind,
         'tags': [str(x)[:24] for x in (item.get('tags') or []) if isinstance(x, str)][:8],
         'homepage': str(item.get('homepage') or '')[:500],
+        'repository': str(item.get('repository') or '')[:500],
+        'license': str(item.get('license') or '')[:80],
+        'readme': str(item.get('readme') or '')[:120000],
         'game': item.get('game') if isinstance(item.get('game'), dict) else {},
         'source': 'remote',
         'builtin': False,
         'download': download,
         'sha256': str(item.get('sha256') or '').strip().lower(),
     }
+
+
+def _readme_text(folder: Path, filename: str = 'README.md') -> str:
+    try:
+        name = Path(str(filename or 'README.md')).name
+        path = (folder / name).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            return ''
+        return path.read_text(encoding='utf-8-sig')[:120000]
+    except (OSError, ValueError):
+        return ''
 
 
 def catalog(include_remote: bool = True) -> dict:
@@ -204,7 +221,8 @@ def catalog(include_remote: bool = True) -> dict:
                 continue
             manifest = read_manifest(folder)
             if manifest and manifest['id'] not in merged:
-                merged[manifest['id']] = {**manifest, 'source': 'local', 'builtin': False}
+                merged[manifest['id']] = {**manifest, 'source': 'local', 'builtin': False,
+                                           'folder': str(folder)}
                 order.append(manifest['id'])
 
     items = []
@@ -216,6 +234,12 @@ def catalog(include_remote: bool = True) -> dict:
         entry['enabled'] = bool(installed_manifest and state.get(plugin_id))
         entry['installedVersion'] = installed_manifest['version'] if installed_manifest else ''
         entry['updateAvailable'] = bool(installed_manifest and installed_manifest['version'] != entry['version'])
+        builtin_folder = Path(entry['folder']) if entry.get('folder') else None
+        if installed_manifest:
+            entry['readme'] = _readme_text(folder, installed_manifest.get('readmeFile'))
+        elif builtin_folder and not entry.get('readme'):
+            entry['readme'] = _readme_text(builtin_folder,
+                                           (entry.get('readmeFile') or 'README.md'))
         entry.pop('folder', None)
         items.append(entry)
     return {

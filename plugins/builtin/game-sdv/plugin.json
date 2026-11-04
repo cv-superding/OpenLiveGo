@@ -13,5 +13,11 @@
     "capabilities": [],
     "description": "需要 NagiBridge-Remix Mod；只轮询 /state，没有 SSE。"
   },
-  "tags": ["game", "sdv"]
+  "tags": [
+    "game",
+    "sdv"
+  ],
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-sdv",
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "readmeFile": "README.md"
 }

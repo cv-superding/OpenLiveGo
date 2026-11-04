@@ -2260,6 +2260,7 @@ async function previewObs() {
 let pluginItems = [];
 let pluginRemote = '';
 let pluginBusy = false;
+let pluginDetailId = '';
 
 function pluginTypeName(type) {
   return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type === 'game' ? '游戏' : type;
@@ -2271,13 +2272,159 @@ function pluginSourceName(item) {
   return '已安装';
 }
 
+function mdInline(text) {
+  return esc(text)
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+      (_, label, url) => `<a href="${url.replace(/"/g, '&quot;')}" data-ext="1">${label}</a>`);
+}
+
+function markdown(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inCode = false;
+  let code = [];
+  let list = '';
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = ''; } };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (/^```/.test(line)) {
+      closeList();
+      if (inCode) { out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = []; inCode = false; }
+      else inCode = true;
+      continue;
+    }
+    if (inCode) { code.push(raw); continue; }
+    if (!line.trim()) { closeList(); continue; }
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (heading) { closeList(); const n = heading[1].length; out.push(`<h${n}>${mdInline(heading[2])}</h${n}>`); continue; }
+    const bullet = /^\s*[-*+]\s+(.+)$/.exec(line);
+    if (bullet) { if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${mdInline(bullet[1])}</li>`); continue; }
+    const ordered = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+    if (ordered) { if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${mdInline(ordered[1])}</li>`); continue; }
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (quote) { closeList(); out.push(`<blockquote>${mdInline(quote[1])}</blockquote>`); continue; }
+    closeList();
+    out.push(`<p>${mdInline(line)}</p>`);
+  }
+  closeList();
+  if (inCode) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+  return out.join('');
+}
+
+function pluginIcon(item) {
+  if (item.type === 'game') return '◆';
+  if (item.type === 'persona') return '✎';
+  return '✦';
+}
+
+function pluginFact(box, label, value) {
+  if (!value) return;
+  const fact = document.createElement('div');
+  fact.className = 'pd-fact';
+  const key = document.createElement('span');
+  key.className = 'k';
+  key.textContent = label;
+  const text = document.createElement('span');
+  text.className = 'v';
+  text.textContent = value;
+  fact.append(key, text);
+  box.appendChild(fact);
+}
+
+function openPluginDetail(item) {
+  if (!item) return;
+  pluginDetailId = item.id;
+  const modal = $('pluginDetail');
+  if (!modal) return;
+  $('pdIcon').textContent = pluginIcon(item);
+  $('pdName').textContent = item.name || item.id;
+  $('pdMeta').textContent = [item.author || '未知作者', pluginTypeName(item.type),
+    pluginSourceName(item), `v${item.version || '0.0.0'}`].join(' · ');
+  $('pdDesc').textContent = item.description || '这个插件没有填写说明。';
+  const facts = $('pdFacts');
+  facts.replaceChildren();
+  pluginFact(facts, '版本', `v${item.version || '0.0.0'}`);
+  pluginFact(facts, '安装版本', item.installed ? (item.installedVersion ? `v${item.installedVersion}` : '已安装') : '未安装');
+  pluginFact(facts, '类型', pluginTypeName(item.type));
+  pluginFact(facts, '来源', pluginSourceName(item));
+  pluginFact(facts, '作者', item.author || '未知作者');
+  if (item.license) pluginFact(facts, '许可证', item.license);
+  if (item.game && item.game.kind) pluginFact(facts, '游戏适配器', item.game.kind);
+  if (item.game && (item.game.capabilities || []).length) pluginFact(facts, '能力', item.game.capabilities.join('、'));
+  if ((item.tags || []).length) pluginFact(facts, '标签', item.tags.join('、'));
+
+  const links = $('pdLinks');
+  links.replaceChildren();
+  const addLink = (label, url) => {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pd-link';
+    button.textContent = label;
+    button.addEventListener('click', async () => {
+      const result = await api.open_url(url).catch(() => null);
+      if (result && !result.ok) appendLog(result.message || '打不开链接', 'bad');
+    });
+    links.appendChild(button);
+  };
+  addLink('GitHub', item.repository);
+  if (item.homepage && item.homepage !== item.repository) addLink('主页', item.homepage);
+  if (item.game && item.game.kind) addLink('插件市场', 'https://github.com/cv-superding/DaFeiYu-Live-Plugin-market');
+
+  const readme = $('pdReadme');
+  readme.innerHTML = item.readme
+    ? markdown(item.readme)
+    : '<p class="note">这个插件没有 README；如果有 GitHub 链接，可以打开仓库查看。</p>';
+  for (const anchor of readme.querySelectorAll('a[data-ext]')) {
+    anchor.addEventListener('click', (event) => {
+      event.preventDefault();
+      api.open_url(anchor.href).catch(() => {});
+    });
+  }
+
+  const actions = $('pdActions');
+  actions.replaceChildren();
+  const addAction = (label, action, primary = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = primary ? 'btn btn-primary' : 'ghost-btn';
+    button.textContent = label;
+    button.disabled = pluginBusy;
+    button.addEventListener('click', () => {
+      if (action === 'detail') openPluginDetail(item);
+      else runPluginAction(item, action);
+    });
+    actions.appendChild(button);
+  };
+  if (!item.installed) addAction('安装', 'install', true);
+  else {
+    addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
+    if (item.updateAvailable) addAction('更新', 'update', true);
+    addAction('卸载', 'uninstall');
+  }
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+}
+
+function closePluginDetail() {
+  pluginDetailId = '';
+  const modal = $('pluginDetail');
+  if (modal) modal.hidden = true;
+  document.body.classList.remove('modal-open');
+}
+
 function renderPlugins() {
   const grid = $('pluginGrid');
   if (!grid) return;
   grid.replaceChildren();
   const search = ($('pluginSearch').value || '').trim().toLowerCase();
   const type = $('pluginType').value;
+  const installedOnly = Boolean($('pluginInstalledOnly') && $('pluginInstalledOnly').checked);
   const items = pluginItems.filter((item) => {
+    if (installedOnly && !item.installed) return false;
     if (type && item.type !== type) return false;
     if (!search) return true;
     const haystack = [item.name, item.description, item.author, ...(item.tags || [])].join(' ').toLowerCase();
@@ -2292,7 +2439,13 @@ function renderPlugins() {
   }
   for (const item of items) {
     const card = document.createElement('article');
-    card.className = `plugin-card${item.installed ? ' is-installed' : ''}${item.enabled ? ' is-enabled' : ''}`;
+    card.className = `plugin-card is-clickable${item.installed ? ' is-installed' : ''}${item.enabled ? ' is-enabled' : ''}`;
+    card.tabIndex = 0;
+    card.addEventListener('click', (event) => { if (!event.target.closest('button, a')) openPluginDetail(item); });
+    card.addEventListener('keydown', (event) => {
+      if (event.target.closest('button, a')) return;
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openPluginDetail(item); }
+    });
 
     const top = document.createElement('div');
     top.className = 'plugin-top';
@@ -2347,9 +2500,26 @@ function renderPlugins() {
       button.className = kind === 'primary' ? 'btn btn-primary' : 'ghost-btn';
       button.textContent = label;
       button.disabled = pluginBusy;
-      button.addEventListener('click', () => runPluginAction(item, action));
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (action === 'detail') openPluginDetail(item);
+        else runPluginAction(item, action);
+      });
       actions.appendChild(button);
     };
+    addAction('查看详情', 'detail');
+    if (item.repository) {
+      const github = document.createElement('button');
+      github.type = 'button';
+      github.className = 'ghost-btn';
+      github.textContent = 'GitHub ↗';
+      github.disabled = pluginBusy;
+      github.addEventListener('click', (event) => {
+        event.stopPropagation();
+        api.open_url(item.repository).catch(() => {});
+      });
+      actions.appendChild(github);
+    }
     if (!item.installed) {
       addAction('安装', 'install', 'primary');
     } else {
@@ -2413,6 +2583,11 @@ async function runPluginAction(item, action) {
   } finally {
     pluginBusy = false;
     await loadPlugins();
+    if (pluginDetailId) {
+      const fresh = pluginItems.find((entry) => entry.id === pluginDetailId);
+      if (fresh) openPluginDetail(fresh);
+      else closePluginDetail();
+    }
   }
 }
 
@@ -2483,6 +2658,14 @@ function bind() {
   $('btnPluginRestart').addEventListener('click', restartHostAction);
   $('pluginSearch').addEventListener('input', renderPlugins);
   $('pluginType').addEventListener('change', renderPlugins);
+  $('pluginInstalledOnly').addEventListener('change', renderPlugins);
+  $('pdClose').addEventListener('click', closePluginDetail);
+  $('pluginDetail').addEventListener('click', (event) => {
+    if (event.target === $('pluginDetail')) closePluginDetail();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && pluginDetailId) closePluginDetail();
+  });
   document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => {
     radio.addEventListener('change', () => {
       if (!obsApplying && radio.checked) selectObsPreset(radio.value);

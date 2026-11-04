@@ -6,6 +6,11 @@
   "description": "让她的嘴硬和吐槽更明显一点，但正事仍然靠谱。",
   "type": "persona",
   "file": "persona.md",
-  "tags": ["人设", "语气"],
-  "homepage": ""
+  "tags": [
+    "人设",
+    "语气"
+  ],
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/personas/persona-tsundere",
+  "readmeFile": "README.md"
 }

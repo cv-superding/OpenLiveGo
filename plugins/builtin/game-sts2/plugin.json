@@ -10,8 +10,17 @@
     "kind": "sts2",
     "name": "杀戮尖塔 2",
     "defaultBaseUrl": "http://127.0.0.1:8080",
-    "capabilities": ["mod"],
+    "capabilities": [
+      "mod"
+    ],
     "description": "需要安装 STS2-Agent Mod；只读游戏状态，不操作游戏。"
   },
-  "tags": ["game", "sts2", "mod"]
+  "tags": [
+    "game",
+    "sts2",
+    "mod"
+  ],
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-sts2",
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "readmeFile": "README.md"
 }

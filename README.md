@@ -141,6 +141,7 @@ python tools\normalize_actions.py
 - 内置游戏插件在 `plugins/builtin/`，可在启动器「插件市场」安装；启动时如果当前 `games.json` 选中的是内置游戏，会自动补装一次以兼容旧配置。
 - 官方插件源码/更新源：[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)（目前 Private）。
 - 内置整点报时、打卡回应、人设扩展包仍是通用插件；游戏插件与普通插件使用同一套安装/启停/卸载流程。
+- 插件市场支持搜索、类型筛选、只看已安装，以及插件详情：README、版本、作者、来源、GitHub/主页跳转和安装/更新操作。
 
 ## 已知限制
 

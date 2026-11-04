@@ -6,6 +6,11 @@
   "description": "观众发“打卡 / 签到 / 报到 / 来了”时，让大肥鱼点名回应一句。",
   "type": "python",
   "entry": "plugin.py",
-  "tags": ["互动", "弹幕"],
-  "homepage": ""
+  "tags": [
+    "互动",
+    "弹幕"
+  ],
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/general/keyword-checkin",
+  "readmeFile": "README.md"
 }

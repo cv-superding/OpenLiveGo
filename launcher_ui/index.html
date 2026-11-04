@@ -502,7 +502,7 @@
       <section class="panel" id="panel-plugins">
         <header class="page-head">
           <h1>插件市场</h1>
-          <p>安装、启停和卸载插件；插件会以本机权限运行，只装可信来源</p>
+          <p>点击卡片查看详情、README 和 GitHub；插件会以本机权限运行，只装可信来源</p>
         </header>
 
         <div class="plugin-source">
@@ -518,6 +518,7 @@
 
         <div class="plugin-toolbar">
           <input id="pluginSearch" type="text" placeholder="搜索插件…" autocomplete="off">
+          <label class="plugin-only-installed"><input id="pluginInstalledOnly" type="checkbox"> 只看已安装</label>
           <select id="pluginType">
             <option value="">全部类型</option>
             <option value="python">运行时</option>
@@ -567,6 +568,30 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- 插件详情抽屉：作者、版本、来源、GitHub、README 和安装操作 -->
+  <div class="modal-backdrop" id="pluginDetail" hidden>
+    <section class="plugin-detail" role="dialog" aria-modal="true" aria-labelledby="pdName">
+      <header class="pd-head">
+        <div class="pd-icon" id="pdIcon" aria-hidden="true">✦</div>
+        <div class="pd-head-copy">
+          <h2 id="pdName">插件</h2>
+          <p id="pdMeta"></p>
+        </div>
+        <button class="pd-close" id="pdClose" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="pd-body">
+        <p class="pd-desc" id="pdDesc"></p>
+        <div class="pd-facts" id="pdFacts"></div>
+        <div class="pd-links" id="pdLinks"></div>
+        <div class="pd-readme" id="pdReadme"></div>
+      </div>
+      <footer class="pd-foot">
+        <p>插件以本机权限运行，安装前请确认来源可信。</p>
+        <div class="pd-actions" id="pdActions"></div>
+      </footer>
+    </section>
   </div>
   <script src="app.js"></script>
 </body>
