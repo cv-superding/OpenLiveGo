@@ -351,6 +351,10 @@ def ensure_game_plugin(kind: str) -> str | None:
         manifest = read_manifest(folder)
         meta = manifest.get('game') if manifest else None
         if isinstance(meta, dict) and meta.get('kind') == kind:
+            try:
+                migrated.write_text('game plugins are managed through the plugin market\n', encoding='utf-8')
+            except OSError:
+                pass
             return manifest['id']
     if not BUILTIN.is_dir():
         return None
@@ -362,11 +366,15 @@ def ensure_game_plugin(kind: str) -> str | None:
         if not isinstance(meta, dict) or meta.get('kind') != kind:
             continue
         if read_manifest(_in_installed(manifest['id'])):
+            try:
+                migrated.write_text('game plugins are managed through the plugin market\n', encoding='utf-8')
+            except OSError:
+                pass
             return manifest['id']
         result = install(manifest['id'])
         if result.get('ok'):
             try:
-                MIGRATED.write_text('game plugins are managed through the plugin market\n', encoding='utf-8')
+                migrated.write_text('game plugins are managed through the plugin market\n', encoding='utf-8')
             except OSError:
                 pass
             return manifest['id']
