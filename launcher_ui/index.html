@@ -28,7 +28,7 @@
           <span class="nav-icon" aria-hidden="true">◉</span>
           <span>控制台</span>
         </button>
-        <button class="nav-item" data-tab="games" type="button">
+        <button class="nav-item" data-tab="games" id="navGames" type="button" hidden>
           <span class="nav-icon" aria-hidden="true">◆</span>
           <span>游戏</span>
         </button>
@@ -296,8 +296,28 @@
       <section class="panel" id="panel-games">
         <header class="page-head">
           <h1>游戏</h1>
-          <p>决定她在直播里解说哪款游戏，以及游戏数据从哪来</p>
+          <p>选择游戏插件、配置数据地址和运行环境</p>
         </header>
+
+        <div class="game-hero" id="gameHero">
+          <div class="game-hero-main">
+            <span class="game-eyebrow">GAME PLUGIN</span>
+            <h2 id="gameHeroTitle">当前游戏</h2>
+            <p id="gameHeroMeta">读取中…</p>
+          </div>
+          <label class="game-select-wrap"><span>选择游戏</span>
+            <select id="gameActiveSelect"><option value="">读取中…</option></select>
+          </label>
+          <div class="game-hero-actions">
+            <button class="btn btn-primary" id="btnGameEnv" type="button">配置运行环境</button>
+            <button class="ghost-btn" id="btnGamePluginDetail" type="button">插件详情</button>
+            <button class="ghost-btn" id="btnGameMarket" type="button">更多插件</button>
+          </div>
+        </div>
+
+        <div class="game-env-grid" id="gameEnvGrid"><p class="empty-note">读取环境…</p></div>
+
+        <h2 class="block-title">游戏列表</h2>
         <div id="gamesBody">
           <p class="empty-note">正在读取游戏列表…</p>
         </div>

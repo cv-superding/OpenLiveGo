@@ -1112,16 +1112,103 @@ class Api:
     def media_hide(self) -> dict:
         return self._post_json('/api/media/hide', {})
 
-    def get_games(self) -> dict:
-        """游戏列表与当前选中的游戏。"""
+    def _installed_game_kinds(self) -> dict:
+        """已安装游戏插件注册的 kind；启动器不依赖主播程序即可展示。"""
+        if plugin_market is None:
+            return {}
+        result = {}
         try:
-            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/games', timeout=8) as r:
-                return json.loads(r.read().decode('utf-8'))
+            for item in plugin_market.catalog(include_remote=True).get('items') or []:
+                if item.get('type') != 'game' or not item.get('installed'):
+                    continue
+                meta = item.get('game') if isinstance(item.get('game'), dict) else {}
+                kind = str(meta.get('kind') or '').strip()
+                if not kind:
+                    continue
+                result[kind] = {
+                    'kind': kind,
+                    'name': meta.get('name') or item.get('name') or kind,
+                    'defaultBaseUrl': meta.get('defaultBaseUrl') or '',
+                    'capabilities': meta.get('capabilities') or [],
+                    'description': meta.get('description') or item.get('description') or '',
+                    'pluginId': item.get('id') or '',
+                    'version': item.get('installedVersion') or item.get('version') or '',
+                    'enabled': bool(item.get('enabled')),
+                    'repository': item.get('repository') or '',
+                    'homepage': item.get('homepage') or '',
+                }
+        except Exception:
+            return {}
+        return result
+
+    def get_games(self) -> dict:
+        """本地读取游戏列表；不要求主播程序已启动。"""
+        from host.games import GameStore
+        try:
+            data = GameStore(PROJECT / 'games.json').read()
+            game_kinds = self._installed_game_kinds()
+            return {'ok': True, 'kinds': {k: v['name'] for k, v in game_kinds.items()},
+                    'gameKinds': game_kinds, **data}
         except Exception as exc:
             return {'ok': False, 'message': f'读不到游戏配置：{type(exc).__name__}'}
 
     def save_games(self, payload: dict) -> dict:
-        return self._post_json('/api/games', payload)
+        """写回 games.json，供下次启动主播程序读取。"""
+        from host.games import GameStore
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '格式不对'}
+        try:
+            result = GameStore(PROJECT / 'games.json').write(payload)
+        except Exception as exc:
+            return {'ok': False, 'message': f'保存游戏配置失败：{type(exc).__name__}'}
+        return {**result, 'kinds': {k: v['name'] for k, v in self._installed_game_kinds().items()},
+                'gameKinds': self._installed_game_kinds()}
+
+    def set_active_game(self, game_id: str) -> dict:
+        from host.games import GameStore
+        store = GameStore(PROJECT / 'games.json')
+        data = store.read()
+        game_id = str(game_id or '').strip()
+        if not any(g.get('id') == game_id for g in data.get('games', [])):
+            return {'ok': False, 'message': '找不到这个游戏配置'}
+        data['active'] = game_id
+        return self.save_games(data)
+
+    def get_game_environment(self) -> dict:
+        """游戏页顶部的环境摘要：当前插件、游戏目录、Mod、主播程序。"""
+        data = self.get_games()
+        if not data.get('ok'):
+            return data
+        current = next((g for g in data.get('games', []) if g.get('id') == data.get('active')), {})
+        kind = str(current.get('kind') or '')
+        plugin = (data.get('gameKinds') or {}).get(kind) or {}
+        game_dir = find_game() if kind == 'sts2' else None
+        mod = None
+        if game_dir:
+            mods = game_dir / 'mods'
+            dll = mods / 'STS2AIAgent.dll'
+            manifest = mods / 'mod_id.json'
+            version = '?'
+            if manifest.is_file():
+                try:
+                    version = json.loads(manifest.read_text(encoding='utf-8')).get('version', '?')
+                except (OSError, ValueError):
+                    version = '?'
+            ok = dll.is_file() and BUILD_DLL.is_file() and sha256_of(dll) == sha256_of(BUILD_DLL)
+            mod = {'ok': ok, 'text': ('已是最新' if ok else ('未安装' if not dll.is_file() else '有更新')) +
+                   (f' · {version}' if version != '?' else '')}
+        return {
+            'ok': True,
+            'active': data.get('active'),
+            'games': data.get('games') or [],
+            'game': current,
+            'plugin': plugin,
+            'kinds': data.get('kinds') or {},
+            'gameKinds': data.get('gameKinds') or {},
+            'gamePath': str(game_dir) if game_dir else '',
+            'mod': mod,
+            'hostRunning': host_alive(),
+        }
 
     def get_persona(self) -> dict:
         """人格卡（系统提示词）。改完下一句就生效，不用重启。"""

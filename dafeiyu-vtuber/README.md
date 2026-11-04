@@ -59,7 +59,7 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 - `game-sts2`：杀戮尖塔 2，读取 STS2-Agent 的只读状态/SSE，带 Mod 安装和模型配置工具。
 - `game-sdv`：星露谷物语，轮询 NagiBridge-Remix 的本地状态。
 
-安装并启用后重启主播程序，在控制台或启动器「游戏」页选择当前游戏、填写数据地址。启动时如果 `games.json` 选中的游戏有内置插件但尚未安装，会自动补装一次以兼容旧配置。
+安装并启用后重启主播程序，启动器侧边栏会出现「游戏」页；在里面选择当前游戏、查看插件状态、填写数据地址，并按需配置游戏目录和 Mod。启动时如果 `games.json` 选中的游戏有内置插件但尚未安装，会自动补装一次以兼容旧配置。
 
 官方插件源码/市场仓库：[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)（目前 Private）。
 
