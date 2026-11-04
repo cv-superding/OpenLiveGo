@@ -37,12 +37,13 @@ def now_iso(wall):
 
 class StreamLife:
     def __init__(self, memory, social, scheduler, hub, brain, safety, config, session=None, secrets=None,
-                 mode='live', path=None, wall=datetime.now):
+                 mode='live', path=None, wall=datetime.now, plugins=None):
         self.memory, self.social, self.scheduler, self.hub = memory, social, scheduler, hub
         self.brain, self.safety, self.c = brain, safety, config
         self.session, self.secrets, self.mode = session, secrets or {}, mode
         self.path = path or ROOT / 'runtime' / 'session.json'
         self.wall = wall
+        self.plugins = plugins
         self.s = None
         self.farewell = asyncio.Event()
         self.lock = asyncio.Lock()
@@ -125,6 +126,9 @@ class StreamLife:
             self.scheduler.offer(self.social.opening(), 'stream', 2, f'open:{self.s["started"]}', ttl=180)
             log.info('Stream started (%s)', source)
             await self.status()
+            await self.hub.note_activity('stream', f'开播（{source}）')
+            if self.plugins:
+                await self.plugins.on_stream_start(source)
             return True
 
     async def end(self, source, goodbye=True):
@@ -142,6 +146,9 @@ class StreamLife:
             self.social.started = None
             log.info('Stream ended (%s)', source)
             await self.status()
+            await self.hub.note_activity('stream', f'下播（{source}）')
+            if self.plugins:
+                await self.plugins.on_stream_end(source)
         await self.finish(s)
         return True
 

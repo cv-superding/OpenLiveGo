@@ -71,3 +71,8 @@ secrets.*
 
 # 发布打包中间产物
 release-dist/
+
+# ===== 插件市场（内置插件源码入库，安装副本与状态不入库）=====
+plugins/installed/
+plugins/state.json
+plugins/remote_catalog.json

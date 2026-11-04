@@ -130,6 +130,13 @@ def write(payload: dict) -> dict:
         if isinstance(incoming, list):
             old = endpoints.parse(_parse())
             by_sig = {(e['baseUrl'], e['model']): e['apiKey'] for e in old}
+            # 用户只改了模型名时，签名对不上；按 baseUrl 兜底复用原 key，
+            # 否则这条端点会因为「空 key」被 dump 掉，看起来像是被删了。
+            by_base, by_model, by_name = {}, {}, {}
+            for endpoint in old:
+                by_base.setdefault(endpoint['baseUrl'], endpoint['apiKey'])
+                by_model.setdefault(endpoint['model'], endpoint['apiKey'])
+                by_name.setdefault(endpoint['name'], endpoint['apiKey'])
             merged = []
             for ep in incoming:
                 if not isinstance(ep, dict):
@@ -138,9 +145,11 @@ def write(payload: dict) -> dict:
                 key = str(item.get('apiKey') or '').strip()
                 # 空值或以省略号开头的都是「没改」
                 if not key or key.startswith(('…', '...')):
-                    item['apiKey'] = by_sig.get(
-                        (str(item.get('baseUrl') or '').rstrip('/'), str(item.get('model') or '').strip()), ''
-                    )
+                    base = str(item.get('baseUrl') or '').rstrip('/')
+                    model = str(item.get('model') or '').strip()
+                    name = str(item.get('name') or '').strip()
+                    item['apiKey'] = (by_sig.get((base, model)) or by_base.get(base, '')
+                                      or by_model.get(model, '') or by_name.get(name, ''))
                 merged.append(item)
             payload['DEEPSEEK_ENDPOINTS'] = endpoints.dump(merged)
 
@@ -186,7 +195,8 @@ def write(payload: dict) -> dict:
                 backup.write_bytes(ENV_PATH.read_bytes())
             except OSError:
                 pass
-        tmp = ENV_PATH.with_suffix('.env.tmp')
+        # .env 的 suffix 是空串，with_suffix 会写成 .env.env.tmp；直接按文件名拼。
+        tmp = ENV_PATH.parent / (ENV_PATH.name + '.tmp')
         tmp.write_text('\n'.join(lines).rstrip() + '\n', encoding='utf-8')
         os.replace(tmp, ENV_PATH)
     except OSError as exc:

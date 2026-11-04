@@ -84,6 +84,7 @@ class Brain:
             log.info('LLM endpoints ready: %s', self.pool.describe())
         self.history = deque(maxlen=config['brain']['context_turns'])
         self.card = PersonaCard(config['persona'])
+        self.extra_persona = ''  # 启用的人设扩展包（插件），追加在角色卡之后
         self.on_advice = None  # 回弹幕时听出了打法主意：(昵称, 主意) 交给观众建议板
         self.memory = memory
         self.on_viewer_memory = None  # (可信 UID, 新印象, 请求前档案)；只在正式直播接上写入
@@ -159,7 +160,7 @@ class Brain:
         emotion_choices = '/'.join(EMOTION_GUIDANCE)
         emotion_scenes = '；'.join(f'{name}：{scene}' for name, scene in EMOTION_GUIDANCE.items())
         system = (
-            self.card.prompt() +
+            self.card.prompt() + self.extra_persona +
             '以下规则优先于角色卡。这局游戏是你自己在打：出牌由你专心打牌时的那部分自己执行，你负责边打边说，'
             '用第一人称讲自己的打法，不要说队友、游戏AI或别人在打。只讲游戏数据和决策思路里有的内容，'
             '诚实区分已知状态与猜测。'

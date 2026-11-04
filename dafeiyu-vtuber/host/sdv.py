@@ -201,22 +201,28 @@ class StardewReader:
             if not isinstance(body, dict):
                 self.ready = False
                 if self.hub:
-                    self.hub.status.update(game_online=False)
+                    await self.hub.status_update(game_online=False, game_stream=False)
                 continue
             self.ready = True
-            # 桌面端的「游戏」链路卡片就是看这个字段
-            if self.hub:
-                self.hub.status.update(game_online=True,
-                                       game_stream=bool(body.get('worldReady')))
-
+            started = bool(body.get('worldReady'))
             info = summarize(body)
+            # 必须走 status_update：直接改 hub.status 不会广播，控制台和状态卡
+            # 永远看不到星露谷的变化。game 也给一份通用投影，状态卡能显示地点。
+            if self.hub:
+                projection = {
+                    'screen': 'FARMING', 'character': '农夫',
+                    'location': info.get('location') or '', 'time': info.get('time') or '',
+                    'season': info.get('season') or '', 'day': info.get('day') or '',
+                    'hp': None, 'max_hp': None, 'turn': None,
+                    'teammate_online': False, 'play_running': False,
+                }
+                await self.hub.status_update(game_online=True, game_stream=started, game=projection)
 
             # 实测 /state 在没进存档时只回 {"ok":true,"worldReady":false}
             if body.get('worldReady') is False:
                 continue
 
-            # 有模组自带的速报就优先用它，比我们猜字段更准
-            line = info.get('strip') or self._line(info)
+            line = self._line(info)
             if not line or line == self.last_key:
                 continue
             self.last_key = line

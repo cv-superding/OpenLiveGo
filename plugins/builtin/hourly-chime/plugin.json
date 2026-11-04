@@ -1,0 +1,11 @@
+{
+  "id": "hourly-chime",
+  "name": "整点报时",
+  "version": "1.0.0",
+  "author": "大肥鱼官方",
+  "description": "每到整点让大肥鱼报一次时间，顺口提醒大家喝水或活动一下。",
+  "type": "python",
+  "entry": "plugin.py",
+  "tags": ["直播", "互动"],
+  "homepage": ""
+}

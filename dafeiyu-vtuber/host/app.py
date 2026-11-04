@@ -4,17 +4,20 @@ import logging
 import signal
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlparse
 import aiohttp
 from aiohttp import web
 from .config import ROOT, load_config, load_secrets, validate_secrets
 from .media import MediaGen
 from .media_trigger import MediaTrigger
+from .music import MusicPlayer
 from .safety import Safety
 from .scheduler import Scheduler, ChatBatcher
 from .providers import Brain, TTS, AudioStore, ProviderError
 from .game import GameTopics, GameReader
 from .guidance import Guidance
+from .plugins import PluginManager
 from . import bilibili as platform_bilibili
 from . import douyin as platform_douyin
 from .bilibili import ChatIngress
@@ -26,7 +29,7 @@ from .lifecycle import StreamLife
 log = logging.getLogger('host')
 
 
-async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=None, life=None, game_view=None, filler=None):
+async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=None, life=None, game_view=None, filler=None, plugins=None):
     completed = 0
     last_activity = time.monotonic()
     while True:
@@ -71,6 +74,8 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
             speech = {**line, **audio}
             reason = await hub.play(speech)
             spoken = line['text'] if reason == 'ended' else None
+            if spoken and plugins:
+                await plugins.on_speech(spoken)
             completed += 1
             # 延迟分解（只记数字）：排队、想台词、合成语音、念完。
             log.info('Speech completed id=%s kind=%s outcome=%s queued=%.1fs llm=%.1fs tts=%.1fs duration=%.2fs',
@@ -142,12 +147,34 @@ async def run(args):
     room_live = platform.room_live
     # 生成模型要早于 ChatIngress 建好：弹幕点单需要在收弹幕时就可用
     media = MediaGen(secrets, ROOT / 'overlay' / 'media')
+    canvas = (config.get('overlay') or {}).get('canvas') or {}
+    try:
+        portrait = int(canvas.get('height') or 0) > int(canvas.get('width') or 0)
+    except (TypeError, ValueError):
+        portrait = False
+    video_size = (720, 1280) if portrait else (1280, 720)
     media_trigger = MediaTrigger(media, hub, scheduler,
                                  gap=config['game'].get('draw_gap_seconds', 150),
-                                 user_gap=config['game'].get('draw_user_gap_seconds', 600))
+                                 user_gap=config['game'].get('draw_user_gap_seconds', 600),
+                                 video_gap=config['game'].get('video_gap_seconds', 300),
+                                 video_user_gap=config['game'].get('video_user_gap_seconds', 1200),
+                                 default_video_size=video_size)
+    plugins = PluginManager(scheduler, hub, memory).load()
+    music_cfg = config.get('music') or {}
+    music_dir = Path(str(music_cfg.get('dir') or 'music'))
+    if not music_dir.is_absolute():
+        music_dir = ROOT / music_dir
+    music = MusicPlayer(
+        music_dir, hub, scheduler,
+        enabled=music_cfg.get('enabled', True),
+        volume=music_cfg.get('volume', 0.7),
+        max_queue=music_cfg.get('max_queue', 8),
+        user_gap=music_cfg.get('user_gap_seconds', 120),
+    )
+    hub.music = music
     ingress = ChatIngress(ingress_queue, safety, batcher, hub, social,
                           label='抖音' if platform_name == 'douyin' else 'B站',
-                          trigger=media_trigger)
+                          trigger=media_trigger, plugins=plugins, music=music)
     topics = GameTopics(scheduler, safety, config['game'])
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -156,19 +183,50 @@ async def run(args):
             loop.add_signal_handler(signum, stop.set)
         except (NotImplementedError, RuntimeError):
             pass  # Windows: asyncio.run handles Ctrl+C; TaskGroup cancellation runs cleanup.
-    proxy = bool(config.get('network', {}).get('use_system_proxy', True))
-    # 本机 LLM 网关（Ollama / LM Studio / magpie 等）不能被系统代理接走：
-    # 127.0.0.1 走 http_proxy 会被代理端直接 502。公网地址才吃代理。
-    llm_host = (urlparse(secrets.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com').hostname or '').lower()
-    local_llm = llm_host in ('127.0.0.1', 'localhost', '::1')
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=35),
-                                     trust_env=proxy and not local_llm) as session:
-        brain = Brain(session, secrets, config, safety, args.offline, memory=memory)
-        tts = TTS(session, secrets, store, args.offline)
-        life = StreamLife(memory, social, scheduler, hub, brain, safety, config['diary'], session, secrets, mode)
+    # 代理来自 launcher_settings.json（启动器/控制台可改）：system / proxy / direct。
+    # 本机 LLM 网关（Ollama / LM Studio / magpie 等）不能被代理接走：
+    # NO_PROXY 始终包含回环地址；手动代理模式和 pip/requests 共用同一套环境变量。
+    from . import runtime_settings
+    default_network_mode = 'system' if config.get('network', {}).get('use_system_proxy', True) else 'direct'
+    runtime = runtime_settings.read(default_mode=default_network_mode)
+    network = runtime['network']
+    network_mode = network['mode']
+    runtime_settings.apply_env(network_mode, network)
+    proxy = network_mode != 'direct'
+    loopback = ('127.0.0.1', 'localhost', '::1')
+
+    legacy_host = (urlparse(secrets.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com').hostname or '').lower()
+    try:
+        from .endpoints import parse as _parse_endpoints
+        llm_hosts = {(urlparse(e['baseUrl']).hostname or '').lower() for e in _parse_endpoints(secrets)}
+    except Exception:
+        llm_hosts = set()
+    # 只有全部端点都是本机时才完全关掉代理；混用时保留代理，靠 NO_PROXY 分流。
+    local_llm = bool(llm_hosts) and llm_hosts <= set(loopback)
+    if not llm_hosts:
+        local_llm = legacy_host in loopback
+    # LLM 和语音/动态分开建会话：本机网关（Ollama 等）必须直连，
+    # 而 ElevenLabs、B 站动态这些公网服务仍然要跟着系统代理走。
+    # 以前共用一个 trust_env 会话，用本机模型时 ElevenLabs 也会被直连掉。
+    session_timeout = aiohttp.ClientTimeout(total=35)
+    async with (
+        aiohttp.ClientSession(timeout=session_timeout,
+                              trust_env=proxy and not local_llm) as llm_session,
+        aiohttp.ClientSession(timeout=session_timeout, trust_env=proxy) as net_session,
+        aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
+                              trust_env=False) as local_session,
+    ):
+        brain = Brain(llm_session, secrets, config, safety, args.offline, memory=memory)
+        brain.extra_persona = plugins.persona_text()
+        tts = TTS(net_session, secrets, store, args.offline)
+        life = StreamLife(memory, social, scheduler, hub, brain, safety, config['diary'], net_session, secrets, mode,
+                          plugins=plugins)
         if mode == 'live':
             brain.on_viewer_memory = life.remember_viewer
-        ingress.life, topics.hook = life, life.event
+        def game_hook(kind, **data):
+            life.event(kind, **data)
+            plugins.spawn('on_game_event', kind, data)
+        ingress.life, topics.hook = life, game_hook
         guidance = Guidance(config['brain'])
         def advise(name, text):
             if guidance.add(name, text):
@@ -180,17 +238,26 @@ async def run(args):
             return await topics.narrate(payload) if hub.player_id else False
         # 模拟弹幕队列始终传进去：桌面端要靠它做「不接平台也能验证 AI 会不会回」。
         # 以前只在 --manual-chat 时传，但那个模式会切断真实平台，想测一次就得停播。
-        runner = web.AppRunner(create_app(hub, store, life, ingress_queue, narrate, guidance, tts, media), access_log=None)
+        runner = web.AppRunner(create_app(hub, store, life, ingress_queue, narrate, guidance, tts, media,
+                                          music=music, stop_event=stop), access_log=None)
         await runner.setup()
         await web.TCPSite(runner, config['server']['host'], config['server']['port']).start()
+        port_file = ROOT / 'runtime' / 'host-port.txt'
+        try:
+            port_file.parent.mkdir(parents=True, exist_ok=True)
+            port_file.write_text(str(config['server']['port']), encoding='utf-8')
+        except OSError:
+            log.warning('Could not write runtime/host-port.txt; launcher may not find this instance')
         log.info('Host ready http://127.0.0.1:%s mode=%s (no game write operations)', config['server']['port'], mode)
         tasks = []
         try:
             async with asyncio.TaskGroup() as group:
-                for coro in (worker(hub, scheduler, batcher, brain, tts, args.max_speeches, social, life, topics.brief, topics.filler), ingress.run(), store.sweep()):
+                for coro in (worker(hub, scheduler, batcher, brain, tts, args.max_speeches, social, life,
+                                    topics.brief, topics.filler, plugins=plugins),
+                             ingress.run(), store.sweep(), plugins.tick_loop()):
                     tasks.append(group.create_task(coro))
                 live_check = mode == 'live' and platform_cfg['enabled']
-                tasks.append(group.create_task(life.recover(await room_live(session, secrets) if live_check else None)))
+                tasks.append(group.create_task(life.recover(await room_live(net_session, secrets) if live_check else None)))
                 if (not args.dry_run or args.live_game) and config['game']['enabled']:
                     # 按「游戏」页选中的那款决定用哪个适配器。
                     # baseUrl 也从游戏配置读，不再写死在 secrets 里。
@@ -203,7 +270,7 @@ async def run(args):
                         from .sdv import StardewReader
                         # 星露谷只轮询 /state，没有 SSE
                         reader = StardewReader(
-                            session,
+                            local_session,
                             active.get('baseUrl') or 'http://localhost:7842',
                             scheduler,
                             config['game'],
@@ -212,7 +279,7 @@ async def run(args):
                         tasks.append(group.create_task(reader.stream()))
                     else:
                         reader = GameReader(
-                            session,
+                            local_session,
                             active.get('baseUrl') or secrets.get('STS2_AGENT_URL') or 'http://127.0.0.1:8080',
                             topics, hub, config['game'],
                         )
@@ -225,6 +292,10 @@ async def run(args):
                 for task in tasks:
                     task.cancel()
         finally:
+            try:
+                (ROOT / 'runtime' / 'host-port.txt').unlink(missing_ok=True)
+            except OSError:
+                pass
             await runner.cleanup()
 
 

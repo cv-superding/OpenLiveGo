@@ -3,8 +3,10 @@ server:
   port: 8765
   banner: 大肥鱼的深海尖塔电台 · AI 主播 · 杀戮尖塔2 实况
 overlay:
-  # 1920x1080 画布上的像素坐标。game 是游戏画面区域（舞台背景在这里挖洞，OBS 游戏采集放进去），
-  # 状态卡、字幕条会跟着 game / danmaku 自动对齐。改完重启主播程序。
+  # 画布上的像素坐标（默认 1920x1080；竖屏 1080x1920 由启动器「OBS 预设」写入 canvas）。
+  # game 是游戏画面区域（舞台背景在这里挖洞，OBS 游戏采集放进去）。
+  # 状态卡、字幕、形象、点歌台的位置在 components 里；启动器拖动预览后会写进
+  # launcher_settings.json 并覆盖这里。改完重启主播程序。
   game:
     left: 456
     top: 24
@@ -15,11 +17,12 @@ overlay:
   game_delay_seconds: 0
   danmaku:
     left: 24
-    top: 282
+    top: 300
     width: 408
-    height: 774
+    height: 756
 network:
   # 联网走系统代理：WSL 读 HTTPS_PROXY 等环境变量，Windows 读系统代理设置；没设代理就是直连。
+  # 启动器/控制台的「网络与服务」会写 launcher_settings.json，优先于这里的设置；
   # 只有确定不想让程序经过代理时才改成 false。
   use_system_proxy: true
 persona:
@@ -78,6 +81,12 @@ douyin:
   like_seconds: 180
 game:
   enabled: true
+  # 弹幕点单：图片「帮我画 …」和视频「生成视频：…」的全局/单人冷却（秒）。
+  # 视频更贵，单独一套冷却；冷却内的点单会被静默忽略。
+  draw_gap_seconds: 150
+  draw_user_gap_seconds: 600
+  video_gap_seconds: 300
+  video_user_gap_seconds: 1200
   snapshot_seconds: 8
   reconnect_seconds: 4
   # 选卡、选路、买东西、选事件这类决定，讲思路至少隔这么久。
@@ -94,6 +103,14 @@ diary:
   # 播不到这么多分钟的场次只记数据，不写日记、不发动态（测试开关播不会刷动态）。
   min_minutes: 30
   max_tokens: 1500
+music:
+  # 本地点歌台：把 mp3/flac/wav/ogg/m4a/aac/opus 放进 music/，观众发「点歌 歌名」。
+  # OBS 场景里的「点歌台」浏览器源负责出声；控制台「素材」页可以切歌/暂停/清空。
+  enabled: true
+  dir: music
+  volume: 0.7
+  max_queue: 8
+  user_gap_seconds: 120
 audio:
   playback_grace_seconds: 12
   max_duration_seconds: 55

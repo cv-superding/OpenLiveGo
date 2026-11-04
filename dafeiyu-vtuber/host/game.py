@@ -64,6 +64,7 @@ SCREEN_NAMES = {
     'COMBAT': '战斗', 'MAP': '地图选路', 'REWARD': '战后奖励', 'SHOP': '商店', 'FAKE_MERCHANT': '商店', 'EVENT': '事件',
     'REST': '篝火', 'REST_SITE': '篝火', 'TREASURE': '宝箱', 'CHEST': '宝箱', 'CARD_SELECTION': '选牌',
     'GAME_OVER': '本局结束', 'MAIN_MENU': '主菜单', 'CHARACTER_SELECT': '选角色',
+    'FARMING': '农场',
 }
 INTENTS = {'Attack': '攻击', 'Defend': '防御', 'Buff': '强化自己', 'Debuff': '给你上减益', 'StatusCard': '塞状态牌',
            'Heal': '回血', 'Escape': '逃跑', 'Sleep': '睡觉', 'Stun': '眩晕', 'Unknown': '意图不明'}

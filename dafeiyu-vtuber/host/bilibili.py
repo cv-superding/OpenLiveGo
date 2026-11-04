@@ -1,5 +1,6 @@
 """Pinned upstream blivedm 1.1.7, receive-only. No send-danmaku APIs."""
 import asyncio
+from collections import deque
 from http.cookies import SimpleCookie
 import logging
 import sys
@@ -79,10 +80,13 @@ class Handler(blivedm.BaseHandler):
 
 
 class ChatIngress:
-    def __init__(self, queue, safety, batcher, hub, social=None, life=None, label='B站', trigger=None):
+    def __init__(self, queue, safety, batcher, hub, social=None, life=None, label='B站', trigger=None,
+                 plugins=None, music=None):
         self.queue, self.safety, self.batcher, self.hub = queue, safety, batcher, hub
         self.social, self.life = social, life
-        self.trigger = trigger      # 弹幕点单（画图）触发，可为 None
+        self.trigger = trigger      # 弹幕点单（画图/生成视频）触发，可为 None
+        self.plugins = plugins      # 插件管理器，可为 None
+        self.music = music          # 本地曲库点歌，可为 None
         # 只用于开播/下播的日志和记忆措辞，切换平台时跟着变
         self.label = label
         self.jobs = set()
@@ -104,6 +108,10 @@ class ChatIngress:
             deleted = [x for x in self.hub.history if x['id'] in ids]
             texts = {x['text'] for x in deleted}
             self.hub.history[:] = [x for x in self.hub.history if x['id'] not in ids]
+            # 控制台的活动流也同步移除，不能让被删的醒目留言继续挂在“最近动态”里。
+            self.hub.activity = deque(
+                (entry for entry in self.hub.activity if entry.get('danmaku_id') not in ids),
+                maxlen=self.hub.activity.maxlen)
             self.batcher.items = {k: v for k, v in self.batcher.items.items() if v['text'] not in texts}
             # Remove queued batches containing deleted messages; already-spoken text cannot be undone.
             scheduler = self.batcher.scheduler
@@ -144,11 +152,24 @@ class ChatIngress:
         self.hub.history.append(clean)
         del self.hub.history[:-30]
         await self.hub.broadcast('danmaku', item=clean)
+        await self.hub.note_activity('danmaku', f'{clean["name"]}：{clean["text"]}',
+                                     danmaku_kind=clean['kind'], name=clean['name'],
+                                     danmaku_id=clean['id'])
         # 弹幕点单：命中"画一只猫"这类句首请求就后台生成并贴图，
         # 限流和异步都在 MediaTrigger 里，这里不阻塞收弹幕。
         if self.trigger is not None and clean['kind'] == 'danmaku':
             try:
                 self.trigger.accept(clean['name'], clean['text'])
+            except Exception:
+                pass
+        if self.music is not None and clean['kind'] == 'danmaku':
+            try:
+                self.music.accept(clean['name'], clean['text'])
+            except Exception:
+                pass
+        if self.plugins is not None:
+            try:
+                await self.plugins.on_danmaku(clean)
             except Exception:
                 pass
         if self.social and clean['kind'] in ('like', 'follow'):

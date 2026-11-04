@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from dataclasses import dataclass
 import json
 import logging
@@ -8,7 +9,8 @@ import subprocess
 import time
 import uuid
 import zlib
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+import aiohttp
 from aiohttp import web, WSMsgType
 from .config import ROOT
 
@@ -32,7 +34,9 @@ class Hub:
         self.player_ready = asyncio.Event()
         self.pending = None
         self.ack = None
+        self.music = None
         self.history = []
+        self.activity = deque(maxlen=60)
         self.audio_config = audio_config
         self.status = {'banner': banner, 'mode': mode, 'game_online': False, 'game_stream': False,
                        'bilibili': 'disabled', 'platform': '', 'viewers': 0,
@@ -62,6 +66,16 @@ class Hub:
             self.status.update(updates)
             await self.broadcast('status', **self.status)
 
+    async def note_activity(self, kind, text, **extra):
+        """给控制台的一行实时动态（开播、弹幕、她说了什么、生成了素材）。
+
+        只在内存里留最近 60 条，不进日志、不落盘；文字都经过上游过滤。
+        """
+        item = {'kind': kind, 'text': str(text)[:300], 'ts': time.time(), **extra}
+        self.activity.append(item)
+        await self.broadcast('activity', item=item)
+        return item
+
     async def elect(self):
         old = self.player_id
         eligible = [i for i, p in self.peers.items() if p.role == 'avatar' and p.ready and not p.ws.closed]
@@ -81,7 +95,8 @@ class Hub:
         if not peer or not isinstance(value, dict):
             return
         if value.get('type') == 'hello':
-            peer.role = 'avatar' if value.get('role') == 'avatar' else 'viewer'
+            role = value.get('role')
+            peer.role = role if role in ('avatar', 'viewer', 'music') else 'viewer'
             wants_ready = value.get('ready') is True and peer.role == 'avatar'
             if wants_ready and value.get('recovery') == 'manual':
                 peer.ack_timeouts, peer.retry_at, peer.manual_required = 0, 0, False
@@ -91,6 +106,14 @@ class Hub:
                                                  retry_after_s=None if peer.manual_required else max(1, round(peer.retry_at - time.monotonic())),
                                                  manual_required=peer.manual_required))
             await self.elect()
+            if peer.role == 'music' and self.music is not None:
+                await self.music.sync(peer)
+        elif value.get('type') == 'music_ended':
+            if self.music is not None:
+                await self.music.ended(str(value.get('id') or ''))
+        elif value.get('type') == 'music_loaded':
+            if self.music is not None:
+                await self.music.loaded(str(value.get('id') or ''), value.get('duration'))
         elif value.get('type') == 'speech_done' and self.pending:
             if (ident == self.pending['player_id'] and value.get('id') == self.pending['id']
                     and value.get('status') in ('ended', 'error') and self.ack and not self.ack.done()):
@@ -137,6 +160,9 @@ class Hub:
                 await self.elect()
             elif owner:
                 owner.ack_timeouts, owner.retry_at, owner.manual_required = 0, 0, False
+            if reason == 'ended':
+                await self.note_activity('speech', speech['text'], emotion=speech.get('emotion'),
+                                         speech_id=speech.get('id'))
             return reason
         finally:
             self.pending, self.ack = None, None
@@ -153,6 +179,7 @@ class Hub:
         await self.send(peer, self.packet('hello', client_id=ident))
         await self.send(peer, self.packet('status', **self.status))
         await self.send(peer, self.packet('history', items=list(self.history)))
+        await self.send(peer, self.packet('activity', items=list(self.activity)))
         try:
             async for message in ws:
                 if message.type == WSMsgType.TEXT:
@@ -196,7 +223,8 @@ def _obs_running() -> bool:
     return running
 
 
-def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidance=None, tts=None, media=None):
+def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidance=None, tts=None, media=None,
+               music=None, stop_event=None):
     @web.middleware
     async def local_only(request, handler):
         try:
@@ -243,7 +271,8 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
 
     async def overlay(request):
         page = request.match_info['page']
-        if page not in ('stage', 'danmaku', 'subtitle', 'status', 'avatar', 'avatar-placeholder', 'preview', 'control'):
+        if page not in ('stage', 'danmaku', 'subtitle', 'status', 'avatar', 'avatar-placeholder',
+                        'preview', 'control', 'media', 'music'):
             raise web.HTTPNotFound()
         if not request.path.endswith('/') and 'resource' not in request.match_info:
             raise web.HTTPFound(request.path + '/')
@@ -252,12 +281,31 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         path = (directory / relative).resolve()
         if not path.is_relative_to(directory) or not path.is_file():
             raise web.HTTPNotFound(text='Overlay not installed')
-        headers = {'Content-Type': 'video/webm'} if path.suffix.lower() == '.webm' else None
-        return web.FileResponse(path, headers=headers)
+        # AI 生成素材落在 overlay/media/，由 avatar 页贴图播放；FileResponse
+        # 在 Windows 上对 mp4/webm 的推断不稳定，这里显式给出类型。
+        content_type = {'.webm': 'video/webm', '.mp4': 'video/mp4', '.png': 'image/png',
+                        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}.get(path.suffix.lower())
+        return web.FileResponse(path, headers={'Content-Type': content_type} if content_type else None)
     app.router.add_get('/overlay/{page}', overlay)
     app.router.add_get('/overlay/{page}/', overlay)
     app.router.add_get('/overlay/{page}/{resource:.*}', overlay)
     app.router.add_static('/shared/', ROOT / 'overlay' / 'shared', show_index=False)
+
+    async def music_file(request):
+        """点歌台从本地曲库取音频；只允许音频扩展名，路径必须落在曲库目录里。"""
+        if music is None:
+            raise web.HTTPNotFound()
+        rel = unquote(request.match_info.get('name') or '')
+        folder = music.folder.resolve()
+        path = (folder / rel).resolve()
+        content_type = {'.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav',
+                        '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+                        '.opus': 'audio/ogg', '.webm': 'audio/webm'}.get(path.suffix.lower())
+        if (not path.is_relative_to(folder) or not path.is_file()
+                or path.suffix.lower() not in {'.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.opus', '.webm'}):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={'Content-Type': content_type, 'Accept-Ranges': 'bytes'})
+    app.router.add_get('/music/{name:.*}', music_file)
 
     jobs = set()
 
@@ -302,17 +350,24 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
     app.router.add_get('/api/guidance', viewer_guidance)
 
     async def status_snapshot(request):
-        # 给桌面启动器用的只读快照。桌面端在 file:// 下拿不到 location.host，
-        # 复用不了 shared/socket.js 的 WebSocket，所以给一个轮询端点代替。
+        # 给桌面启动器和 Web 控制台共用的只读快照。桌面端在 file:// 下拿不到
+        # location.host，复用不了 WebSocket，所以给一个轮询端点代替。
         snapshot = dict(hub.status)
-        # 桌面端四个链路卡片要一眼看出通没通。统一在这里算好，
+        # 四个链路卡片要一眼看出通没通。统一在这里算好，
         # 免得前端各自猜 bilibili / avatar_ready / game_online 该怎么组合。
-        snapshot['link'] = {
-            'obs': _obs_running(),
+        link = {
+            # tasklist 要几百毫秒，不能占着事件循环；缓存仍在 _obs_running 里。
+            'obs': await asyncio.get_running_loop().run_in_executor(None, _obs_running),
             'platform': str(snapshot.get('bilibili') or '') == 'connected',
             'avatar': bool(snapshot.get('avatar_ready')),
             'game': bool(snapshot.get('game_online') or snapshot.get('game_stream')),
         }
+        snapshot['link'] = link
+        # 开播需要前三环；游戏只是解说素材，不挡开播。
+        snapshot['link_ready'] = bool(link['obs'] and link['platform'] and link['avatar'])
+        snapshot['blockers'] = [k for k in ('obs', 'platform', 'avatar') if not link[k]]
+        snapshot['activity'] = list(hub.activity)
+        snapshot['guidance'] = guidance.snapshot() if guidance is not None else {'version': 0, 'items': []}
         return web.json_response({'ok': True, **snapshot})
     app.router.add_get('/api/status', status_snapshot)
 
@@ -325,16 +380,121 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             secrets = load_secrets() or {}
         except Exception:  # 配置本身坏了也要能打开这页，否则用户没有地方自查
             secrets = {}
-        data = preflight.collect(secrets, bool(hub.status.get('game_online')), hub.status.get('bilibili') or 'disabled')
+        # collect() 里会查进程、扫目录，放到线程池里，别卡住状态轮询。
+        data = await asyncio.get_running_loop().run_in_executor(
+            None, preflight.collect, secrets, bool(hub.status.get('game_online')),
+            hub.status.get('bilibili') or 'disabled')
         return web.json_response({'ok': True, **data})
     app.router.add_get('/api/preflight', preflight_check)
 
     def _same_origin(request):
         return request.headers.get('Origin') == f'{request.scheme}://{request.host}'
 
+    def _default_network_mode():
+        from .config import load_config
+        try:
+            return 'system' if load_config().get('network', {}).get('use_system_proxy', True) else 'direct'
+        except Exception:
+            return 'system'
+
+    async def runtime_config(request):
+        """服务端口 + 代理模式。启动器/控制台共用 launcher_settings.json。"""
+        from . import runtime_settings
+        default_mode = _default_network_mode()
+        if request.method == 'GET':
+            settings = runtime_settings.read(default_mode=default_mode)
+            explicit = runtime_settings.read_present(default_mode=default_mode)
+            current_port = request.url.port or 0
+            # 没显式保存过服务端口时，以当前实际监听端口为准，
+            # 不要让默认 8765 把 config.yaml/命令行端口显示成“待重启”。
+            if 'server' not in explicit and current_port:
+                settings['server'] = {'host': '127.0.0.1', 'port': current_port}
+            return web.json_response({'ok': True, **settings, 'currentPort': current_port,
+                                      'restartRequired': settings['server']['port'] != current_port})
+        if not _same_origin(request):
+            raise web.HTTPForbidden()
+        try:
+            body = await request.json()
+        except (ValueError, TypeError):
+            raise web.HTTPBadRequest()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        server = body.get('server') if isinstance(body.get('server'), dict) else None
+        network = body.get('network') if isinstance(body.get('network'), dict) else None
+        result = await asyncio.get_running_loop().run_in_executor(
+            None, runtime_settings.write, server, network, default_mode)
+        current_port = request.url.port or 0
+        result['currentPort'] = current_port
+        result['restartRequired'] = result.get('server', {}).get('port') != current_port
+        return web.json_response(result)
+
+    app.router.add_get('/api/runtime-config', runtime_config)
+    app.router.add_post('/api/runtime-config', runtime_config)
+
+    NETWORK_TARGETS = {
+        'deepseek': 'https://api.deepseek.com',
+        'elevenlabs': 'https://api.elevenlabs.io',
+    }
+
+    async def network_test(request):
+        """用当前/指定的代理设置试连一个固定公网地址。只允许固定目标，避免 SSRF。"""
+        if not _same_origin(request):
+            raise web.HTTPForbidden()
+        try:
+            body = await request.json()
+        except (ValueError, TypeError):
+            raise web.HTTPBadRequest()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        name = str(body.get('target') or 'deepseek')
+        target = NETWORK_TARGETS.get(name)
+        if not target:
+            return web.json_response({'ok': False, 'message': '未知的测试目标'})
+
+        from . import runtime_settings
+        default_mode = _default_network_mode()
+        current = runtime_settings.read(default_mode=default_mode)
+        incoming = body.get('network')
+        merged = {**current['network'], **(incoming if isinstance(incoming, dict) else {})}
+        network = runtime_settings.normalize_network(merged, default_mode)
+        proxies = runtime_settings.proxies_for(network['mode'], network)
+
+        def _probe():
+            import time as _t
+            import requests
+            started = _t.monotonic()
+            try:
+                response = requests.get(
+                    target, timeout=10, proxies=proxies, allow_redirects=False,
+                    headers={'User-Agent': 'DaFeiYu-Launcher/1.0'},
+                )
+                ms = int((_t.monotonic() - started) * 1000)
+                return {'ok': True, 'reachable': True, 'status': response.status_code,
+                        'latency': ms, 'message': f'HTTP {response.status_code}，{ms} ms'}
+            except Exception as exc:
+                return {'ok': False, 'reachable': False, 'status': None,
+                        'message': f'连不上：{type(exc).__name__}', 'latency': None}
+
+        result = await asyncio.get_running_loop().run_in_executor(None, _probe)
+        return web.json_response({'ok': True, 'target': name, **result})
+
+    app.router.add_post('/api/network-test', network_test)
+
+    async def shutdown_host(request):
+        # 启动器「停止/重启主播程序」用；只接受本机同源页面/Python 请求。
+        if not _same_origin(request):
+            raise web.HTTPForbidden()
+        if stop_event is None:
+            return web.json_response({'ok': False, 'message': '这个实例不支持远程停止'})
+        asyncio.get_running_loop().call_later(0.25, stop_event.set)
+        return web.json_response({'ok': True, 'message': '主播程序正在退出'})
+
+    app.router.add_post('/api/shutdown', shutdown_host)
+
     async def mod_status(request):
         from . import modinstall
-        return web.json_response({'ok': True, **modinstall.status()})
+        result = await asyncio.get_running_loop().run_in_executor(None, modinstall.status)
+        return web.json_response({'ok': True, **result})
 
     async def install_mod(request):
         # 复制 DLL 是同步磁盘操作，放 executor；游戏在跑时 install() 自己会拒绝。
@@ -347,10 +507,13 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
     async def mod_config(request):
         from . import modconfig
         if request.method == 'GET':
-            try:
-                return web.json_response(modconfig.read())
-            except (OSError, RuntimeError) as exc:
-                return web.json_response({'ok': False, 'message': str(exc)})
+            def _read():
+                try:
+                    return modconfig.read()
+                except (OSError, RuntimeError) as exc:
+                    return {'ok': False, 'message': str(exc)}
+            # read() 里会查游戏进程（tasklist），别在事件循环里跑。
+            return web.json_response(await asyncio.get_running_loop().run_in_executor(None, _read))
         if not _same_origin(request):
             raise web.HTTPForbidden()
         try:
@@ -501,17 +664,36 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         model = str(body.get('model') or '').strip()
         if not base or not model:
             return web.json_response({'ok': False, 'message': '需要接口地址和模型名'})
+        if urlsplit(base).scheme not in ('http', 'https'):
+            return web.json_response({'ok': False, 'message': '接口地址要以 http:// 或 https:// 开头'})
 
-        # Key 留空 = 用已保存的那个（界面上的 Key 框是掩码，不能拿来打请求）
+        # Key 留空 = 用已保存的那个（界面上的 Key 框是掩码，不能拿来打请求）。
+        # 先按「地址 + 模型」精确找；模型刚改过时退回同一地址的已保存 key。
         if not key:
             from . import endpoints as _epm
             from .envconfig import _parse as _parse_env
-            for e in _epm.parse(_parse_env()):
+            saved = _epm.parse(_parse_env())
+            for e in saved:
                 if e['baseUrl'].rstrip('/') == base and e['model'] == model:
                     key = e['apiKey']
                     break
+            if not key:
+                for e in saved:
+                    if e['baseUrl'].rstrip('/') == base:
+                        key = e['apiKey']
+                        break
         if not key:
             return web.json_response({'ok': False, 'message': '这个端点还没有 API Key，先填上再测'})
+
+        # 测试请求必须和正式调用走同一条网络路径：system / proxy / direct
+        # 来自 launcher_settings.json；本机网关（Ollama / LM Studio）永远直连。
+        from . import runtime_settings
+        try:
+            runtime = runtime_settings.read(default_mode=_default_network_mode())
+        except Exception:
+            runtime = {'network': runtime_settings.DEFAULT_NETWORK}
+        local = (urlsplit(base).hostname or '').lower() in ('127.0.0.1', 'localhost', '::1')
+        proxies = runtime_settings.proxies_for(runtime['network']['mode'], runtime['network'], local)
 
         def _probe():
             import time as _t
@@ -525,7 +707,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
                     json={'model': model,
                           'messages': [{'role': 'user', 'content': '回复 ok'}],
                           'max_tokens': 8, 'stream': False},
-                    timeout=30, proxies={'http': None, 'https': None},
+                    timeout=30, proxies=proxies,
                 )
             except Exception as exc:
                 return {'ok': False, 'message': f'连不上：{type(exc).__name__}', 'latency': None}
@@ -569,6 +751,15 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         url = (payload or {}).get('audio_url')
         if not url:
             return web.json_response({'ok': False, 'message': '没有拿到音频'})
+        # 试听音频也走 AudioStore；两分钟内别让清理线程删掉它，之后就交还给常规清理。
+        audio_id = (payload or {}).get('id')
+        if audio_id:
+            async def _release():
+                await asyncio.sleep(120)
+                tts.store.protected.discard(audio_id)
+            job = asyncio.create_task(_release())
+            jobs.add(job)
+            job.add_done_callback(jobs.discard)
         return web.json_response({'ok': True, 'audioUrl': url,
                                   'duration': (payload or {}).get('duration_s')})
 
@@ -586,6 +777,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         if not action:
             return web.json_response({'ok': False, 'message': '缺少动作名'})
         await hub.broadcast('action', action=action)
+        await hub.note_activity('avatar', f'触发形象动作：{action}')
         return web.json_response({'ok': True, 'message': f'已触发 {action}'})
 
     app.router.add_post('/api/avatar/action', avatar_action)
@@ -702,11 +894,24 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             'w': body.get('w', 0.26), 'h': body.get('h', 0.30),
             'ttl': body.get('ttl', 25),
         }
+        def _dim(value, fallback):
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                number = fallback
+            number = max(256, min(1920, number))
+            return number - number % 2
+        width, height = _dim(body.get('width'), 1280), _dim(body.get('height'), 720)
 
+        from . import runtime_settings
         try:
-            async with aiohttp.ClientSession() as session:
+            mode = runtime_settings.read(default_mode=_default_network_mode())['network']['mode']
+        except Exception:
+            mode = 'system'
+        try:
+            async with aiohttp.ClientSession(trust_env=mode != 'direct') as session:
                 if kind == 'video':
-                    result = await media.video(session, prompt)
+                    result = await media.video(session, prompt, width=width, height=height)
                 else:
                     result = await media.image(session, prompt, str(body.get('size') or '1024x768'))
         except Exception as exc:
@@ -714,6 +919,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             return web.json_response({'ok': False, 'message': f'生成失败：{exc}'})
 
         await hub.broadcast('media_show', url=result['url'], mediaKind=kind, **place)
+        await hub.note_activity('media', f'生成{"视频" if kind == "video" else "图片"}：{prompt[:60]}')
         return web.json_response({'ok': True, 'url': result['url'], 'kind': kind,
                                   'name': result.get('name'), 'message': '已生成并贴到画面'})
 
@@ -737,6 +943,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         }
         kind = 'video' if url.lower().endswith(('.mp4', '.webm')) else 'image'
         await hub.broadcast('media_show', url=url, mediaKind=kind, **place)
+        await hub.note_activity('media', f'重新贴出素材：{url.rsplit("/", 1)[-1]}')
         return web.json_response({'ok': True, 'message': '已贴上画面'})
 
     app.router.add_post('/api/media/show', media_show)
@@ -766,6 +973,67 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         return web.json_response({'ok': True, 'items': items})
 
     app.router.add_get('/api/media/list', media_list)
+
+    async def music_state(request):
+        if music is None:
+            return web.json_response({'ok': True, 'enabled': False, 'ready': False,
+                                      'library': 0, 'current': None, 'queue': [], 'tracks': []})
+        tracks = music.refresh()
+        return web.json_response({'ok': True, **music.state(),
+                                  'tracks': [{'id': t['id'], 'name': t['name'], 'title': t['title'],
+                                              'artist': t.get('artist', ''), 'url': t['url']}
+                                             for t in tracks]})
+    app.router.add_get('/api/music/state', music_state)
+
+    async def music_action(request):
+        if not _same_origin(request):
+            raise web.HTTPForbidden()
+        if music is None:
+            return web.json_response({'ok': False, 'message': '点歌台没有接入'})
+        try:
+            body = await request.json()
+        except (ValueError, TypeError):
+            raise web.HTTPBadRequest()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        action = str(body.get('action') or '')
+        message = ''
+        if action == 'add':
+            result = music.add_manual(str(body.get('query') or ''))
+            if not result.get('ok'):
+                return web.json_response(result)
+            message = result.get('message', '已加入队列')
+        elif action == 'next':
+            music.next()
+            message = '已切到下一首'
+        elif action in ('pause', 'resume'):
+            music.pause(action == 'pause')
+            if music.current is None:
+                message = '当前没有播放中的歌'
+            else:
+                message = '已暂停' if action == 'pause' else '已继续'
+        elif action == 'volume':
+            music.set_volume(body.get('volume'))
+            message = f'音量已调到 {round(music.volume * 100)}%'
+        elif action == 'clear':
+            music.clear()
+            message = '已清空点歌队列'
+        elif action == 'remove':
+            removed = music.remove(str(body.get('id') or ''))
+            message = '已移除' if removed else '队列里没有这首歌'
+        elif action == 'play':
+            result = music.play(str(body.get('id') or ''))
+            if not result.get('ok'):
+                return web.json_response(result)
+            message = result.get('message', '开始播放')
+        elif action == 'rescan':
+            music.refresh(force=True)
+            message = f'曲库已刷新：{len(music.tracks)} 首'
+        else:
+            return web.json_response({'ok': False, 'message': '未知操作'})
+        await music.broadcast()
+        return web.json_response({'ok': True, 'message': message, **music.state()})
+    app.router.add_post('/api/music/action', music_action)
 
     async def games_config(request):
         """多游戏配置：读/写游戏列表和当前选中的游戏。"""
@@ -797,9 +1065,10 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             name, text, kind = str(body['name'])[:24].strip() or '测试观众', str(body.get('text', ''))[:200], body.get('kind')
         except (ValueError, KeyError, TypeError, AttributeError):
             raise web.HTTPBadRequest()
-        if kind not in ('danmaku', 'enter', 'gift'):
+        if kind not in ('danmaku', 'enter', 'gift', 'like'):
             raise web.HTTPBadRequest()
-        text = {'enter': '来到直播间', 'gift': f'送出 {text or "小花花"} × 1'}.get(kind, text)
+        text = {'enter': '来到直播间', 'gift': f'送出 {text or "小花花"} × 1',
+                'like': '点赞了直播间'}.get(kind, text)
         if not text:
             raise web.HTTPBadRequest()
         uid = str(zlib.crc32(name.encode('utf-8')) % 10**8 + 1)  # 同一个昵称就是同一个人，方便测熟人

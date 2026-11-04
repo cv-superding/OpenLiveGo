@@ -16,6 +16,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SETTINGS = Path(__file__).resolve().parents[2] / 'launcher_settings.json'
+
+
+def _saved_path(kind: str) -> Path | None:
+    try:
+        import json
+        data = json.loads(SETTINGS.read_text(encoding='utf-8'))
+        raw = (data.get('paths') or {}).get(kind)
+        return Path(raw) if raw else None
+    except (OSError, ValueError, TypeError):
+        return None
 
 # requirements.txt 里的发行名 -> 实际 import 名。两者不一致的都列在这里。
 PACKAGES = [
@@ -89,6 +100,12 @@ def check_ffmpeg() -> dict:
 
 
 def check_obs() -> dict:
+    saved = _saved_path('obs')
+    if saved:
+        candidates = [saved] if saved.is_file() else [saved / 'obs64.exe', saved / 'bin' / '64bit' / 'obs64.exe']
+        for p in candidates:
+            if p.is_file():
+                return _item('obs', 'OBS Studio', 'ok', str(p), group='stream')
     for p in OBS_CANDIDATES:
         if p.is_file():
             return _item('obs', 'OBS Studio', 'ok', str(p), group='stream')
@@ -172,17 +189,25 @@ def check_game_mod() -> list:
 def check_secrets(secrets: dict) -> list:
     items = []
 
-    key = (secrets.get('DEEPSEEK_HOST_API_KEY') or '').strip()
-    base = (secrets.get('DEEPSEEK_BASE_URL') or '').strip()
-    model = (secrets.get('DEEPSEEK_HOST_MODEL') or '').strip()
-    if key:
-        host = '本地网关' if '127.0.0.1' in base or 'localhost' in base else '官方'
-        items.append(_item('llm', '大模型接口', 'ok', f'{host} · {model or "deepseek-chat"}', group='config'))
+    try:
+        from .endpoints import parse as parse_endpoints
+        configured = parse_endpoints(secrets)
+    except Exception:
+        configured = []
+    if configured:
+        first = configured[0]
+        host = '本地网关' if '127.0.0.1' in first['baseUrl'] or 'localhost' in first['baseUrl'] else '已配置'
+        detail = f'{host} · {first["name"]} · {first["model"]}'
+        if len(configured) > 1:
+            detail += f'（共 {len(configured)} 个）'
+        items.append(_item('llm', '大模型接口', 'ok', detail, group='config'))
     else:
         items.append(_item('llm', '大模型接口', 'bad', 'API Key 没填',
-                           '在 .env 填 DEEPSEEK_HOST_API_KEY；本地 Ollama/LM Studio 可填任意值', group='config'))
+                           '在控制台的「主播 AI」里添加模型端点；本地 Ollama/LM Studio 可填任意值', group='config'))
 
-    provider = (secrets.get('TTS_PROVIDER') or 'edge').strip()
+    # 运行时默认是 elevenlabs（providers.TTS），这里必须跟它一致，
+    # 否则自检说「edge 就绪」、真开播却因为缺 ElevenLabs key 起不来。
+    provider = (secrets.get('TTS_PROVIDER') or 'elevenlabs').strip()
     if provider == 'edge':
         voice = (secrets.get('EDGE_TTS_VOICE') or 'zh-CN-XiaoxiaoNeural').strip()
         items.append(_item('tts', '语音合成', 'ok', f'edge-tts · {voice}', group='config'))
@@ -218,9 +243,9 @@ def collect(secrets: dict, game_online: bool, platform_status: str) -> dict:
     mod = check_game_mod()
     config = check_secrets(secrets)
 
-    game = (_item('game', '游戏 Mod', 'ok', '已连接 127.0.0.1:8080', group='stream')
+    game = (_item('game', '游戏连接', 'ok', '已连接 127.0.0.1:8080', group='stream')
             if game_online else
-            _item('game', '游戏 Mod', 'warn', '没连上',
+            _item('game', '游戏连接', 'warn', '没连上',
                   '启动游戏并选择「Play with Mods」；首次加载要手动点一次 Mod 警告', group='stream'))
 
     items = runtime + stream + [game] + mod + config

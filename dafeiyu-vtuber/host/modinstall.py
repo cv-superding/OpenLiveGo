@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,7 +47,19 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def configured_game_dir() -> Path | None:
+    try:
+        data = json.loads((PROJECT / 'launcher_settings.json').read_text(encoding='utf-8'))
+        raw = (data.get('paths') or {}).get('game')
+        return Path(raw) if raw else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def find_game_dir() -> Path | None:
+    saved = configured_game_dir()
+    if saved and ((saved / 'SlayTheSpire2.exe').is_file() or (saved / 'data_sts2_windows_x86_64').is_dir()):
+        return saved
     for cand in GAME_CANDIDATES:
         if (cand / 'SlayTheSpire2.exe').is_file() or (cand / 'data_sts2_windows_x86_64').is_dir():
             return cand

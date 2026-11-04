@@ -15,6 +15,25 @@ def load_config(path=None):
                 base[section].update(values)
             else:
                 base[section] = values
+    # 端口可以在启动器/控制台改（存 launcher_settings.json），这里覆盖 YAML；
+    # 命令行 --port 会在 app.run 里再覆盖一次。
+    try:
+        from .runtime_settings import read_present
+        runtime = read_present()
+        runtime_port = int(runtime.get('server', {}).get('port') or 0)
+        if 1024 <= runtime_port <= 65535:
+            base['server']['port'] = runtime_port
+        # OBS 预设页写 launcher_settings.json；只有显式保存过才覆盖 config.yaml。
+        obs = runtime.get('obs')
+        if isinstance(obs, dict):
+            if isinstance(base.get('overlay'), dict):
+                for key in ('game', 'danmaku', 'canvas', 'components'):
+                    if isinstance(obs.get(key), dict):
+                        base['overlay'][key] = dict(obs[key])
+                base['overlay']['game_delay_seconds'] = obs.get('delay', 0)
+                base['overlay']['preset'] = obs.get('preset', 'custom')
+    except (ImportError, OSError, ValueError, TypeError):
+        pass
     if base['server']['host'] not in ('127.0.0.1', 'localhost', '::1'):
         raise ValueError('Server must bind to loopback; public binding is not supported')
     if not 1024 <= int(base['server']['port']) <= 65535:

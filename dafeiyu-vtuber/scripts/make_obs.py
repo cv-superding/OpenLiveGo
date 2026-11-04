@@ -75,31 +75,91 @@ def windows_path(path):
     return str(Path(path).resolve())
 
 
-def browser(name, page, port, audio=False):
+def browser(name, page, port, canvas, audio=False):
     wait = ROOT / 'runtime' / 'obs' / f'{page}.html'
     wait.parent.mkdir(parents=True, exist_ok=True)
     wait.write_text(WAIT_PAGE.format(port=port, page=page), encoding='utf-8')
     return source('browser_source', name, {'is_local_file': True, 'local_file': windows_path(wait),
-                                           'width': 1920, 'height': 1080, 'fps_custom': False,
+                                           'width': canvas['width'], 'height': canvas['height'], 'fps_custom': False,
                                            'reroute_audio': audio, 'shutdown': False, 'restart_when_active': False},
                   mixers=255 if audio else 0, monitoring_type=2 if audio else 0)  # 她的声音：推流 + 本机监听
 
 
+def configured_obs_exe() -> str | None:
+    """启动器可能把 OBS 装在非默认目录，优先用 launcher_settings.paths.obs。"""
+    try:
+        settings = json.loads((ROOT.parent / 'launcher_settings.json').read_text(encoding='utf-8'))
+        raw = (settings.get('paths') or {}).get('obs')
+    except (OSError, ValueError, TypeError):
+        return None
+    if not raw:
+        return None
+    path = Path(raw)
+    if path.is_file():
+        return str(path)
+    exe = path / 'obs64.exe'
+    return str(exe) if exe.is_file() else None
+
+
+def apply_runtime_obs(cfg):
+    """启动器「OBS 预设」页把布局写到 launcher_settings.json，优先于 config.yaml。"""
+    path = ROOT.parent / 'launcher_settings.json'
+    try:
+        settings = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        settings = {}
+    server = settings.get('server') if isinstance(settings.get('server'), dict) else {}
+    try:
+        port = int(server.get('port') or 0)
+        if 1024 <= port <= 65535:
+            cfg['server']['port'] = port
+    except (TypeError, ValueError):
+        pass
+    obs = settings.get('obs')
+    if isinstance(obs, dict):
+        for key in ('game', 'danmaku', 'canvas', 'components'):
+            if isinstance(obs.get(key), dict):
+                cfg['overlay'][key] = dict(obs[key])
+        cfg['overlay']['game_delay_seconds'] = obs.get('delay', 0)
+        cfg['overlay']['sources'] = obs.get('sources') or {}
+        cfg['overlay']['preset'] = obs.get('preset') or 'custom'
+    return cfg
+
+
 def collection(cfg):
-    game, delay = cfg['overlay']['game'], float(cfg['overlay'].get('game_delay_seconds') or 0)
+    overlay = cfg['overlay']
+    game, delay = overlay['game'], float(overlay.get('game_delay_seconds') or 0)
+    canvas = overlay.get('canvas') or {'width': 1920, 'height': 1080}
+    try:
+        canvas = {'width': int(canvas.get('width') or 1920), 'height': int(canvas.get('height') or 1080)}
+    except (AttributeError, TypeError, ValueError):
+        canvas = {'width': 1920, 'height': 1080}
+    flags = overlay.get('sources') or {}
+    def on(name):
+        return bool(flags.get(name, True))
     capture = source('game_capture', '游戏采集', {'capture_mode': 'window', 'window': GAME_WINDOW, 'priority': 2,
                                                 'capture_cursor': False, 'capture_audio': False}, mixers=0)
     sound = source('wasapi_process_output_capture', '游戏声音', {'window': GAME_WINDOW, 'priority': 2},
                    sync=int(delay * 1e9))
     port = cfg['server']['port']
-    pages = [browser('舞台背景', 'stage', port), browser('状态卡', 'status', port),
-             browser('弹幕', 'danmaku', port), browser('字幕', 'subtitle', port),
-             browser('形象（她的声音）', 'avatar', port, audio=True)]
+    pages = []
+    if on('stage'):
+        pages.append(browser('舞台背景', 'stage', port, canvas))
+    if on('status'):
+        pages.append(browser('状态卡', 'status', port, canvas))
+    if on('danmaku'):
+        pages.append(browser('弹幕', 'danmaku', port, canvas))
+    if on('subtitle'):
+        pages.append(browser('字幕', 'subtitle', port, canvas))
+    if on('avatar'):
+        pages.append(browser('形象（她的声音）', 'avatar', port, canvas, audio=True))
+    if on('music'):
+        pages.append(browser('点歌台', 'music', port, canvas, audio=True))
     frame = {'x': game['left'], 'y': game['top'], 'box': (game['width'], game['height'])}
     extra, sources = {}, [capture]
     if delay:
         # 要延迟：游戏采集放进“游戏原画”，虚拟摄像机输出它，正式场景接回来再挂异步延迟滤镜。
-        raw = scene(RAW, [(capture, {'box': (1920, 1080)})])
+        raw = scene(RAW, [(capture, {'box': (canvas['width'], canvas['height'])})])
         delayed = source('dshow_input', '游戏画面（延迟）', {'video_device_id': 'OBS Virtual Camera:', 'res_type': 0,
                                                         'active': True, 'deactivate_when_not_showing': False}, mixers=0,
                          filters=[source('async_delay_filter', '视频延迟（异步）', {'delay_ms': int(delay * 1000)}, mixers=0)])
@@ -121,8 +181,8 @@ def backup(path):
         shutil.copy2(path, path.with_name(f'{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}'))
 
 
-def profile(obs_dir):
-    """新建（或更新）同名配置文件：画布和输出都是 1920x1080 60 帧，其余照抄最近用的配置。"""
+def profile(obs_dir, canvas):
+    """新建（或更新）同名配置文件：画布和输出跟着预设走（横屏/竖屏），其余照抄最近用的配置。"""
     folder = obs_dir / 'basic' / 'profiles' / NAME
     ini = configparser.ConfigParser(interpolation=None)
     ini.optionxform = str
@@ -139,8 +199,9 @@ def profile(obs_dir):
         if not fresh:
             backup(path)
         ini.read(path, encoding='utf-8-sig')
+    width, height = str(canvas['width']), str(canvas['height'])
     for section, values in {'General': {'Name': NAME},
-                            'Video': {'BaseCX': '1920', 'BaseCY': '1080', 'OutputCX': '1920', 'OutputCY': '1080',
+                            'Video': {'BaseCX': width, 'BaseCY': height, 'OutputCX': width, 'OutputCY': height,
                                       'FPSType': '0', 'FPSCommon': '60'}}.items():
         if not ini.has_section(section):
             ini.add_section(section)
@@ -162,18 +223,22 @@ def launcher(exe, delay):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--obs-dir', default=os.path.join(os.environ.get('APPDATA', ''), 'obs-studio'))
-    parser.add_argument('--obs-exe', default=next((p for p in OBS_EXES if Path(p).exists()), OBS_EXES[0]))
+    parser.add_argument('--obs-exe', default=(configured_obs_exe()
+                                            or next((p for p in OBS_EXES if Path(p).exists()), OBS_EXES[0])))
     args = parser.parse_args()
     obs_dir = Path(args.obs_dir)
     if not (obs_dir / 'basic').is_dir():
         sys.exit(f'没找到 OBS 配置目录：{obs_dir}（先打开过一次 OBS，或用 --obs-dir 指定）')
     cfg = yaml.safe_load((ROOT / 'config.yaml').read_text(encoding='utf-8'))
+    cfg = apply_runtime_obs(cfg)
     scenes = obs_dir / 'basic' / 'scenes' / f'{NAME}.json'
     backup(scenes)
     scenes.write_text(json.dumps(collection(cfg), ensure_ascii=False, indent=1), encoding='utf-8')
-    ini = profile(obs_dir)
+    canvas = cfg['overlay'].get('canvas') or {'width': 1920, 'height': 1080}
+    ini = profile(obs_dir, canvas)
     launcher(args.obs_exe, cfg['overlay'].get('game_delay_seconds'))
     print(f'场景集合：{scenes}\n配置文件：{ini}\n启动脚本：{ROOT / "obs.bat"}\n'
+          f'画布 {canvas.get("width")}×{canvas.get("height")}，'
           f'游戏画面和游戏声音延迟 {cfg["overlay"].get("game_delay_seconds") or 0} 秒')
 
 

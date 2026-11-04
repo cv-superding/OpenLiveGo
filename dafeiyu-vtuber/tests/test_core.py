@@ -486,6 +486,19 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         handler.handle(None, {'cmd': 'SEND_GIFT_V2', 'data': {'pb': base64.b64encode(gift.dumps()).decode()}})
         self.assertIn('小花', queue.get_nowait()['text'])
 
+    async def test_super_chat_delete_clears_history_and_activity(self):
+        c = load_config()
+        hub = Hub('test', 'offline', c['audio'])
+        scheduler = Scheduler(c['brain'])
+        ingress = ChatIngress(asyncio.Queue(), Safety(), ChatBatcher(scheduler), hub)
+        await ingress.accept({'id': 'sc-1', 'kind': 'sc', 'uid': '42', 'name': '小明',
+                              'text': '这条醒目留言会被删掉'})
+        self.assertEqual(len(hub.history), 1)
+        self.assertTrue(any(item.get('danmaku_id') == 'sc-1' for item in hub.activity))
+        await ingress.accept({'kind': 'delete', 'ids': ['sc-1']})
+        self.assertEqual(hub.history, [])
+        self.assertFalse(any(item.get('danmaku_id') == 'sc-1' for item in hub.activity))
+
     async def test_filter_before_display_and_llm(self):
         c = load_config()
         hub = Hub('test', 'offline', c['audio'])
@@ -569,6 +582,187 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bad.status, 403)
                 self.assertEqual((await client.post('/api/guidance', json={})).status, 405)
 
+    async def test_runtime_settings_round_trip_and_port_override(self):
+        from host import runtime_settings
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            path = Path(tmp) / 'launcher_settings.json'
+            path.write_text(json.dumps({'paths': {'obs': 'F:/OBS'}}), encoding='utf-8')
+            with patch.object(runtime_settings, 'PATH', path):
+                saved = runtime_settings.write(
+                    {'port': 8899},
+                    {'mode': 'proxy', 'host': '127.0.0.1', 'port': 7897},
+                )
+                self.assertTrue(saved['ok'], saved)
+                raw = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(raw['paths'], {'obs': 'F:/OBS'})
+                self.assertNotIn('obs', raw)   # 只改端口/代理不能顺手写默认 OBS 布局
+                self.assertEqual(runtime_settings.read()['server']['port'], 8899)
+                self.assertEqual(load_config()['server']['port'], 8899)
+
+                env = {'HTTP_PROXY': 'old'}
+                runtime_settings.apply_env('proxy', runtime_settings.read()['network'], env)
+                self.assertEqual(env['HTTP_PROXY'], 'http://127.0.0.1:7897')
+                self.assertIn('127.0.0.1', env['NO_PROXY'])
+                runtime_settings.apply_env('direct', runtime_settings.read()['network'], env)
+                self.assertNotIn('HTTP_PROXY', env)
+
+                clash = runtime_settings.write({'port': 7897}, {'mode': 'proxy', 'host': '127.0.0.1', 'port': 7897})
+                self.assertFalse(clash['ok'])
+
+    async def test_plugin_market_install_disable_uninstall_and_hooks(self):
+        from host import plugin_market
+        from host.plugins import PluginManager
+        import shutil
+        source_root = Path(__file__).resolve().parents[2] / 'plugins' / 'builtin'
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            root = Path(tmp) / 'plugins'
+            builtin = root / 'builtin'
+            installed = root / 'installed'
+            builtin.mkdir(parents=True)
+            installed.mkdir(parents=True)
+            shutil.copytree(source_root / 'keyword-checkin', builtin / 'keyword-checkin')
+            (root / 'catalog.json').write_text(json.dumps({'plugins': [{'id': 'keyword-checkin', 'builtin': True}]}), encoding='utf-8')
+            patches = {
+                'PLUGINS': root, 'BUILTIN': builtin, 'INSTALLED': installed,
+                'CATALOG': root / 'catalog.json', 'REMOTE': root / 'remote_catalog.json',
+                'STATE': root / 'state.json',
+            }
+            with patch.multiple(plugin_market, **patches):
+                info = plugin_market.catalog()
+                self.assertEqual(info['items'][0]['id'], 'keyword-checkin')
+                self.assertFalse(info['items'][0]['installed'])
+                result = plugin_market.install('keyword-checkin')
+                self.assertTrue(result['ok'], result)
+                self.assertTrue(plugin_market.catalog()['items'][0]['enabled'])
+                scheduler = Scheduler(load_config()['brain'])
+                hub = Hub('test', 'offline', load_config()['audio'])
+                manager = PluginManager(scheduler, hub).load()
+                await manager.on_danmaku({'id': 'd1', 'kind': 'danmaku', 'uid': '42',
+                                          'name': '小明', 'text': '打卡'})
+                self.assertTrue(scheduler.queue)
+                self.assertIn('小明', scheduler.queue[0].text)
+                disabled = plugin_market.set_enabled('keyword-checkin', False)
+                self.assertTrue(disabled['ok'])
+                self.assertEqual(plugin_market.enabled_plugins(), [])
+                removed = plugin_market.uninstall('keyword-checkin')
+                self.assertTrue(removed['ok'])
+                self.assertFalse(plugin_market.catalog()['items'][0]['installed'])
+
+    async def test_plugin_persona_is_appended_to_prompt(self):
+        from host import plugin_market
+        from host.plugins import PluginManager
+        import shutil
+        source_root = Path(__file__).resolve().parents[2] / 'plugins' / 'builtin'
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            root = Path(tmp) / 'plugins'
+            builtin = root / 'builtin'
+            installed = root / 'installed'
+            builtin.mkdir(parents=True)
+            installed.mkdir(parents=True)
+            shutil.copytree(source_root / 'persona-deepsea', builtin / 'persona-deepsea')
+            (root / 'catalog.json').write_text(json.dumps({'plugins': [{'id': 'persona-deepsea', 'builtin': True}]}), encoding='utf-8')
+            patches = {
+                'PLUGINS': root, 'BUILTIN': builtin, 'INSTALLED': installed,
+                'CATALOG': root / 'catalog.json', 'REMOTE': root / 'remote_catalog.json',
+                'STATE': root / 'state.json',
+            }
+            with patch.multiple(plugin_market, **patches):
+                self.assertTrue(plugin_market.install('persona-deepsea')['ok'])
+                manager = PluginManager(Scheduler(load_config()['brain']),
+                                        Hub('test', 'offline', load_config()['audio'])).load()
+                self.assertIn('深夜电台', manager.persona_text())
+
+    async def test_runtime_defaults_do_not_override_config_yaml(self):
+        """launcher_settings 只有 paths 时，默认 8765/标准布局不能覆盖 YAML。"""
+        from host import runtime_settings
+        import yaml
+        raw_cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / 'config.yaml').read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            path = Path(tmp) / 'launcher_settings.json'
+            path.write_text(json.dumps({'paths': {}}), encoding='utf-8')
+            with patch.object(runtime_settings, 'PATH', path):
+                cfg = load_config()
+                self.assertEqual(cfg['server']['port'], int(raw_cfg['server']['port']))
+                self.assertEqual(cfg['overlay']['game'], raw_cfg['overlay']['game'])
+
+    async def test_obs_preset_settings_override_overlay_and_sources(self):
+        from host import runtime_settings
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            path = Path(tmp) / 'launcher_settings.json'
+            path.write_text('{}', encoding='utf-8')
+            with patch.object(runtime_settings, 'PATH', path):
+                saved = runtime_settings.write(obs={
+                    'preset': 'fullscreen',
+                    'game': {'left': 0, 'top': 0, 'width': 1920, 'height': 1080},
+                    'danmaku': {'left': 24, 'top': 160, 'width': 408, 'height': 700},
+                    'delay': 2,
+                    'sources': {'stage': False, 'status': True, 'danmaku': False,
+                                'subtitle': True, 'avatar': True},
+                })
+                self.assertTrue(saved['ok'], saved)
+                self.assertFalse(saved['obs']['sources']['stage'])
+                cfg = load_config()
+                self.assertEqual(cfg['overlay']['game']['width'], 1920)
+                self.assertEqual(cfg['overlay']['game_delay_seconds'], 2)
+                self.assertEqual(cfg['overlay']['preset'], 'fullscreen')
+
+                from scripts import make_obs
+                old_root = make_obs.ROOT
+                try:
+                    make_obs.ROOT = Path(tmp)
+                    scene = make_obs.collection({
+                        'server': {'port': 8765},
+                        'overlay': {
+                            'game': cfg['overlay']['game'],
+                            'danmaku': cfg['overlay']['danmaku'],
+                            'game_delay_seconds': 0,
+                            'sources': saved['obs']['sources'],
+                        },
+                    })
+                finally:
+                    make_obs.ROOT = old_root
+                names = [item['name'] for item in scene['sources']]
+                self.assertNotIn('舞台背景', names)
+                self.assertNotIn('弹幕', names)
+                self.assertIn('状态卡', names)
+                self.assertIn('形象（她的声音）', names)
+
+    async def test_runtime_config_and_shutdown_api(self):
+        from host import runtime_settings
+        config = load_config()
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            path = Path(tmp) / 'launcher_settings.json'
+            path.write_text('{}', encoding='utf-8')
+            hub = Hub('test', 'offline', config['audio'])
+            store = AudioStore(tmp, config['audio'])
+            stop = asyncio.Event()
+            with patch.object(runtime_settings, 'PATH', path):
+                async with TestClient(TestServer(create_app(hub, store, stop_event=stop))) as client:
+                    origin = str(client.make_url('/')).rstrip('/')
+                    body = await (await client.get('/api/runtime-config')).json()
+                    self.assertTrue(body['ok'])
+                    self.assertIn('server', body)
+                    self.assertEqual(body['server']['port'], body['currentPort'])
+                    self.assertFalse(body['restartRequired'])
+                    response = await client.post('/api/runtime-config', json={
+                        'server': {'port': 8899},
+                        'network': {'mode': 'direct', 'host': '127.0.0.1', 'port': 7897},
+                    }, headers={'Origin': origin})
+                    saved = await response.json()
+                    self.assertTrue(saved['ok'], saved)
+                    self.assertEqual(saved['server']['port'], 8899)
+                    raw = json.loads(path.read_text(encoding='utf-8'))
+                    self.assertNotIn('obs', raw)
+                    again = await (await client.get('/api/runtime-config')).json()
+                    self.assertEqual(again['network']['mode'], 'direct')
+                    bad = await client.post('/api/runtime-config', json={'server': {'port': 8899}},
+                                            headers={'Origin': 'https://evil.example'})
+                    self.assertEqual(bad.status, 403)
+                    shutdown = await client.post('/api/shutdown', json={}, headers={'Origin': origin})
+                    self.assertEqual((await shutdown.json())['ok'], True)
+                    await asyncio.sleep(0.4)
+                    self.assertTrue(stop.is_set())
+
     async def test_audio_cleanup_bound_and_protection(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
             c = {**load_config()['audio'], 'max_files': 2}
@@ -579,6 +773,286 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             store.cleanup()
             self.assertTrue((Path(tmp) / '0.mp3').exists())
             self.assertEqual(len(list(Path(tmp).iterdir())), 2)
+
+    async def test_generated_media_is_served_from_overlay(self):
+        """AI 生成的图/视频存在 overlay/media/，必须能通过 /overlay/media/ 取到。
+
+        之前这个页面不在 overlay 白名单里，生成成功也永远 404，贴图层是黑的。
+        """
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            root = Path(tmp) / 'project'
+            (root / 'overlay' / 'media').mkdir(parents=True)
+            (root / 'overlay' / 'shared').mkdir(parents=True)
+            payload = b'\x89PNG\r\n\x1a\nfake'
+            (root / 'overlay' / 'media' / 'test.png').write_bytes(payload)
+            config = load_config()
+            hub = Hub('test', 'offline', config['audio'])
+            store = AudioStore(Path(tmp) / 'audio', config['audio'])
+            with patch('host.web.ROOT', root):
+                async with TestClient(TestServer(create_app(hub, store))) as client:
+                    response = await client.get('/overlay/media/test.png')
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers['Content-Type'], 'image/png')
+                    self.assertEqual(await response.read(), payload)
+                    self.assertEqual((await client.get('/overlay/media/missing.png')).status, 404)
+
+    async def test_status_snapshot_exposes_readiness_activity_and_guidance(self):
+        config = load_config()
+        hub = Hub('test', 'dry-run', config['audio'])
+        hub.status.update(bilibili='connected', avatar_ready=True)
+        await hub.note_activity('speech', '今晚先稳一手', emotion='happy')
+        board = Guidance(config['brain'])
+        self.assertTrue(board.add('小明', '先打左边那只'))
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            store = AudioStore(tmp, config['audio'])
+            with patch('host.web._obs_running', return_value=True):
+                async with TestClient(TestServer(create_app(hub, store, guidance=board))) as client:
+                    body = await (await client.get('/api/status')).json()
+                    self.assertTrue(body['ok'])
+                    self.assertEqual(body['link'], {'obs': True, 'platform': True, 'avatar': True, 'game': False})
+                    self.assertTrue(body['link_ready'])
+                    self.assertEqual(body['blockers'], [])
+                    self.assertEqual(body['activity'][0]['text'], '今晚先稳一手')
+                    self.assertEqual(body['activity'][0]['emotion'], 'happy')
+                    self.assertEqual(body['guidance']['version'], 1)
+                    self.assertEqual(body['guidance']['items'][0]['name'], '小明')
+
+    async def test_missing_guidance_still_returns_an_empty_board(self):
+        config = load_config()
+        hub = Hub('test', 'offline', config['audio'])
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            store = AudioStore(tmp, config['audio'])
+            async with TestClient(TestServer(create_app(hub, store))) as client:
+                body = await (await client.get('/api/status')).json()
+                self.assertEqual(body['guidance'], {'version': 0, 'items': []})
+
+    async def test_envconfig_write_leaves_no_dotenv_tmp_file(self):
+        """`.env` 的 suffix 为空，with_suffix('.env.tmp') 会写出 .env.env.tmp。"""
+        from host import envconfig
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            target = Path(tmp) / '.env'
+            target.write_text('# keep\nDEEPSEEK_HOST_MODEL=deepseek-chat\n', encoding='utf-8')
+            with patch.object(envconfig, 'ENV_PATH', target):
+                result = envconfig.write({'EDGE_TTS_VOICE': 'zh-CN-XiaoxiaoNeural'})
+                self.assertTrue(result['ok'], result)
+                self.assertIn('EDGE_TTS_VOICE=zh-CN-XiaoxiaoNeural', target.read_text(encoding='utf-8'))
+                self.assertEqual([p.name for p in Path(tmp).iterdir() if p.name.endswith('.tmp')], [])
+
+    async def test_envconfig_keeps_key_when_only_model_changes(self):
+        """改模型名时界面拿不到旧 key，服务端要按 baseUrl 复用，不能把端点写没。"""
+        from host import envconfig
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            target = Path(tmp) / '.env'
+            target.write_text(
+                'DEEPSEEK_ENDPOINTS=[{"name":"主号","baseUrl":"https://api.deepseek.com/v1",'
+                '"apiKey":"sk-old-key-1234","model":"deepseek-chat"}]\n',
+                encoding='utf-8')
+            with patch.object(envconfig, 'ENV_PATH', target):
+                result = envconfig.write({'endpoints': [
+                    {'name': '主号', 'baseUrl': 'https://api.deepseek.com/v1',
+                     'apiKey': '', 'model': 'deepseek-reasoner'},
+                ]})
+                self.assertTrue(result['ok'], result)
+                from host.endpoints import parse
+                from host.envconfig import _parse
+                saved = parse(_parse())
+                self.assertEqual(len(saved), 1)
+                self.assertEqual(saved[0]['model'], 'deepseek-reasoner')
+                self.assertEqual(saved[0]['apiKey'], 'sk-old-key-1234')
+
+    async def test_modconfig_tolerates_hand_edited_shapes(self):
+        from host import modconfig
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            settings = Path(tmp) / 'settings.json'
+            settings.write_text(json.dumps({'endpoints': {'bad': True}, 'models': 'nope'}),
+                                encoding='utf-8')
+            with patch.object(modconfig, 'settings_path', return_value=settings), \
+                 patch.object(modconfig, 'game_running', return_value=False):
+                info = modconfig.read()
+                self.assertTrue(info['ok'])
+                self.assertIsInstance(info['endpoint'], dict)
+                written = modconfig.write({'baseUrl': 'https://api.deepseek.com/v1', 'model': 'deepseek-chat'})
+                self.assertTrue(written['ok'], written)
+                saved = json.loads(settings.read_text(encoding='utf-8'))
+                self.assertEqual(saved['endpoints'][0]['baseUrl'], 'https://api.deepseek.com/v1')
+                self.assertEqual(saved['models'][0]['model'], 'deepseek-chat')
+
+    async def test_portrait_obs_canvas_components_and_scene(self):
+        """竖屏预设要同时改画布、组件坐标、OBS 浏览器源尺寸和配置文件。"""
+        from host import runtime_settings
+        from scripts import make_obs
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            path = Path(tmp) / 'launcher_settings.json'
+            path.write_text('{}', encoding='utf-8')
+            with patch.object(runtime_settings, 'PATH', path):
+                saved = runtime_settings.write(obs={
+                    'preset': 'portrait',
+                    'game': {'left': 24, 'top': 270, 'width': 1032, 'height': 581},
+                    'danmaku': {'left': 590, 'top': 870, 'width': 466, 'height': 750},
+                    'delay': 0,
+                    'sources': {'stage': True, 'status': True, 'danmaku': True,
+                                'subtitle': True, 'avatar': True, 'music': True},
+                })
+                self.assertTrue(saved['ok'], saved)
+                self.assertEqual(saved['obs']['canvas'], {'width': 1080, 'height': 1920})
+                bare = runtime_settings.normalize_obs({'preset': 'portrait'})
+                self.assertEqual(bare['game']['top'], 270)
+                self.assertEqual(bare['components']['avatar'], {'left': 0, 'top': 860, 'width': 540, 'height': 870})
+                self.assertIn('avatar', saved['obs']['components'])
+                self.assertGreater(saved['obs']['components']['avatar']['height'], 800)
+                cfg = load_config()
+                self.assertEqual(cfg['overlay']['canvas'], {'width': 1080, 'height': 1920})
+                self.assertIn('music', cfg['overlay']['components'])
+
+                old_root = make_obs.ROOT
+                try:
+                    make_obs.ROOT = Path(tmp)
+                    scene = make_obs.collection({
+                        'server': {'port': 8765},
+                        'overlay': {
+                            'game': cfg['overlay']['game'],
+                            'danmaku': cfg['overlay']['danmaku'],
+                            'canvas': cfg['overlay']['canvas'],
+                            'components': cfg['overlay']['components'],
+                            'game_delay_seconds': 0,
+                            'sources': saved['obs']['sources'],
+                        },
+                    })
+                finally:
+                    make_obs.ROOT = old_root
+                by_name = {src['name']: src for src in scene['sources']}
+                self.assertEqual(by_name['状态卡']['settings']['width'], 1080)
+                self.assertEqual(by_name['状态卡']['settings']['height'], 1920)
+                self.assertEqual(by_name['点歌台']['settings']['width'], 1080)
+                self.assertTrue(by_name['点歌台']['settings']['reroute_audio'])
+
+                obs_dir = Path(tmp) / 'obs-studio'
+                (obs_dir / 'basic').mkdir(parents=True)
+                ini = make_obs.profile(obs_dir, {'width': 1080, 'height': 1920})
+                text = ini.read_text(encoding='utf-8-sig')
+                self.assertIn('BaseCX=1080', text)
+                self.assertIn('BaseCY=1920', text)
+
+    def test_media_request_supports_video_and_formats(self):
+        from host.media_trigger import pick_request
+        video = pick_request('生成视频：鲸鱼娘', (720, 1280))
+        self.assertEqual(video['kind'], 'video')
+        self.assertEqual(video['prompt'], '鲸鱼娘')
+        self.assertEqual((video['width'], video['height']), (720, 1280))
+        portrait = pick_request('帮我生成视频 竖屏 鲸鱼娘')
+        self.assertEqual(portrait['prompt'], '鲸鱼娘')
+        self.assertEqual((portrait['width'], portrait['height']), (720, 1280))
+        landscape = pick_request('生成视频 16:9 鲸鱼娘')
+        self.assertEqual((landscape['width'], landscape['height']), (1280, 720))
+        image = pick_request('帮我画 鲸鱼娘')
+        self.assertEqual(image['kind'], 'image')
+        self.assertEqual(image['prompt'], '鲸鱼娘')
+        self.assertEqual(pick_request('画质真好'), {})
+
+    async def test_media_api_passes_video_size(self):
+        class FakeMedia:
+            enabled = True
+
+            def __init__(self):
+                self.args = None
+
+            async def video(self, session, prompt, width=0, height=0):
+                self.args = (prompt, width, height)
+                return {'url': '/overlay/media/fake.mp4', 'name': 'fake.mp4'}
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            config = load_config()
+            hub = Hub('test', 'offline', config['audio'])
+            store = AudioStore(Path(tmp) / 'audio', config['audio'])
+            media = FakeMedia()
+            async with TestClient(TestServer(create_app(hub, store, media=media))) as client:
+                origin = str(client.make_url('/')).rstrip('/')
+                response = await client.post('/api/media/generate', json={
+                    'kind': 'video', 'prompt': '鲸鱼娘', 'width': 720, 'height': 1280,
+                }, headers={'Origin': origin})
+                body = await response.json()
+                self.assertTrue(body['ok'], body)
+                self.assertEqual(media.args, ('鲸鱼娘', 720, 1280))
+                self.assertEqual(body['kind'], 'video')
+
+    async def test_music_library_queue_and_api(self):
+        from host.music import MusicPlayer
+        from host import music as music_module
+
+        class FakeHub:
+            def __init__(self):
+                self.packets = []
+                self.activity = []
+
+            async def broadcast(self, kind, **data):
+                self.packets.append((kind, data))
+
+            async def note_activity(self, kind, text):
+                self.activity.append((kind, text))
+
+            def packet(self, kind, **data):
+                return {'type': kind, **data}
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            folder = Path(tmp) / 'music'
+            folder.mkdir()
+            (folder / '周杰伦 - 晴天.mp3').write_bytes(b'fake')
+            (folder / '海底.mp3').write_bytes(b'fake')
+            (folder / '说明.txt').write_text('not audio', encoding='utf-8')
+            hub = FakeHub()
+            scheduler = Scheduler(load_config()['brain'])
+            player = MusicPlayer(folder, hub, scheduler, user_gap=0, max_queue=2,
+                                 rescan_seconds=999, max_track_seconds=30)
+            self.assertEqual(len(player.refresh()), 2)
+            track, score = player.find('晴天')
+            self.assertEqual(track['title'], '晴天')
+            self.assertGreaterEqual(score, 0.55)
+            self.assertTrue(player.accept('小明', '点歌 晴天'))
+            self.assertEqual(player.current['title'], '晴天')
+            self.assertTrue(player.accept('小红', '点歌 海底'))
+            self.assertEqual(len(player.queue), 1)
+            self.assertTrue(player.accept('小刚', '点歌 晴天'))   # 已在播放，提示重复
+            self.assertEqual(len(player.queue), 1)
+            await asyncio.sleep(0)
+            current = player.current['id']
+            await player.ended(current)
+            self.assertEqual(player.current['title'], '海底')
+            self.assertEqual(len(player.queue), 0)
+            state = player.state()
+            self.assertEqual(state['library'], 2)
+            self.assertEqual(state['current']['title'], '海底')
+            await player.close()
+
+            config = load_config()
+            store = AudioStore(Path(tmp) / 'audio', config['audio'])
+            hub2 = Hub('test', 'offline', config['audio'])
+            music = MusicPlayer(folder, hub2, Scheduler(config['brain']), user_gap=0,
+                                rescan_seconds=999)
+            async with TestClient(TestServer(create_app(hub2, store, music=music))) as client:
+                origin = str(client.make_url('/')).rstrip('/')
+                body = await (await client.get('/api/music/state')).json()
+                self.assertTrue(body['ok'])
+                self.assertEqual(body['library'], 2)
+                self.assertEqual({t['title'] for t in body['tracks']}, {'晴天', '海底'})
+                response = await client.get('/music/' + music_module.quote('周杰伦 - 晴天.mp3'))
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.headers['Content-Type'].startswith('audio/'))
+                self.assertEqual((await client.get('/music/' + music_module.quote('说明.txt'))).status, 404)
+                added = await client.post('/api/music/action', json={'action': 'add', 'query': '晴天'},
+                                          headers={'Origin': origin})
+                added_body = await added.json()
+                self.assertTrue(added_body['ok'], added_body)
+                self.assertEqual(added_body['current']['title'], '晴天')
+                pause = await client.post('/api/music/action', json={'action': 'pause'},
+                                          headers={'Origin': origin})
+                self.assertTrue((await pause.json())['paused'])
+                denied = await client.post('/api/music/action', json={'action': 'clear'},
+                                           headers={'Origin': 'https://evil.example'})
+                self.assertEqual(denied.status, 403)
+            await music.close()
 
 
 if __name__ == '__main__':

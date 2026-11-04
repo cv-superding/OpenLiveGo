@@ -46,8 +46,14 @@ def _tail(secret: str) -> str:
 def read() -> dict:
     path = settings_path()
     data = _load(path)
-    endpoints = data.get('endpoints') or [{}]
-    models = data.get('models') or [{}]
+    # 用户手改过 settings.json 时，endpoints/models 可能是字典、字符串或空列表；
+    # 读接口不能因此抛异常，否则整个设置页都打不开。
+    endpoints = data.get('endpoints')
+    if not isinstance(endpoints, list) or not endpoints:
+        endpoints = [{}]
+    models = data.get('models')
+    if not isinstance(models, list) or not models:
+        models = [{}]
     ep = endpoints[0] if isinstance(endpoints[0], dict) else {}
     md = models[0] if isinstance(models[0], dict) else {}
 
@@ -92,13 +98,15 @@ def write(payload: dict) -> dict:
                             'thinkingIntensity': 'medium'}],
                 'conversationModelId': 'default-model', 'playModelId': 'default-model'}
 
-    endpoints = data.setdefault('endpoints', [{}])
-    if not endpoints or not isinstance(endpoints[0], dict):
-        endpoints.append({'id': 'default'})
+    endpoints = data.get('endpoints')
+    if not isinstance(endpoints, list) or not endpoints or not isinstance(endpoints[0], dict):
+        endpoints = [{'id': 'default'}]
+        data['endpoints'] = endpoints
     ep = endpoints[0]
-    models = data.setdefault('models', [{}])
-    if not models or not isinstance(models[0], dict):
-        models.append({'id': 'default-model'})
+    models = data.get('models')
+    if not isinstance(models, list) or not models or not isinstance(models[0], dict):
+        models = [{'id': 'default-model'}]
+        data['models'] = models
     md = models[0]
 
     base = str(payload.get('baseUrl') or '').strip()

@@ -227,6 +227,8 @@ class TTSVisemeTests(unittest.IsolatedAsyncioTestCase):
             await ws.receive_json()  # initial status
             history = await ws.receive_json()
             self.assertEqual(history['items'], hub.history)
+            activity = await ws.receive_json()
+            self.assertEqual((activity['type'], activity['items']), ('activity', []))
             await ws.send_json({'type': 'hello', 'role': 'avatar', 'ready': True})
             self.assertEqual((await ws.receive_json())['type'], 'player')
             self.assertEqual((await ws.receive_json())['type'], 'status')

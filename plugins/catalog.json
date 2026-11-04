@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "plugins": [
+    { "id": "hourly-chime", "builtin": true },
+    { "id": "keyword-checkin", "builtin": true },
+    { "id": "persona-deepsea", "builtin": true },
+    { "id": "persona-tsundere", "builtin": true }
+  ]
+}
