@@ -1,5 +1,6 @@
-// 整套画面的布局（1920×1080 画布）。后端把 config.yaml 的 overlay 段原样放进 status.layout，
-// 这里只认 game 和 danmaku 两块，其余区域都由它们推算，保证各页面对齐。
+// 整套画面的布局。画布默认 1920×1080，竖屏预设是 1080×1920；
+// 后端把 config.yaml 的 overlay 段原样放进 status.layout，启动器保存的
+// canvas / game / danmaku / components 会覆盖它。各页面都从这里取坐标，保证对齐。
 export const CANVAS = { width: 1920, height: 1080 };
 export const MARGIN = 24;
 export const GAP = 18;
@@ -8,37 +9,103 @@ export const AVATAR_ZONE = 400;
 
 const DEFAULTS = {
   game: { left: 456, top: 24, width: 1440, height: 810 },
-  danmaku: { left: 24, top: 282, width: 408, height: 774 },
+  danmaku: { left: 24, top: 300, width: 408, height: 756 },
 };
 
-function readRect(source, fallback) {
+export function canvasOf(layout) {
+  const raw = (layout && layout.canvas) || {};
+  const width = Number(raw.width);
+  const height = Number(raw.height);
+  if (Number.isFinite(width) && Number.isFinite(height)
+      && width >= 320 && height >= 320 && width <= 3840 && height <= 3840) {
+    return { width: Math.round(width), height: Math.round(height) };
+  }
+  return { ...CANVAS };
+}
+
+function readRect(source, fallback, canvas) {
   const rect = { ...fallback };
   if (!source || typeof source !== 'object') return rect;
   for (const key of ['left', 'top', 'width', 'height']) {
     const value = Number(source[key]);
-    if (Number.isFinite(value) && value >= 0 && value <= CANVAS.width) rect[key] = value;
+    const limit = key === 'left' || key === 'width' ? canvas.width : canvas.height;
+    if (Number.isFinite(value) && value >= 0 && value <= limit) rect[key] = value;
   }
   return rect;
 }
 
-export function resolveLayout(layout) {
-  const game = readRect(layout && layout.game, DEFAULTS.game);
-  const danmaku = readRect(layout && layout.danmaku, DEFAULTS.danmaku);
+function autoComponents(canvas, game, danmaku) {
   const statusTop = MARGIN;
-  const subtitleTop = game.top + game.height + GAP + 4;
+  const status = {
+    left: danmaku.left,
+    top: statusTop,
+    width: danmaku.width,
+    height: Math.max(120, danmaku.top - statusTop - GAP),
+  };
+  // 游戏全屏预设时 game 底边已经到画布底部：字幕改为浮在画面底部，别跑到画布外。
+  const subtitleTop = Math.min(game.top + game.height + GAP + 4, canvas.height - 190);
+  const subtitle = {
+    left: game.left,
+    top: subtitleTop,
+    width: Math.max(480, game.width - AVATAR_ZONE),
+    height: Math.max(110, canvas.height - MARGIN - subtitleTop),
+  };
+  let avatar;
+  let music;
+  if (canvas.width > canvas.height) {
+    const scale = canvas.width / 1920;
+    avatar = { left: 1390 * scale, top: 370 * scale, width: 600 * scale, height: 720 * scale };
+    music = { left: Math.max(0, canvas.width / 2 - 300), top: MARGIN, width: 600, height: 220 };
+  } else {
+    avatar = { left: canvas.width * 0.02, top: canvas.height * 0.43,
+      width: canvas.width * 0.56, height: canvas.height * 0.47 };
+    music = {
+      left: status.left + status.width + 24, top: MARGIN,
+      width: Math.max(1, canvas.width - (status.left + status.width + 48)), height: 220,
+    };
+  }
+  return { status, subtitle, avatar, music };
+}
+
+export function resolveLayout(layout) {
+  const canvas = canvasOf(layout);
+  const game = readRect(layout && layout.game, DEFAULTS.game, canvas);
+  const danmaku = readRect(layout && layout.danmaku, DEFAULTS.danmaku, canvas);
+  const auto = autoComponents(canvas, game, danmaku);
+  const components = (layout && layout.components) || {};
   return {
+    canvas,
     game,
     danmaku,
-    status: { left: danmaku.left, top: statusTop, width: danmaku.width, height: Math.max(120, danmaku.top - statusTop - GAP) },
-    subtitle: {
-      left: game.left,
-      top: subtitleTop,
-      width: Math.max(480, game.width - AVATAR_ZONE),
-      height: Math.max(110, CANVAS.height - MARGIN - subtitleTop),
-    },
+    status: readRect(components.status, auto.status, canvas),
+    subtitle: readRect(components.subtitle, auto.subtitle, canvas),
+    avatar: readRect(components.avatar, auto.avatar, canvas),
+    music: readRect(components.music, auto.music, canvas),
   };
+}
+
+// 画布尺寸同步到整页（OBS 浏览器源按 canvas 宽高创建）。
+export function applyCanvas(canvas) {
+  CANVAS.width = canvas.width;
+  CANVAS.height = canvas.height;
+  for (const el of [document.documentElement, document.body]) {
+    if (!el) continue;
+    el.style.width = `${canvas.width}px`;
+    el.style.height = `${canvas.height}px`;
+  }
 }
 
 export function place(el, rect) {
   for (const key of ['left', 'top', 'width', 'height']) el.style[key] = `${rect[key]}px`;
+}
+
+// 形象包的锚点是脚底中心；把它映射到组件矩形的底边中点，高度决定缩放。
+export function avatarTransform(rect, display) {
+  const charHeight = Number(display && display.charHeight) || 720;
+  const anchorX = Number(display && display.anchorX) || 1690;
+  const anchorY = Number(display && display.anchorY) || 1090;
+  const scale = Math.max(0.05, rect.height / charHeight);
+  const dx = rect.left + rect.width / 2 - anchorX * scale;
+  const dy = rect.top + rect.height - anchorY * scale;
+  return `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) scale(${scale.toFixed(4)})`;
 }

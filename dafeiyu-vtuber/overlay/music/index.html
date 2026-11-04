@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>大肥鱼 · 点歌台</title>
+  <link rel="stylesheet" href="/shared/base.css">
+  <link rel="stylesheet" href="music.css">
+</head>
+<body>
+  <section class="music card frill" id="card" hidden aria-live="polite">
+    <header class="head">
+      <span class="gem"></span>
+      <h2>点歌台</h2>
+      <span class="count" id="count"></span>
+    </header>
+    <div class="now">
+      <span class="label">正在播放</span>
+      <b id="title">—</b>
+      <span class="artist" id="artist"></span>
+    </div>
+    <p class="requester" id="requester"></p>
+    <ol class="queue" id="queue"></ol>
+    <p class="hint" id="hint">弹幕发送「点歌 歌名」</p>
+  </section>
+  <audio id="player" preload="auto"></audio>
+  <button id="unlock" type="button" hidden>点击播放</button>
+  <script type="module" src="music.js"></script>
+</body>
+</html>

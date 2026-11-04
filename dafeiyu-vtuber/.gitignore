@@ -12,3 +12,10 @@ research/
 obs.bat
 memory/*
 !memory/角色卡.md
+
+# AI 生成并贴到画面的素材（每次运行产生，不进仓库）
+overlay/media/
+
+# 点歌台曲库（版权音频不入库，只保留说明）
+music/*
+!music/README.md

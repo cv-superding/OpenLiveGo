@@ -1,5 +1,5 @@
 import { connect } from '/shared/socket.js';
-import { resolveLayout, place } from '/shared/layout.js';
+import { resolveLayout, place, applyCanvas } from '/shared/layout.js';
 
 const box = document.getElementById('box');
 const text = document.getElementById('text');
@@ -58,7 +58,11 @@ function speak(d) {
   timer = setTimeout(showIdle, (timeout + 2) * 1000);
 }
 
-place(box, resolveLayout(null).subtitle);
+{
+  const initial = resolveLayout(null);
+  applyCanvas(initial.canvas);
+  place(box, initial.subtitle);
+}
 
 // 字幕等形象那边音频真的出声（host 收到 audio_started 后广播 subtitle_go）再显示。
 // 字幕是纯文本、瞬时渲染；音频要先 fetch 再解码，靠固定延迟猜不准，只能等信号。
@@ -74,7 +78,11 @@ function releaseSpeech(d) {
 }
 
 connect((d) => {
-  if (d.type === 'status') place(box, resolveLayout(d.layout).subtitle);
+  if (d.type === 'status') {
+    const layout = resolveLayout(d.layout);
+    applyCanvas(layout.canvas);
+    place(box, layout.subtitle);
+  }
   if (d.type === 'speech') {
     clearTimeout(speakTimer);
     pendingSpeech = d;

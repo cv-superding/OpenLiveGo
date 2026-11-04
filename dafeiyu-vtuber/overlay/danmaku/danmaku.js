@@ -1,5 +1,5 @@
 import { connect } from '/shared/socket.js';
-import { resolveLayout, place } from '/shared/layout.js';
+import { resolveLayout, place, applyCanvas } from '/shared/layout.js';
 
 const chat = document.getElementById('chat');
 const list = document.getElementById('messages');
@@ -8,7 +8,8 @@ const connection = document.getElementById('connection');
 const connLamp = document.getElementById('connLamp');
 const MAX_ITEMS = 18;
 const BILI = {
-  connected: ['ok', '已连接'], connecting: ['warn', '接入中'], reconnecting: ['warn', '重连中'], disabled: ['', '未接入'],
+  connected: ['ok', '已连接'], connecting: ['warn', '接入中'], reconnecting: ['warn', '重连中'],
+  disabled: ['', '未接入'], offline: ['', '未开播'],
 };
 
 function el(tag, cls, text) {
@@ -110,7 +111,11 @@ function setConnection(lamp, text) {
   connection.textContent = text;
 }
 
-place(chat, resolveLayout(null).danmaku);
+{
+  const initial = resolveLayout(null);
+  applyCanvas(initial.canvas);
+  place(chat, initial.danmaku);
+}
 connect((d) => {
   if (d.type === 'danmaku') add(d.item);
   if (d.type === 'history') {
@@ -120,7 +125,9 @@ connect((d) => {
   }
   if (d.type === 'danmaku_delete') remove(d.ids || []);
   if (d.type === 'status') {
-    place(chat, resolveLayout(d.layout).danmaku);
+    const layout = resolveLayout(d.layout);
+    applyCanvas(layout.canvas);
+    place(chat, layout.danmaku);
     if (d.mode === 'live') setConnection(...(BILI[d.bilibili] || ['warn', '等待中']));
     else setConnection('warn', '模拟弹幕');
   }

@@ -7,7 +7,10 @@
 </head>
 <body>
   <!-- 本页只用于预览整体效果，直播时不要加进 OBS。加 ?avatar 才会叠加形象页（会占用语音播放端），其余参数会转给形象页，如 ?avatar&renderer=rig&pack=... -->
-  <div id="game"><b>游戏画面</b><span>OBS 里的游戏采集放在这个区域（1440×810，左上角 456,24）</span></div>
+  <div id="viewport">
+    <div id="game"><b>游戏画面</b><span>OBS 里的游戏采集放在启动器「OBS 预设」设置的区域</span></div>
+  </div>
+  <div id="previewMeta">预览 1920×1080</div>
   <script src="preview.js"></script>
 </body>
 </html>

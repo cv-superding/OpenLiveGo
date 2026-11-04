@@ -1,5 +1,5 @@
 import { connect } from '/shared/socket.js';
-import { resolveLayout, place } from '/shared/layout.js';
+import { resolveLayout, place, applyCanvas } from '/shared/layout.js';
 
 const $ = (id) => document.getElementById(id);
 const card = $('card');
@@ -8,6 +8,8 @@ const SCREENS = {
   COMBAT: '战斗中', MAP: '选路线', REWARD: '领奖励', SHOP: '商店', FAKE_MERCHANT: '商店',
   EVENT: '事件', REST: '篝火', REST_SITE: '篝火', TREASURE: '宝箱', CHEST: '宝箱',
   CARD_SELECTION: '选牌', GAME_OVER: '本局结束', MAIN_MENU: '主菜单', CHARACTER_SELECT: '选角色',
+  // 星露谷（NagiBridge）没有尖塔的楼层/血量字段，用通用投影显示地点和时间
+  FARMING: '农场',
 };
 const CHARACTERS = {
   IRONCLAD: '铁甲战士', SILENT: '静默猎手', DEFECT: '故障机器人', REGENT: '储君', NECROBINDER: '亡灵契约师',
@@ -41,8 +43,12 @@ function characterName(raw) {
   return CHARACTERS[key] || String(raw);
 }
 
+let runTimer = 0;
+
 function render(d) {
-  place(card, resolveLayout(d.layout).status);
+  const layout = resolveLayout(d.layout);
+  applyCanvas(layout.canvas);
+  place(card, layout.status);
   const [title, ...rest] = String(d.banner || '大肥鱼的深海尖塔电台').split(' · ');
   $('title').textContent = title;
   $('tagline').textContent = rest.join(' · ') || 'AI 主播 · 杀戮尖塔2 实况';
@@ -70,15 +76,18 @@ function render(d) {
   chip('chip-voice', d.speaking ? 'ok pulse' : d.avatar_ready ? 'ok' : 'warn', d.speaking ? '说话中' : d.avatar_ready ? '就绪' : '等待形象');
 
   // OBS 里游戏画面加了延迟时，局面信息也晚同样秒数再显示，免得比画面先变。
+  // 只保留最后一个定时器：连续 status 包不能堆叠，否则旧局面会覆盖新画面。
   const delay = Math.max(0, Math.min(30, Number((d.layout || {}).game_delay_seconds) || 0));
-  if (delay) setTimeout(() => renderRun(g), delay * 1000);
+  clearTimeout(runTimer);
+  if (delay) runTimer = setTimeout(() => renderRun(g), delay * 1000);
   else renderRun(g);
 }
 
 function renderRun(g) {
   const name = characterName(g.character);
   $('character').textContent = name || '等待开局';
-  $('floor').textContent = Number.isFinite(g.floor) ? `第 ${g.floor} 层` : '';
+  const where = [g.location, g.day ? `第${g.day}天` : '', g.time].filter(Boolean).join(' · ');
+  $('floor').textContent = where || (Number.isFinite(g.floor) ? `第 ${g.floor} 层` : '');
   const screen = $('screen');
   const screenText = SCREENS[g.screen];
   screen.hidden = !screenText;

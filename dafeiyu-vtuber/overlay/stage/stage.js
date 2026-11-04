@@ -1,13 +1,24 @@
 import { connect } from '/shared/socket.js';
-import { CANVAS, resolveLayout, place } from '/shared/layout.js';
+import { CANVAS, resolveLayout, place, applyCanvas } from '/shared/layout.js';
 
 const ocean = document.getElementById('ocean');
 const frame = document.getElementById('frame');
+const spotlight = document.querySelector('.spotlight');
 const RADIUS = 14;
 
 // 用偶奇填充把游戏区域从背景里挖成圆角透明洞
 function applyLayout(layout) {
-  const { game: g } = resolveLayout(layout);
+  const { game: g, canvas, avatar } = resolveLayout(layout);
+  applyCanvas(canvas);
+  document.documentElement.style.setProperty('--bubble-rise', `${-Math.round(canvas.height * 1.08)}px`);
+  if (spotlight && avatar) {
+    const width = Math.round(Math.max(260, avatar.width * 0.8));
+    const height = Math.round(Math.max(160, avatar.height * 0.28));
+    spotlight.style.width = `${width}px`;
+    spotlight.style.height = `${height}px`;
+    spotlight.style.left = `${Math.round(avatar.left + avatar.width / 2 - width / 2)}px`;
+    spotlight.style.top = `${Math.round(avatar.top + avatar.height - height * 0.85)}px`;
+  }
   const r = RADIUS;
   const right = g.left + g.width;
   const bottom = g.top + g.height;

@@ -13,23 +13,23 @@ html, body { width: 1920px; height: 1080px; }
     linear-gradient(180deg, #b3daff 0%, #86bdf0 45%, #5f9ad8 100%);
 }
 
-/* 从海面斜射下来的光 */
+/* 从海面斜射下来的光；用百分比跟随横屏/竖屏画布 */
 .rays i {
   position: absolute;
-  top: -120px;
+  top: -10%;
   width: 140px;
-  height: 1300px;
+  height: 140%;
   transform-origin: 50% 0;
   background: linear-gradient(180deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 75%);
   filter: blur(14px);
   animation: ray 14s ease-in-out infinite alternate;
 }
 
-.rays i:nth-child(1) { left: 60px;  width: 120px; transform: rotate(14deg); animation-duration: 13s; }
-.rays i:nth-child(2) { left: 260px; width: 70px;  transform: rotate(10deg); animation-duration: 17s; opacity: .7; }
-.rays i:nth-child(3) { left: 820px; width: 160px; transform: rotate(16deg); animation-duration: 15s; }
-.rays i:nth-child(4) { left: 1240px; width: 90px; transform: rotate(12deg); animation-duration: 19s; opacity: .6; }
-.rays i:nth-child(5) { left: 1660px; width: 150px; transform: rotate(18deg); animation-duration: 16s; }
+.rays i:nth-child(1) { left: 3%;  width: 120px; transform: rotate(14deg); animation-duration: 13s; }
+.rays i:nth-child(2) { left: 13%; width: 70px;  transform: rotate(10deg); animation-duration: 17s; opacity: .7; }
+.rays i:nth-child(3) { left: 43%; width: 160px; transform: rotate(16deg); animation-duration: 15s; }
+.rays i:nth-child(4) { left: 65%; width: 90px; transform: rotate(12deg); animation-duration: 19s; opacity: .6; }
+.rays i:nth-child(5) { left: 87%; width: 150px; transform: rotate(18deg); animation-duration: 16s; }
 
 @keyframes ray {
   from { translate: -30px 0; opacity: .55; }
@@ -66,9 +66,9 @@ html, body { width: 1920px; height: 1080px; }
 @keyframes rise {
   0%   { transform: translate(0, 0); opacity: 0; }
   8%   { opacity: .9; }
-  50%  { transform: translate(18px, -560px); }
+  50%  { transform: translate(18px, calc(var(--bubble-rise, -1160px) * .48)); }
   90%  { opacity: .7; }
-  100% { transform: translate(-6px, -1160px); opacity: 0; }
+  100% { transform: translate(-6px, var(--bubble-rise, -1160px)); opacity: 0; }
 }
 
 /* 形象脚下的光圈（右下角） */

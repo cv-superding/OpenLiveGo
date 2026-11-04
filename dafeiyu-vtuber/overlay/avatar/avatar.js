@@ -49,6 +49,7 @@
   const mediaImg = document.getElementById('mediaImg');
   const mediaVideo = document.getElementById('mediaVideo');
   let mediaTimer = 0;
+  let mediaHideTimer = 0;
 
   function placeMedia(msg) {
     if (!mediaLayer) return;
@@ -61,6 +62,9 @@
 
   function showMedia(msg) {
     if (!mediaLayer || !msg || typeof msg.url !== 'string' || !msg.url) return;
+    // 上一次「收起」的淡出定时器还在跑时，新素材会在 360ms 后被它藏掉。
+    clearTimeout(mediaHideTimer);
+    mediaHideTimer = 0;
     placeMedia(msg);
     // 字段叫 mediaKind 而不是 kind：广播函数的第一位参数已经占用了 kind，
     // 负载里同名会直接 TypeError。
@@ -69,10 +73,13 @@
     if (mediaVideo) mediaVideo.hidden = !isVideo;
 
     if (isVideo && mediaVideo) {
+      if (mediaImg) mediaImg.removeAttribute('src');
       mediaVideo.src = msg.url;
       const p = mediaVideo.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } else if (mediaImg) {
+      // 从视频切到图片时别让旧视频在隐藏层里继续循环播放。
+      if (mediaVideo) mediaVideo.pause();
       mediaImg.src = msg.url;
     }
     mediaLayer.style.opacity = '1';
@@ -86,7 +93,8 @@
     if (!mediaLayer || mediaLayer.hidden) return;
     clearTimeout(mediaTimer);
     mediaLayer.style.opacity = '0';
-    setTimeout(() => {
+    mediaHideTimer = setTimeout(() => {
+      mediaHideTimer = 0;
       // 先收到透明再卸素材，避免闪一下白框
       mediaLayer.hidden = true;
       mediaLayer.style.opacity = '';
@@ -160,18 +168,28 @@
   let resetTimer = null;
 
   function ensureAudioGraph() {
-    if (actx) return;
-    actx = new (window.AudioContext || window.webkitAudioContext)();
-    // 只接一条 destination：元素 → 分析器 → 输出，避免重音
-    const source = actx.createMediaElementSource(audio);
-    analyser = actx.createAnalyser();
-    analyser.fftSize = 1024;
-    samples = new Float32Array(analyser.fftSize);
-    source.connect(analyser);
-    analyser.connect(actx.destination);
-    actx.onstatechange = () => {
-      if (canAutoReady()) setAudioReady(true);
-    };
+    if (actx) return true;
+    try {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      // 只接一条 destination：元素 → 分析器 → 输出，避免重音
+      const source = actx.createMediaElementSource(audio);
+      analyser = actx.createAnalyser();
+      analyser.fftSize = 1024;
+      samples = new Float32Array(analyser.fftSize);
+      source.connect(analyser);
+      analyser.connect(actx.destination);
+      actx.onstatechange = () => {
+        if (canAutoReady()) setAudioReady(true);
+      };
+      return true;
+    } catch (err) {
+      // WebAudio 初始化失败不能阻断 WebSocket/播放：没有分析器就只丢了口型分析。
+      console.warn('音频分析器初始化失败，口型将保持静止', err);
+      actx = null;
+      analyser = null;
+      samples = null;
+      return false;
+    }
   }
 
   function readLevel() {
@@ -194,7 +212,10 @@
   }
 
   unlockBtn.addEventListener('click', () => {
-    ensureAudioGraph();
+    if (!ensureAudioGraph() || !actx) {
+      unlockBtn.textContent = '这个浏览器不支持音频分析';
+      return;
+    }
     actx.resume().then(() => {
       if (manualRequired) {
         manualRequired = false;
@@ -278,7 +299,7 @@
     }, (timeoutS + 1) * 1000);
 
     ensureAudioGraph();
-    if (actx.state === 'suspended') actx.resume().catch(() => {});
+    if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
     audio.src = msg.audio_url;
     audio.play().catch((err) => {
       if (current && current.id === id) failPlayback(id, err && err.name === 'NotAllowedError');
@@ -361,6 +382,9 @@
       case 'media_hide':
         hideMedia();
         break;
+      case 'status':
+        applyStageLayout(msg.layout);
+        break;
       default:
         break;
     }
@@ -416,6 +440,25 @@
       renderCall('speechStart', emotion, { visemes });
     } else if (current) renderCall('speechStart', emotion, current.speech);
     else renderCall('speechEnd');
+  }
+
+  // 启动器 OBS 预设可以单独调整形象的框：锚点是脚底中心，高度决定缩放。
+  function applyStageLayout(layout) {
+    const canvas = (layout && layout.canvas) || {};
+    const width = Number(canvas.width) || 1920;
+    const height = Number(canvas.height) || 1080;
+    for (const el of [document.documentElement, document.body]) {
+      el.style.width = `${width}px`;
+      el.style.height = `${height}px`;
+    }
+    const rect = layout && layout.components && layout.components.avatar;
+    if (!rect || !cfg.display) return;
+    const d = cfg.display;
+    const scale = Math.max(0.05, Number(rect.height) / (Number(d.charHeight) || 720));
+    const dx = Number(rect.left) + Number(rect.width) / 2 - (Number(d.anchorX) || 1690) * scale;
+    const dy = Number(rect.top) + Number(rect.height) - (Number(d.anchorY) || 1090) * scale;
+    stage.style.transformOrigin = '0 0';
+    stage.style.transform = `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) scale(${scale.toFixed(4)})`;
   }
 
   let lastDebug = -1;
@@ -476,9 +519,10 @@
     if (params.has('talk')) setFakeTalk(true);
     else if (params.has('emotion')) showEmotion(emotion);
     if (!OFFLINE) {
-      ensureAudioGraph();
-      // OBS 浏览器源允许自动播放，音频环境会直接是 running；普通浏览器需要点一下按钮
-      audioReady = actx.state === 'running';
+      const graph = ensureAudioGraph();
+      // OBS 浏览器源允许自动播放，音频环境会直接是 running；普通浏览器需要点一下按钮。
+      // 即使音频分析器初始化失败，也要继续连 WebSocket，别让整个形象页失联。
+      audioReady = Boolean(graph && actx && actx.state === 'running');
       unlockBtn.hidden = audioReady;
       connect();
     }
