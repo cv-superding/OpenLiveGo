@@ -60,6 +60,8 @@ Thumbs.db
 # ===== 敏感信息 =====
 .env
 .env.*
+# 但配置模板要入库，否则 clone 下来无从下手
+!.env.example
 *.pem
 *.key
 secrets.*
