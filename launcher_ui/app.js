@@ -767,7 +767,10 @@ function switchTab(name) {
   if (name === 'console') startPolling();
   else stopPolling();
   if (name === 'games') loadGames();
-  if (name === 'obs') loadObs();
+  if (name === 'obs') {
+    loadObs();
+    requestAnimationFrame(() => renderObsPreview());
+  }
   if (name === 'plugins') loadPlugins();
   if (name === 'settings') loadSettings();
 }
@@ -1737,6 +1740,7 @@ const OBS_PART_LABELS = {
 let obsBusy = false;
 let obsDirty = false;
 let obsLoadSeq = 0;
+let obsApplying = false;
 let obsCanvasState = { width: 1920, height: 1080 };
 
 function obsInt(node, fallback) {
@@ -1771,37 +1775,44 @@ function componentInputs(name) {
 }
 
 function setObsFields(obs) {
-  const canvas = obs.canvas || {};
-  ensureObsCanvasOption({
-    width: Number(canvas.width) || 1920,
-    height: Number(canvas.height) || 1080,
-  });
-  const game = obs.game || {};
-  const danmaku = obs.danmaku || {};
-  $('ogL').value = game.left ?? 456;
-  $('ogT').value = game.top ?? 24;
-  $('ogW').value = game.width ?? 1440;
-  $('ogH').value = game.height ?? 810;
-  $('odL').value = danmaku.left ?? 24;
-  $('odT').value = danmaku.top ?? 282;
-  $('odW').value = danmaku.width ?? 408;
-  $('odH').value = danmaku.height ?? 774;
-  $('obsDelay').value = obs.delay ?? 0;
-  const components = obs.components || {};
-  for (const name of OBS_COMPONENTS) {
-    const inputs = componentInputs(name);
-    const rect = components[name] || {};
-    if (!inputs) continue;
-    for (const prop of ['left', 'top', 'width', 'height']) {
-      inputs[prop].value = rect[prop] ?? 0;
+  // WebView2 里给 select.value 赋值也可能触发 change；期间不能让“画布变化”逻辑
+  // 把刚填好的预设当成用户手动修改。
+  obsApplying = true;
+  try {
+    const canvas = obs.canvas || {};
+    ensureObsCanvasOption({
+      width: Number(canvas.width) || 1920,
+      height: Number(canvas.height) || 1080,
+    });
+    const game = obs.game || {};
+    const danmaku = obs.danmaku || {};
+    $('ogL').value = game.left ?? 456;
+    $('ogT').value = game.top ?? 24;
+    $('ogW').value = game.width ?? 1440;
+    $('ogH').value = game.height ?? 810;
+    $('odL').value = danmaku.left ?? 24;
+    $('odT').value = danmaku.top ?? 282;
+    $('odW').value = danmaku.width ?? 408;
+    $('odH').value = danmaku.height ?? 774;
+    $('obsDelay').value = obs.delay ?? 0;
+    const components = obs.components || {};
+    for (const name of OBS_COMPONENTS) {
+      const inputs = componentInputs(name);
+      const rect = components[name] || {};
+      if (!inputs) continue;
+      for (const prop of ['left', 'top', 'width', 'height']) {
+        inputs[prop].value = rect[prop] ?? 0;
+      }
     }
+    const sources = obs.sources || {};
+    document.querySelectorAll('#obsSources [data-source]').forEach((input) => {
+      input.checked = sources[input.dataset.source] !== false;
+    });
+    obsCanvasState = { ...obsCanvasDims() };
+    renderObsPreview();
+  } finally {
+    obsApplying = false;
   }
-  const sources = obs.sources || {};
-  document.querySelectorAll('#obsSources [data-source]').forEach((input) => {
-    input.checked = sources[input.dataset.source] !== false;
-  });
-  obsCanvasState = { ...obsCanvasDims() };
-  renderObsPreview();
 }
 
 function detectObsPreset(obs) {
@@ -1971,7 +1982,7 @@ function validateObsForm(obs) {
   return checkRect(obs.game, '游戏区域')
     || checkRect(obs.danmaku, '弹幕区域')
     || OBS_COMPONENTS.map((name) => checkRect(obs.components[name], `${OBS_PART_LABELS[name]}组件`)).find(Boolean)
-    || (obs.delay < 0 || obs.delay > 30 ? '游戏延迟要在 0~30 秒之间' : '');
+    || (!Number.isFinite(obs.delay) || obs.delay < 0 || obs.delay > 30 ? '游戏延迟要在 0~30 秒之间' : '');
 }
 
 function bindObsPreview() {
@@ -2401,12 +2412,14 @@ function bind() {
   $('pluginSearch').addEventListener('input', renderPlugins);
   $('pluginType').addEventListener('change', renderPlugins);
   document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => {
-    radio.addEventListener('change', () => { if (radio.checked) selectObsPreset(radio.value); });
+    radio.addEventListener('change', () => {
+      if (!obsApplying && radio.checked) selectObsPreset(radio.value);
+    });
   });
   document.querySelectorAll('#obsCustom input, #obsCustom select').forEach((input) => {
     const event = input.tagName === 'SELECT' ? 'change' : 'input';
     input.addEventListener(event, () => {
-      if (obsBusy) return;
+      if (obsBusy || obsApplying) return;
       if (input.id === 'obsCanvas') {
         const next = obsCanvasDims();
         scaleObsRects(next);

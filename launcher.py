@@ -578,17 +578,18 @@ class Api:
         scene_path = obs_dir / 'basic' / 'scenes' / 'DaFeiYu.json' if obs_dir else None
         profile_path = obs_dir / 'basic' / 'profiles' / 'DaFeiYu' / 'basic.ini' if obs_dir else None
         hit = launcher_paths.detect('obs')
+        host_running = host_alive()
         return {
             'ok': True,
             'obs': launcher_paths.obs_settings(),
             'obsRunning': obs_running(),
-            'hostRunning': host_alive(),
+            'hostRunning': host_running,
             'obsPath': hit.get('path') if hit.get('ok') else '',
             'scenePath': str(scene_path) if scene_path else '',
             'sceneExists': bool(scene_path and scene_path.is_file()),
             'profilePath': str(profile_path) if profile_path else '',
             'profileExists': bool(profile_path and profile_path.is_file()),
-            'previewUrl': f'http://127.0.0.1:{HOST_PORT}/overlay/preview/' if host_alive() else '',
+            'previewUrl': f'http://127.0.0.1:{HOST_PORT}/overlay/preview/' if host_running else '',
         }
 
     def save_obs_config(self, payload: dict) -> dict:

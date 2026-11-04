@@ -228,32 +228,39 @@ def _clean_obs_rect(value, fallback, canvas: dict) -> dict:
 
 def _auto_obs_components(canvas: dict, game: dict, danmaku: dict) -> dict:
     width, height = canvas['width'], canvas['height']
-    status_top = 24
-    status = {
-        'left': danmaku['left'], 'top': status_top, 'width': danmaku['width'],
-        'height': max(120, danmaku['top'] - status_top - 18),
-    }
-    subtitle_top = min(game['top'] + game['height'] + 22, height - 190)
-    subtitle = {
-        'left': game['left'], 'top': subtitle_top,
-        'width': max(480, game['width'] - 400),
-        'height': max(110, height - 24 - subtitle_top),
-    }
     if width > height:
+        status_top = 24
+        status = {
+            'left': danmaku['left'], 'top': status_top, 'width': danmaku['width'],
+            'height': max(120, danmaku['top'] - status_top - 18),
+        }
+        subtitle_top = min(game['top'] + game['height'] + 22, height - 190)
+        subtitle = {
+            'left': game['left'], 'top': subtitle_top,
+            'width': max(480, game['width'] - 400),
+            'height': max(110, height - 24 - subtitle_top),
+        }
         scale = width / 1920
         avatar = {
             'left': round(1390 * scale), 'top': round(370 * scale),
             'width': round(600 * scale), 'height': round(720 * scale),
         }
         music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}
-    else:
-        avatar = {'left': round(width * 0.02), 'top': round(height * 0.43),
-                  'width': round(width * 0.56), 'height': round(height * 0.47)}
-        music = {'left': status['left'] + status['width'] + 24, 'top': 24,
-                 'width': max(1, width - (status['left'] + status['width'] + 48)),
-                 'height': 220}
-    return {'status': status, 'subtitle': subtitle, 'avatar': avatar,
-            'music': music}
+        return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}
+
+    status_height = max(160, min(240, round(height * 0.115)))
+    status = {'left': round(width * 0.022), 'top': 24,
+              'width': round(width * 0.48), 'height': status_height}
+    subtitle_height = max(90, round(height * 0.075))
+    subtitle = {'left': 24, 'top': height - 24 - subtitle_height,
+                'width': max(1, width - 48), 'height': subtitle_height}
+    avatar_height = round(height * 0.453)
+    avatar = {'left': 0, 'top': subtitle['top'] - 20 - avatar_height,
+              'width': round(width * 0.5), 'height': avatar_height}
+    music = {'left': status['left'] + status['width'] + 24, 'top': 24,
+             'width': max(1, width - status['left'] - status['width'] - 48),
+             'height': status_height}
+    return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}
 
 
 def _clean_obs(value) -> dict:
@@ -353,7 +360,7 @@ def _config_overlay() -> dict:
         return {}
     in_overlay = False
     section = ''
-    game, danmaku = {}, {}
+    game, danmaku, canvas = {}, {}, {}
     delay = 0
     for line in text.splitlines():
         if re.match(r'^overlay:\s*(#.*)?$', line):
@@ -363,7 +370,7 @@ def _config_overlay() -> dict:
             continue
         if line.strip() and not line.startswith((' ', '	')):
             break
-        match = re.match(r'^\s+(game|danmaku):\s*(#.*)?$', line)
+        match = re.match(r'^\s+(game|danmaku|canvas):\s*(#.*)?$', line)
         if match:
             section = match.group(1)
             continue
@@ -376,10 +383,17 @@ def _config_overlay() -> dict:
             continue
         match = re.match(r'^\s{4}(left|top|width|height):\s*(\d+)', line)
         if match and section:
-            (game if section == 'game' else danmaku)[match.group(1)] = int(match.group(2))
-    if not game and not danmaku:
+            key, value = match.group(1), int(match.group(2))
+            if section == 'canvas':
+                if key in ('width', 'height'):
+                    canvas[key] = value
+            elif section == 'game':
+                game[key] = value
+            else:
+                danmaku[key] = value
+    if not game and not danmaku and not canvas:
         return {}
-    return {'game': game, 'danmaku': danmaku, 'delay': delay}
+    return {'game': game, 'danmaku': danmaku, 'canvas': canvas, 'delay': delay}
 
 
 def obs_settings(cfg: dict | None = None) -> dict:
@@ -391,6 +405,7 @@ def obs_settings(cfg: dict | None = None) -> dict:
         return _clean_obs(DEFAULT_OBS)
     return _clean_obs({
         'preset': 'custom',
+        'canvas': overlay.get('canvas') or DEFAULT_CANVAS,
         'game': overlay.get('game') or DEFAULT_OBS['game'],
         'danmaku': overlay.get('danmaku') or DEFAULT_OBS['danmaku'],
         'delay': overlay.get('delay', 0),
