@@ -76,3 +76,4 @@ release-dist/
 plugins/installed/
 plugins/state.json
 plugins/remote_catalog.json
+plugins/.games-migrated

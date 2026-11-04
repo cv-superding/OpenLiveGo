@@ -342,7 +342,8 @@ def ensure_game_plugin(kind: str) -> str | None:
     已经安装但被禁用的插件不会强行启用，避免覆盖用户选择。
     """
     kind = str(kind or '').strip()
-    if not kind:
+    migrated = PLUGINS / '.games-migrated'
+    if not kind or migrated.exists():
         return None
     for folder in (INSTALLED.iterdir() if INSTALLED.is_dir() else []):
         if not folder.is_dir():
@@ -363,7 +364,13 @@ def ensure_game_plugin(kind: str) -> str | None:
         if read_manifest(_in_installed(manifest['id'])):
             return manifest['id']
         result = install(manifest['id'])
-        return manifest['id'] if result.get('ok') else None
+        if result.get('ok'):
+            try:
+                MIGRATED.write_text('game plugins are managed through the plugin market\n', encoding='utf-8')
+            except OSError:
+                pass
+            return manifest['id']
+        return None
     return None
 
 

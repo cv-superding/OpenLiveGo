@@ -1,4 +1,4 @@
-# 大肥鱼插件
+# DaFeiYu-Live 插件
 
 插件市场在桌面启动器侧边栏的「插件市场」。内置插件在 `plugins/builtin/`，
 用户安装后的副本在 `plugins/installed/`（不进 git），启用状态在 `plugins/state.json`。

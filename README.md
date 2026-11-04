@@ -21,7 +21,8 @@
 | [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | **主播程序本体** —— 想台词、合成语音、读弹幕、驱动 OBS 形象 | Python |
 | [`STS2-Agent-dafeiyu/`](STS2-Agent-dafeiyu/) | **游戏内 Mod 的补丁分支** —— 整回合规划、先说后打、观众引导 | C# / .NET |
 | `pet.py` + `pet.bat` | **桌面宠物** —— 透明窗口，15 个 AI 视频动作 + 15 个程序动作 | Python / PyQt6 |
-| `launcher.py` + `launcher_ui/` | **图形启动器** —— 环境自检、装 Mod、一键起播 | Python / pywebview |
+| `launcher.py` + `launcher_ui/` | **图形启动器** —— 环境自检、插件市场、OBS 预览、一键起播 | Python / pywebview |
+| `plugins/` | **插件** —— 游戏适配器、互动插件、人设扩展包 | Python |
 | `assets/` | 形象定稿、提示词、动作素材说明 | — |
 | `tools/` | 素材处理脚本 | Python |
 
@@ -152,7 +153,7 @@ cd dafeiyu-vtuber
 .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-基线 169 条全过。离线冒烟：
+基线 174 条全过。离线冒烟：
 
 ```bat
 .venv\Scripts\python.exe -m host.app --offline
