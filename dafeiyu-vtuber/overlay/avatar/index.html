@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>虚拟形象</title>
+  <link rel="stylesheet" href="avatar.css">
+</head>
+<body>
+  <div id="stage"></div>
+  <!-- 生成内容贴图层：AI 画的图/视频贴在屏幕指定位置，位置由启动器设置 -->
+  <div id="mediaLayer" hidden>
+    <img id="mediaImg" alt="" hidden>
+    <video id="mediaVideo" muted playsinline loop hidden></video>
+  </div>
+  <button id="unlock" hidden>点击启用声音</button>
+  <div id="debug" hidden></div>
+  <script src="renderer-layers.js?v=1103b"></script>
+  <script src="renderer-video.js"></script>
+  <script src="renderer-rig.js"></script>
+  <script src="avatar.js?v=1103c"></script>
+</body>
+</html>

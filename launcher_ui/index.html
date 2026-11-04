@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大肥鱼直播助手</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- 侧栏 -->
+    <aside class="sidebar">
+      <div class="logo">
+        <img class="logo-mark" src="icon.png" alt="" aria-hidden="true">
+        <div class="logo-text">
+          <strong>大肥鱼</strong>
+          <span>直播助手</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item is-active" data-tab="env" type="button">
+          <span class="nav-icon" aria-hidden="true">◈</span>
+          <span>环境</span>
+        </button>
+        <button class="nav-item" data-tab="console" type="button">
+          <span class="nav-icon" aria-hidden="true">◉</span>
+          <span>控制台</span>
+        </button>
+        <button class="nav-item" data-tab="games" type="button">
+          <span class="nav-icon" aria-hidden="true">◆</span>
+          <span>游戏</span>
+        </button>
+        <button class="nav-item" data-tab="settings" type="button">
+          <span class="nav-icon" aria-hidden="true">⚙</span>
+          <span>设置</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="health" id="status" data-tone="idle">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="statusText">检查中</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主区 -->
+    <main class="main">
+
+      <section class="panel is-active" id="panel-env">
+        <header class="page-head">
+          <h1>环境</h1>
+          <p>检查依赖、定位外部程序、安装游戏 Mod</p>
+        </header>
+
+        <div class="cards" id="list">
+          <div class="card" data-key="python">
+            <span class="card-dot"></span>
+            <span class="card-name">Python 环境</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="packages">
+            <span class="card-dot"></span>
+            <span class="card-name">依赖包</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="game">
+            <span class="card-dot"></span>
+            <span class="card-name">游戏目录</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="mod">
+            <span class="card-dot"></span>
+            <span class="card-name">Mod 版本</span>
+            <span class="card-value">—</span>
+          </div>
+          <div class="card" data-key="host">
+            <span class="card-dot"></span>
+            <span class="card-name">主播程序</span>
+            <span class="card-value">—</span>
+          </div>
+        </div>
+
+        <h2 class="block-title">外部程序</h2>
+        <div class="paths" id="pathList">
+          <div class="path" data-kind="game">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">游戏</span>
+              <span class="path-value" data-role="path">检测中…</span>
+            </div>
+            <button class="ghost-btn" type="button" data-kind="game">选择</button>
+          </div>
+          <div class="path" data-kind="obs">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">OBS Studio</span>
+              <span class="path-value" data-role="path">检测中…</span>
+            </div>
+            <button class="ghost-btn" type="button" data-kind="obs">选择</button>
+          </div>
+          <div class="path" data-kind="companion">
+            <span class="card-dot"></span>
+            <div class="path-body">
+              <span class="path-name">抖音直播伴侣</span>
+              <span class="path-value" data-role="path">检测中…</span>
+            </div>
+            <button class="ghost-btn" type="button" data-kind="companion">选择</button>
+          </div>
+        </div>
+
+        <div class="progress-wrap" id="progressWrap" hidden>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          <p class="progress-text" id="progressText"></p>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btnPrimary" type="button">安装 / 更新 Mod</button>
+          <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
+        </div>
+
+        <h2 class="block-title">日志</h2>
+        <div class="log" id="log" aria-live="polite"></div>
+      </section>
+
+      <!-- 控制台 -->
+      <section class="panel" id="panel-console">
+        <header class="page-head">
+          <h1>控制台</h1>
+          <p>链路状态与开播控制</p>
+        </header>
+
+        <div class="empty" id="consoleEmpty">
+          <p class="empty-title">主播程序还没启动</p>
+          <p class="empty-note">回到「环境」页点启动，起来之后这里会自动刷新。</p>
+          <button class="btn btn-ghost" id="btnBack" type="button">回到环境</button>
+        </div>
+
+        <div class="console-live" id="consoleLive" hidden>
+          <div class="live-card">
+            <div class="live-copy">
+              <p class="live-state" id="liveState">未开播</p>
+              <p class="live-time" id="liveTime"></p>
+            </div>
+            <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+
+          <div class="cards four">
+            <div class="card" data-link="obs"><span class="card-dot"></span><span class="card-name">OBS</span><b class="card-value" id="mObs">—</b></div>
+            <div class="card" data-link="platform"><span class="card-dot"></span><span class="card-name">平台</span><b class="card-value" id="mPlatform">—</b></div>
+            <div class="card" data-link="avatar"><span class="card-dot"></span><span class="card-name">形象</span><b class="card-value" id="mAvatar">—</b></div>
+            <div class="card" data-link="game"><span class="card-dot"></span><span class="card-name">游戏</span><b class="card-value" id="mGame">—</b></div>
+          </div>
+
+          <p class="live-hint" id="liveHint" hidden></p>
+
+          <div class="actions">
+            <button class="btn btn-primary" id="btnLive" type="button">开播</button>
+          </div>
+
+          <h2 class="block-title">形象</h2>
+          <div class="avatar-row">
+            <select id="avatarPack" class="avatar-select"></select>
+            <div class="avatar-actions" id="avatarActions"></div>
+          </div>
+          <p class="test-tip" id="avatarTip">换形象后 OBS 里的形象页会自动重载。</p>
+
+          <h2 class="block-title">AI 生成</h2>
+          <div class="media-gen">
+            <input id="mediaPrompt" type="text" placeholder="想让她画什么？比如「深海里的鲸鱼娘，柔光，电影感」" autocomplete="off">
+            <div class="media-gen-actions">
+              <button class="btn btn-ghost" id="btnGenImage" type="button">画一张图</button>
+              <button class="btn btn-ghost" id="btnGenVideo" type="button">出视频</button>
+              <button class="btn btn-ghost" id="btnHideMedia" type="button">收起</button>
+            </div>
+          </div>
+          <div class="media-place">
+            <span class="media-place-label">贴在画面</span>
+            <label>左<input id="mpX" type="number" value="70" min="0" max="100" step="1">%</label>
+            <label>上<input id="mpY" type="number" value="14" min="0" max="100" step="1">%</label>
+            <label>宽<input id="mpW" type="number" value="26" min="5" max="100" step="1">%</label>
+            <label>高<input id="mpH" type="number" value="30" min="5" max="100" step="1">%</label>
+          </div>
+          <p class="test-tip">生成后贴在 OBS 画面对应位置，25 秒后自动收起。视频要等一两分钟。</p>
+
+          <h2 class="block-title">测试弹幕</h2>
+          <div class="test-chat">
+            <input id="testName" type="text" placeholder="观众昵称" value="测试观众" autocomplete="off">
+            <input id="testText" type="text" placeholder="写一条弹幕，看她会不会回" autocomplete="off">
+            <button class="btn btn-ghost" id="btnTestChat" type="button">发送</button>
+          </div>
+          <p class="test-tip">和真实弹幕走完全一样的链路。注意：OBS 里的形象页没连上时，她只会处理到「准备说话」这一步，不会真的出声。</p>
+
+          <h2 class="block-title">记录</h2>
+          <div class="paths">
+            <div class="path">
+              <span class="card-dot"></span>
+              <div class="path-body">
+                <span class="path-name">上一篇日记</span>
+                <span class="path-value" id="mDiary">—</span>
+              </div>
+            </div>
+            <div class="path">
+              <span class="card-dot"></span>
+              <div class="path-body">
+                <span class="path-name">动态</span>
+                <span class="path-value" id="mDynamic">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="panel" id="panel-games">
+        <header class="page-head">
+          <h1>游戏</h1>
+          <p>决定她在直播里解说哪款游戏，以及游戏数据从哪来</p>
+        </header>
+        <div id="gamesBody">
+          <p class="empty-note">正在读取游戏列表…</p>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" id="btnSaveGames" type="button">保存游戏配置</button>
+          <button class="btn btn-ghost" id="btnAddGame" type="button">+ 添加游戏</button>
+          <span class="save-hint" id="gamesHint"></span>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-settings">
+        <header class="page-head">
+          <h1>设置</h1>
+          <p>模型、语音、直播间，以及游戏 Mod 自己的接口</p>
+        </header>
+
+        <div id="settingsBody">
+          <p class="empty-note" id="settingsHint">正在读取配置…</p>
+        </div>
+
+        <h2 class="block-title">人格设定</h2>
+        <div class="set-group">
+          <div class="set-head">
+            <h3>角色卡 · 系统提示词</h3>
+            <p>决定她的性格和说话方式。保存后<strong>下一句就生效</strong>，不用重启。</p>
+          </div>
+          <div class="persona-wrap">
+            <textarea id="personaText" rows="14" spellcheck="false" placeholder="正在读取角色卡…"></textarea>
+            <div class="persona-meta">
+              <span id="personaPath"></span>
+              <span id="personaMsg"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btnSaveSettings" type="button">保存设置</button>
+          <span class="save-hint" id="saveHint"></span>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "_说明": "大肥鱼原创形象·分层包。base 是完整人物（睁眼闭嘴），eyes.closed 与 mouth.* 只覆盖变化区域，靠同一画布坐标对齐。商业可用。",
+  "name": "大肥鱼（原创 · 分层）",
+  "commercialUse": true,
+  "credit": "形象由 AI 生成后人工差分合成，造型基于项目角色卡；不含任何第三方二创素材",
+  "canvas": { "width": 1024, "height": 1536, "anchorX": 515, "anchorY": 1509, "charHeight": 1471 },
+  "layers": {
+    "base": "parts/base.png",
+    "eyes": { "closed": "parts/eyes_closed.png" },
+    "mouth": { "half": "parts/mouth_half.png", "open": "parts/mouth_open.png" }
+  },
+  "emotions": {},
+  "mouth": { "halfLevel": 0.045, "openLevel": 0.12 },
+  "blink": { "minGap": 2.6, "maxGap": 6.0, "closedMs": 120, "doubleChance": 0.18 }
+}

@@ -1,0 +1,53 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev, 'codex/**']
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - name: Core tests (no game installation required)
+        run: dotnet run --project STS2AIAgent.Tests/STS2AIAgent.Tests.csproj -c Release
+      - name: MCP tests
+        working-directory: mcp_server
+        run: uv run --locked python -m unittest discover -s tests -v
+      - name: Check the model budget proxy (no-cost self-test)
+        run: python scripts/sts2-model-budget-proxy-selftest.py
+      - name: MCP tool contracts
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-mcp-tool-profile.ps1
+      - name: Release metadata
+        working-directory: mcp_server
+        run: uv run --locked python ../scripts/check_release_metadata.py
+      - name: Verification gates (deps, API doc, API facts, doc snapshots)
+        run: python scripts/check_verification_gates.py
+      - name: Generated API schema semantics
+        run: python scripts/test-api-schema.py
+      - name: Offline decision benchmark contracts
+        shell: pwsh
+        run: |
+          python scripts/decision_benchmark.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/test-decision-benchmark.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Isolated-profile mod seeding
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-isolated-settings.ps1
+      - name: Release package source contract (static, no game)
+        run: python scripts/check_release_package.py --source-root .
+      - name: Verification gate self-test
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-verification-gates.ps1
+      - name: Windows PowerShell failure propagation
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-native-exit-propagation.ps1

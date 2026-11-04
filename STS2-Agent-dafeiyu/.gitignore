@@ -1,0 +1,34 @@
+STS2AIAgent/bin/
+STS2AIAgent/obj/
+STS2AIAgent.Tests/bin/
+STS2AIAgent.Tests/obj/
+STS2AIAgent.Tests/TestResults/
+STS2AIAgent/_scratch/
+STS2AIAgent/local.props
+build/
+extraction/decompiled/
+.venv/
+mcp_server/.venv/
+__pycache__/
+*.pyc
+# doc
+sts2-ai-agent-mod-requirements.md
+AGENTS.md
+CLAUDE.md
+implementation-plan.md
+implementation-plan-v2.md
+
+# BMad Method V6
+_bmad/
+_bmad-output/
+
+# Dev tooling
+.claude/
+.serena/
+node_modules/
+
+# Local Steam workshop uploader output
+mod-uploader.log
+
+# Local validation run logs
+.baseline-logs/

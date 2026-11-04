@@ -1,0 +1,21 @@
+{
+  "active": "sdv",
+  "games": [
+    {
+      "id": "sts2",
+      "name": "杀戮尖塔 2",
+      "kind": "sts2",
+      "baseUrl": "http://127.0.0.1:8080",
+      "enabled": true,
+      "note": "内置 Mod"
+    },
+    {
+      "id": "sdv",
+      "name": "星露谷物语",
+      "kind": "sdv",
+      "baseUrl": "http://localhost:7842",
+      "enabled": true,
+      "note": "NagiBridge-Remix 已装（Mods/NagiBridge）"
+    }
+  ]
+}

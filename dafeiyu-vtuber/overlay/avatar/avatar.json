@@ -1,0 +1,19 @@
+{
+  "_说明": "虚拟形象配置。renderer 为 video（视频动画包）、layers（分层图片）或 rig（自研 WebGL 网格）；pack 指向对应 pack.json / rig.json。当前用原创半身分层形象 dafeiyu-half（可商用，5 种表情 + 眨眼 + 逐帧口型）。想换回鲸鱼女仆：renderer 改 video、pack 改 packs/dsh-whale/pack.json，但那个包 CC BY-NC-SA 4.0 只能非商用；全身版原创形象在 packs/dafeiyu-orig/。",
+  "_版权": "dafeiyu-half / dafeiyu-orig 为原创形象（AI 生成 + 人工差分），commercialUse=true，不含第三方二创素材。whale-maid 与 dsh-whale 仅限非商用。",
+  "renderer": "layers",
+  "pack": "packs/dafeiyu-half/pack.json",
+  "display": {
+    "charHeight": 720,
+    "anchorX": 1690,
+    "anchorY": 1090,
+    "flip": false,
+    "credit": false
+  },
+  "motion": {
+    "breath": 1.0,
+    "sway": 1.0,
+    "talkBounce": 1.0
+  },
+  "mouthGain": 1.0
+}

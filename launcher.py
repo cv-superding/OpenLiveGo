@@ -1,0 +1,620 @@
+"""大肥鱼直播助手 · 桌面启动器
+
+一个窗口解决全部：左边环境检查，右边内嵌控制台，不再往外部浏览器跳。
+
+界面是本地 HTML（launcher_ui/），用 pywebview 的 EdgeChromium 内核渲染，
+所以能做出 Web 那套圆角和阴影。Python 只做三件事，通过 js_api 暴露给页面：
+  1. 环境检查（Python / 依赖 / 游戏目录 / Mod 版本 / 主播程序）
+  2. 安装或更新游戏 Mod，带进度
+  3. 启动主播程序
+
+刻意不打包项目代码：运行时按 exe 所在目录找同级的 dafeiyu-vtuber，
+所以改完 Python 代码不用重新打包。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import webview
+
+import launcher_paths
+
+
+def app_dir() -> Path:
+    """项目根：打包后是 exe 目录，源码运行时是脚本目录。"""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def ui_dir() -> Path:
+    """页面资源：打包后在 _MEIPASS 里，源码运行时在脚本旁边。"""
+    if getattr(sys, 'frozen', False):
+        return Path(sys._MEIPASS) / 'launcher_ui'
+    return Path(__file__).resolve().parent / 'launcher_ui'
+
+
+BASE = app_dir()
+PROJECT = BASE / 'dafeiyu-vtuber'
+
+# 打包成 --windowed 后自身没有控制台，但子进程（tasklist / python / wmic）会自己
+# 开一个黑窗口，一闪就关。控制台页每 3 秒查一次 OBS 进程，于是黑窗不停闪。
+# 所有「只取输出」的调用都必须带上这个标志。
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+GAME_CANDIDATES = [
+    BASE / 'Slay the Spire 2',
+    Path(r'C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2'),
+    Path(r'C:\Program Files\Steam\steamapps\common\Slay the Spire 2'),
+    Path(r'D:\Steam\steamapps\common\Slay the Spire 2'),
+]
+BUILD_DLL = BASE / 'STS2-Agent-dafeiyu' / 'STS2AIAgent' / 'bin' / 'Release' / 'net9.0' / 'STS2AIAgent.dll'
+STATIC_FILES = ('STS2AIAgent.pck', 'mod_id.json')
+HOST_PORT = 8765
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def game_running() -> bool:
+    try:
+        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq SlayTheSpire2.exe'],
+                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
+        return 'slaythespire2' in (out.stdout or b'').decode('gbk', errors='replace').lower()
+    except (OSError, subprocess.SubprocessError):
+        return True  # 查不出来按「在跑」处理，宁可拒绝也别写坏文件
+
+
+def obs_running() -> bool:
+    """OBS 没开就没有画面可推，开播按钮不该可用。"""
+    try:
+        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq obs64.exe'],
+                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
+        return 'obs64' in (out.stdout or b'').decode('gbk', errors='replace').lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def host_alive() -> bool:
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/health', timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def find_game() -> Path | None:
+    """游戏根目录。走 launcher_paths，这样用户手动选的路径也能用。"""
+    hit = launcher_paths.detect('game')
+    return Path(hit['path']) if hit['ok'] else None
+
+
+_state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock()}
+
+
+def icon_path() -> Path:
+    """窗口图标：打包后在 _MEIPASS 里，源码运行时在脚本旁边。"""
+    if getattr(sys, 'frozen', False):
+        return Path(sys._MEIPASS) / 'app-icon.ico'
+    return Path(__file__).resolve().parent / 'app-icon.ico'
+
+
+def apply_window_icon(title: str = '大肥鱼直播助手') -> bool:
+    """给 pywebview 的窗口换上自己的图标。
+
+    pywebview 在 Windows 上不会把 exe 的图标继承给窗口，标题栏和任务栏会显示
+    它自带的默认图标。这里直接发 WM_SETICON 换掉。
+
+    刻意用 ctypes 而不是 pywin32：pywin32 不是标准库，打包时不会被自动收集，
+    上一版就是因为 exe 里没有 win32gui 而静默失败（源码模式能跑，exe 不行）。
+    """
+    ico = icon_path()
+    if not ico.is_file():
+        return False
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL('user32', use_last_error=True)
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    WM_SETICON, ICON_BIG, ICON_SMALL = 0x0080, 1, 0
+    IMAGE_ICON, LR_LOADFROMFILE = 1, 0x0010
+
+    found = []
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if buf.value == title and user32.IsWindowVisible(hwnd):
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(enum_proc(_cb), 0)
+    if not found:
+        return False
+
+    hwnd = found[0]
+    big = user32.LoadImageW(None, str(ico), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+    small = user32.LoadImageW(None, str(ico), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+    if not big and not small:
+        return False
+    if big:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, big)
+    if small:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, small)
+    return True
+
+
+def _icon_worker():
+    # 窗口是 webview.start 之后才建出来的，轮询几次直到设置成功
+    for _ in range(25):
+        if apply_window_icon():
+            return
+        time.sleep(0.3)
+
+
+class Api:
+    """暴露给页面的接口。
+
+    注意：pywebview 会把 js_api 对象上的**所有非方法属性**递归序列化给 JS。
+    这里一旦挂上 window 或 Popen 这种对象，它就会顺着 native → AccessibilityObject
+    一路展开到递归溢出（实测报 maximum recursion depth exceeded，窗口白屏）。
+    所以实例上不存任何状态，全部放在模块级 _state 里。
+    """
+
+    def check(self) -> dict:
+        items = {}
+        try:
+            venv_py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
+            items['python'] = {'ok': venv_py.is_file(),
+                               'text': '虚拟环境就绪' if venv_py.is_file() else '缺少 .venv'}
+
+            if venv_py.is_file():
+                code = ('import importlib.util as u;'
+                        'mods={"aiohttp","brotli","pure_protobuf","yarl","dotenv","yaml","qrcode",'
+                        '"mutagen","pypinyin","edge_tts"};'
+                        'print(len([m for m in mods if u.find_spec(m) is None]))')
+                out = subprocess.run([str(venv_py), '-c', code], capture_output=True, timeout=40,
+                                     creationflags=NO_WINDOW)
+                missing = (out.stdout or b'').decode('utf-8', 'replace').strip() or '?'
+                items['packages'] = {'ok': missing == '0',
+                                     'text': '核心依赖齐全' if missing == '0' else f'缺少 {missing} 个'}
+            else:
+                items['packages'] = {'ok': False, 'text': '虚拟环境还没建'}
+
+            game = find_game()
+            items['game'] = {'ok': bool(game), 'text': str(game) if game else '没找到游戏目录'}
+
+            if game:
+                mods = game / 'mods'
+                dll = mods / 'STS2AIAgent.dll'
+                manifest = mods / 'mod_id.json'
+                version = '?'
+                if manifest.is_file():
+                    try:
+                        version = json.loads(manifest.read_text(encoding='utf-8')).get('version', '?')
+                    except (OSError, ValueError):
+                        version = '?'
+                if not dll.is_file():
+                    items['mod'] = {'ok': False, 'text': '未安装'}
+                elif not BUILD_DLL.is_file():
+                    items['mod'] = {'ok': False, 'text': f'{version} · 无编译产物可比对'}
+                elif sha256_of(dll) == sha256_of(BUILD_DLL):
+                    items['mod'] = {'ok': True, 'text': f'{version} · 已是最新'}
+                else:
+                    items['mod'] = {'ok': False, 'text': f'{version} · 有更新'}
+                if dll.is_file() and any(not (mods / n).is_file() for n in STATIC_FILES):
+                    items['mod'] = {'ok': False, 'text': items['mod']['text'] + ' · 缺清单文件'}
+            else:
+                items['mod'] = {'ok': False, 'text': '找不到游戏'}
+
+            alive = host_alive()
+            items['host'] = {'ok': alive, 'text': '正在运行' if alive else '未启动'}
+            return {'items': items, 'error': None}
+        except Exception as exc:
+            return {'items': items, 'error': f'{type(exc).__name__}: {exc}'}
+
+    def install(self) -> dict:
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理，请稍候'}
+            _state['busy'] = True
+        try:
+            return self._install()
+        finally:
+            _state['busy'] = False
+
+    def _install(self) -> dict:
+        game = find_game()
+        if not game:
+            return {'ok': False, 'message': '没找到游戏目录'}
+        if game_running():
+            return {'ok': False, 'message': '游戏正在运行，先完全退出再安装（DLL 被占用会写坏）'}
+        if not BUILD_DLL.is_file():
+            return {'ok': False, 'message': '没有编译产物，先构建 Mod 项目'}
+
+        mods = game / 'mods'
+        dll = mods / 'STS2AIAgent.dll'
+        try:
+            mods.mkdir(parents=True, exist_ok=True)
+
+            if dll.is_file():
+                self._push('setProgress', 16, '备份旧版本…')
+                shutil.copy2(dll, mods / 'STS2AIAgent.dll.bak')
+                self._log('旧版本已备份为 STS2AIAgent.dll.bak')
+
+            total = BUILD_DLL.stat().st_size
+            self._push('setProgress', 28, f'写入 {total / 1048576:.1f} MB…')
+            copied = 0
+            with open(BUILD_DLL, 'rb') as src, open(dll, 'wb') as dst:
+                while True:
+                    chunk = src.read(1 << 18)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    copied += len(chunk)
+                    self._push('setProgress', 28 + 58 * copied / total, '写入中…')
+
+            self._push('setProgress', 94, '校验…')
+            same = sha256_of(dll) == sha256_of(BUILD_DLL)
+            missing = [n for n in STATIC_FILES if not (mods / n).is_file()]
+            self._push('setProgress', 100 if same else 0, '完成' if same else '校验不一致')
+
+            msg = 'Mod 安装完成，校验通过' if same else '写入后校验不一致，建议重新安装'
+            if missing:
+                msg += f'；但还缺少 {", ".join(missing)}'
+            return {'ok': same, 'message': msg}
+        except Exception as exc:
+            return {'ok': False, 'message': f'安装失败：{type(exc).__name__}: {exc}'}
+
+    def start_host(self) -> dict:
+        if host_alive():
+            return {'ok': True, 'message': '主播程序已经在运行了'}
+        py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
+        if not py.is_file():
+            return {'ok': False, 'message': '虚拟环境不存在，先跑 bootstrap.bat'}
+        try:
+            env = dict(os.environ)
+            # 本地网关和抖音都不能走系统代理，否则 127.0.0.1 的请求会被代理端挡掉
+            for k in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
+                env.pop(k, None)
+            flags = subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0
+            _state['host_proc'] = subprocess.Popen([str(py), '-m', 'host.app'], cwd=str(PROJECT),
+                                              env=env, creationflags=flags)
+        except Exception as exc:
+            return {'ok': False, 'message': f'启动失败：{exc}'}
+
+        for _ in range(40):
+            if host_alive():
+                return {'ok': True, 'message': '主播程序已就绪，控制台会自动加载'}
+            time.sleep(0.5)
+        return {'ok': False, 'message': '等了 20 秒还没就绪，看弹出的控制台窗口里的报错'}
+
+    def detect_paths(self) -> dict:
+        """游戏 / OBS / 直播伴侣的自动定位结果。"""
+        try:
+            return {'ok': True, **launcher_paths.detect_all()}
+        except Exception as exc:
+            return {'ok': False, 'message': f'{type(exc).__name__}: {exc}'}
+
+    def choose_folder(self, kind: str) -> dict:
+        """弹系统文件夹选择框，让用户手动指定。"""
+        window = _state['window']
+        if window is None:
+            return {'ok': False, 'message': '窗口还没准备好'}
+        start = (launcher_paths.load_config().get('paths') or {}).get(kind) or str(BASE)
+        try:
+            picked = window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
+        except Exception as exc:
+            return {'ok': False, 'message': f'打不开选择框：{exc}'}
+        if not picked:
+            return {'ok': False, 'message': '已取消', 'cancelled': True}
+        folder = picked[0] if isinstance(picked, (list, tuple)) else picked
+        return launcher_paths.remember(kind, folder)
+
+    def open_url(self, url: str) -> dict:
+        """去下载页。只允许 http/https，别让页面借这个口子执行本地命令。"""
+        if not isinstance(url, str) or not url.startswith(('http://', 'https://')):
+            return {'ok': False, 'message': '不支持的链接'}
+        import webbrowser
+        try:
+            webbrowser.open(url)
+            return {'ok': True}
+        except Exception as exc:
+            return {'ok': False, 'message': str(exc)}
+
+    def get_env_config(self) -> dict:
+        """用户级配置（模型 key / 语音 / 房间号），已脱敏。"""
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/env-config', timeout=4) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到配置：{type(exc).__name__}'}
+
+    def save_env_config(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '参数不对'}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/env-config',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
+
+    def get_mod_config(self) -> dict:
+        """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。"""
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/mod-config', timeout=4) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到 Mod 配置：{type(exc).__name__}'}
+
+    def save_mod_config(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '参数不对'}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/mod-config',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
+
+    def test_chat(self, name: str, text: str, kind: str = 'danmaku') -> dict:
+        """模拟一条弹幕，验证 AI 会不会回——不用真开播、不用真观众。"""
+        if kind not in ('danmaku', 'enter', 'gift'):
+            return {'ok': False, 'message': '未知类型'}
+        body = {'name': (name or '测试观众').strip()[:24],
+                'text': (text or '').strip()[:200], 'kind': kind}
+        if kind == 'danmaku' and not body['text']:
+            return {'ok': False, 'message': '写点内容'}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/test-chat',
+                data=json.dumps(body).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=15) as r:
+                data = json.loads(r.read().decode('utf-8'))
+            return {'ok': bool(data.get('ok')), 'message': '已投递，等她回应'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'投递失败：{type(exc).__name__}'}
+
+    def get_avatar_packs(self) -> dict:
+        """可用形象包列表。"""
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/avatar/packs', timeout=8) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到形象列表：{type(exc).__name__}'}
+
+    def avatar_action(self, action: str) -> dict:
+        """手动触发一次形象动作（跳舞等）。"""
+        return self._post_json('/api/avatar/action', {'action': action})
+
+    def switch_avatar_pack(self, pack: str) -> dict:
+        """切换形象包，形象页会自动重载。"""
+        return self._post_json('/api/avatar/pack', {'pack': pack})
+
+    def _post_json(self, path: str, body: dict, timeout: int = 20) -> dict:
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}{path}',
+                data=json.dumps(body).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'请求失败：{type(exc).__name__}'}
+
+    def generate_media(self, kind: str, prompt: str, size: str = '', place: dict = None) -> dict:
+        """让 AI 画图/出视频并贴到画面上。图片约 10 秒，视频可能要一两分钟。"""
+        body = {'kind': 'video' if kind == 'video' else 'image', 'prompt': prompt}
+        if size:
+            body['size'] = size
+        if place:
+            body.update(place)
+        return self._post_json('/api/media/generate', body, timeout=280)
+
+    def media_list(self) -> dict:
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/media/list', timeout=10) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到素材：{type(exc).__name__}', 'items': []}
+
+    def media_show(self, url: str, place: dict = None) -> dict:
+        body = {'url': url}
+        if place:
+            body.update(place)
+        return self._post_json('/api/media/show', body)
+
+    def media_hide(self) -> dict:
+        return self._post_json('/api/media/hide', {})
+
+    def get_games(self) -> dict:
+        """游戏列表与当前选中的游戏。"""
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/games', timeout=8) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到游戏配置：{type(exc).__name__}'}
+
+    def save_games(self, payload: dict) -> dict:
+        return self._post_json('/api/games', payload)
+
+    def get_persona(self) -> dict:
+        """人格卡（系统提示词）。改完下一句就生效，不用重启。"""
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/persona', timeout=6) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到人格卡：{type(exc).__name__}'}
+
+    def save_persona(self, text: str) -> dict:
+        if not isinstance(text, str):
+            return {'ok': False, 'message': '内容不对'}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/persona',
+                data=json.dumps({'text': text}).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'保存失败：{type(exc).__name__}'}
+
+    def test_endpoint(self, base_url: str, api_key: str, model: str) -> dict:
+        """试打一个模型端点，返回能否连通和耗时。"""
+        body = {'baseUrl': base_url or '', 'apiKey': api_key or '', 'model': model or ''}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/test-endpoint',
+                data=json.dumps(body).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'测试失败：{type(exc).__name__}'}
+
+    def tts_preview(self, text: str) -> dict:
+        """用当前语音配置合成一句，返回音频地址。"""
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/tts-preview',
+                data=json.dumps({'text': text or ''}).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
+                method='POST')
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'试听失败：{type(exc).__name__}'}
+
+    def check_douyin(self, value: str) -> dict:
+        """试解析直播间地址，看能不能认出房间。用户在设置页点「验证」时调。"""
+        if not isinstance(value, str) or not value.strip():
+            return {'ok': False, 'message': '先填内容再验证'}
+        try:
+            query = urllib.parse.quote(value.strip(), safe='')
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/douyin-check?value={query}',
+                                        timeout=30) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'请求失败：{type(exc).__name__}'}
+
+    def get_status(self) -> dict:
+        """读主播程序的状态快照，并补上「链路是否真的能用」的判断。
+
+        桌面端页面是 file://，直接 fetch 127.0.0.1 会被 CORS 挡（Origin 是 null），
+        所以统一由 Python 代理取数据。
+
+        重要：hub.status.stream.live 只是**会话记录**——它由启动时从上次会话恢复而来，
+        不代表画面真的在往外推。真正能开播需要三环齐全：OBS 在跑、平台已连、形象页已就位。
+        缺任何一环就只报告缺口，不让界面显示「直播中」。
+        """
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{HOST_PORT}/api/status', timeout=3) as r:
+                data = json.loads(r.read().decode('utf-8'))
+        except Exception:
+            return {'ok': False}
+
+        link = {
+            'obs': obs_running(),
+            'platform': data.get('bilibili') == 'connected',
+            'avatar': bool(data.get('avatar_ready')),
+            'game': bool(data.get('game_online')),
+        }
+        # 游戏只是解说素材，不挡开播；前三环缺一样观众就看不到画面
+        ready = link['obs'] and link['platform'] and link['avatar']
+        data['link'] = link
+        data['linkReady'] = ready
+        data['blockers'] = [k for k in ('obs', 'platform', 'avatar') if not link[k]]
+        return data
+
+    def stream(self, action: str) -> dict:
+        if action not in ('start', 'end'):
+            return {'ok': False, 'message': '未知操作'}
+        try:
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{HOST_PORT}/api/stream',
+                data=json.dumps({'action': action}).encode('utf-8'),
+                headers={'Content-Type': 'application/json',
+                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},  # 接口要求同源 Origin
+                method='POST')
+            with urllib.request.urlopen(req, timeout=20):
+                pass
+            return {'ok': True, 'message': '已下播，她会先道别再整理记忆' if action == 'end' else '已开播'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'操作失败：{type(exc).__name__}: {exc}'}
+
+    # --- 往页面推消息 ---
+
+    def _push(self, fn: str, *args) -> None:
+        if not _state['window']:
+            return
+        payload = ', '.join(json.dumps(a, ensure_ascii=False) for a in args)
+        try:
+            _state['window'].evaluate_js(f'window.{fn}({payload})')
+        except Exception:
+            pass  # 页面已经关了就别再折腾
+
+    def _log(self, text: str, tone: str = '') -> None:
+        self._push('appendLog', text, tone)
+
+
+def main():
+    api = Api()
+    window = webview.create_window(
+        '大肥鱼直播助手',
+        url=(ui_dir() / 'index.html').as_uri(),
+        js_api=api,
+        width=1180,
+        height=820,
+        min_size=(900, 640),
+        background_color='#e9f2fd',
+    )
+    _state['window'] = window
+    webview.start(_icon_worker)
+
+
+if __name__ == '__main__':
+    main()

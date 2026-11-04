@@ -1,0 +1,37 @@
+{
+  "_说明": "大肥鱼原创形象·半身分层包。base 为完整半身立绘；eyes/mouth 只覆盖面部变化区。emotions 提供 4 种表情（另加默认平静共 5 态），全部只换眼睛和嘴，不动 base，所以身体不会抖。商业可用。",
+  "name": "大肥鱼（原创 · 半身分层）",
+  "commercialUse": true,
+  "credit": "形象由 AI 生成后人工差分合成，造型基于项目角色卡；不含任何第三方二创素材",
+  "canvas": { "width": 1024, "height": 1536, "anchorX": 512, "anchorY": 1535, "charHeight": 1505 },
+  "layers": {
+    "base": "parts/base.png",
+    "eyes": { "closed": "parts/eyes_closed.png" },
+    "mouth": { "half": "parts/mouth_half.png", "open": "parts/mouth_open.png" }
+  },
+  "emotions": {
+    "happy": {
+      "eyes": { "open": "parts/eyes_happy.png" },
+      "mouth": { "closed": "parts/mouth_happy.png" }
+    },
+    "angry": {
+      "eyes": { "open": "parts/eyes_angry.png" },
+      "mouth": { "closed": "parts/mouth_angry.png" }
+    },
+    "surprised": {
+      "eyes": { "open": "parts/eyes_surprised.png" },
+      "mouth": { "closed": "parts/mouth_surprised.png" }
+    },
+    "sad": {
+      "eyes": { "open": "parts/eyes_sad.png" },
+      "mouth": { "closed": "parts/mouth_sad.png" }
+    }
+  },
+  "mouth": { "halfLevel": 0.045, "openLevel": 0.12 },
+  "blink": { "minGap": 2.6, "maxGap": 6.0, "closedMs": 120, "doubleChance": 0.18 },
+  "_动作说明": "透明 webm 叠在分层画面之上播放，播完自动淡出恢复。actionGap 是两次自发动作之间的秒数区间；说话时不会触发。",
+  "actions": {
+    "dance": { "clip": "clips/dance.webm" }
+  },
+  "actionGap": [60, 150]
+}

@@ -1,0 +1,276 @@
+# STS2 AI Agent
+
+<div align="center">
+
+https://github.com/user-attachments/assets/89353468-a299-4315-9516-e520bcbfbd4b
+
+**《杀戮尖塔 2》（Slay the Spire 2）游戏内 AI 助手与自主队友 Mod**
+
+[English README](./README.md) • [当前状态页](./PRODUCT_PLAN_CURRENT.md) • [历史联机证据索引](./COOP_DELIVERY.md) • [API 文档](./docs/api.md) • [MCP 工具指南](./mcp_server/README.md)
+
+</div>
+
+---
+
+## 🌟 项目亮点
+
+- 🎮 **游戏内悬浮窗界面**：在游戏内按 **F8** 即可随时唤起，无需切屏或打开浏览器。
+- 🤖 **OpenAI 兼容端点接入**：可配置兼容的 chat-completions 服务，并按模型设置思考强度。工具调用、视觉、流式和 usage 支持取决于服务商与模型；对话和游玩需分别测试。
+- 🃏 **自主游玩 (Auto-Play)**：通过文本状态执行战斗、选牌、商店、事件和路线选择，可选视觉上下文。能否完成整局及策略质量取决于模型和游戏场景，验收边界见当前状态页。
+- 👥 **本地双开联机组队 (AI Teammate)**：一键在本地拉起副游戏窗口并自动组队，你操控自己的角色，AI 队友操作它的角色，共同爬塔。
+- 💬 **队伍实时自然语言交流**：在人类窗口直接向 AI 队友发战术指令（如“集火右怪”、“走商店路线”），AI 队友会回复并根据讨论调整出牌。
+- 🛡️ **会话预算与异常恢复**：统计服务商返回的 Token 使用量和请求数，达到上限后停止新请求，并限制异常重试。缺失 usage 显示未知；预算护栏不等于账单金额保证。
+- 🔌 **开发者友好**：内置本地 HTTP API (`:8080`)；游戏内「接入」页可打开 MCP（同一端口 `/mcp`），支持 Cursor、Claude、Codex 等外部客户端接入。
+
+---
+
+## 🚀 新手 3 分钟极速上手
+
+订阅 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3796486050)，等下载完成，然后 Steam → **带 Mod 启动 / Play with Mods**。不用拷任何文件。工坊页面是给玩家看的短说明；这份 README 写得更细，需要时再来看。
+
+这个 Mod 还在开发中。有的功能可能不完整，也可能出错。欢迎把建议和遇到的问题发到 [GitHub Issues](https://github.com/CharTyr/STS2-Agent/issues)。
+
+### 第 1 步：安装 Mod
+
+**方式 A：Steam 创意工坊（推荐）**
+
+1. 打开 [Steam 创意工坊页面](https://steamcommunity.com/sharedfiles/filedetails/?id=3796486050) 点订阅，等下载完成。
+2. 在 Steam 启动游戏时选择 **带 Mod 启动 / Play with Mods**。不用拷任何文件。
+3. 若提示代码不受信任：接受后把游戏完全关掉再开；进 Mods 打开 **STS2 AI Agent**，再重启一次。
+
+**方式 B：GitHub 发布包**
+
+1. 从 [GitHub Releases](https://github.com/CharTyr/STS2-Agent/releases) 下载 `sts2-ai-agent-v*-windows.zip` 并解压。
+2. 只把压缩包 **`mod/`** 目录里的这三个文件复制到游戏的 `mods/`（没有就新建）：
+   ```text
+   STS2AIAgent.dll
+   STS2AIAgent.pck
+   mod_id.json
+   ```
+3. 最终目录示例：
+   ```text
+   C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2\mods\STS2AIAgent.dll
+   C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2\mods\STS2AIAgent.pck
+   C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2\mods\mod_id.json
+   ```
+   不要把整个 zip、也不要把 `mcp_server/` 拷进 `mods/`。`mcp_server/` 只给开发者可选使用。
+
+**不要重复安装：** 如果已经订阅工坊，又手动拷过 GitHub 文件，请删掉 `mods/` 里那份手动文件，只保留工坊订阅，否则可能看到两份 Mod。
+
+### 第 2 步：进入游戏并呼出界面
+1. 从 Steam 选择 **带 Mod 启动 / Play with Mods** 启动《杀戮尖塔 2》。
+2. 在任意游戏界面按下 **`F8`**（可在设置中修改），或点击屏幕右侧边缘灰色的 **`AI`** 标签，即可打开 Agent 控制悬浮窗。
+
+### 第 3 步：配置大模型（以 DeepSeek / 硅基流动 / 本地模型为例）
+1. 第一次启动会自动打开悬浮窗。之后按 **`F8`** 或点右侧 **`AI`**。默认不会把空白默认值当成“已经可用”。
+2. 打开 **「设置」**：
+   1. **添加端点**（名称、Base URL；API Key 可空，Ollama / LM Studio 请留空）
+   2. **添加模型** 并绑到刚加的端点
+   3. 选择 **主对话模型** 和 **游玩模型**（可空=用对话模型）
+   4. 点 **测试连接**（会向配置的服务发测试请求）。对话通过 ≠ 游玩已通过。
+   5. 点 **保存设置**。未保存的编辑切页时会自动保存，避免悄悄丢失。
+3. 思考强度、视觉、会话预算在 **显示高级选项** 里。
+4. 游玩模型显示「连通成功」后，再去 **「AI 队友」** 邀请。这个前提只属于自走路线：未验证游玩模型时邀请队友，队友照样会拉起，只是会停在原地等待外部接管。见下方 **选项 C**。
+
+### 第 4 步：开始体验！
+
+#### 体验方式 A：单人自动代打
+- 开始一局正常的单人游戏。
+- 悬浮窗切换到 **「游玩」** 页面，点击 **「开始自动游玩」**（或点「单步执行」查看一步步决策）。
+- AI 会读取当前卡牌与场面，自主选择出牌、奖励和路线；不保证每一步都是最优策略。
+
+#### 体验方式 B：与 AI 队友双人联机（最推荐玩法！）
+- 回到游戏**主菜单**。
+- 悬浮窗切换到 **「AI 队友」** 页面，点击 **「邀请 AI 队友」**。
+- 系统会自动拉起第二个游戏实例并加入本地联机大厅！你控制主角色，AI 队友控制副角色。
+- 主窗口会显示队友是否在连、正在等你/等游戏/请求模型，或为什么停、下一步点哪里。点 **暂停队友** 会立刻反馈；已提交的动作会先完成。
+- 可以直接用文字和队友商量路线与集火策略。
+- 队友默认拿大厅预选的角色并自动准备。想自己给它选角（在队友窗口里选，或通过队友 API 先 `select_character` 再 `embark`），勾上邀请按钮上面的 **「禁用自动选角」**（就是把 mod `settings.json` 里的 `companionAutoSelectCharacter` 设为 `false`）；此时队友会停在选角界面，让 AI 自己决定或等你来选，没有超时。
+- 想接着打上次存下的联机对局，点邀请下面那枚 **「继续上次联机对局」**：主菜单上有联机存档时可用，它用本地直连开房读档并把队友拉回来。这份存档不要用游戏自己的读档按钮开：那条路走 Steam 联网，认不出本地直连的玩家 id，会把存档改名成坏档。
+
+#### 选项 C：把队友窗口交给外部 Agent
+- 这条路线不需要配置或验证任何模型就能拉起队友——它根本不调用模型，所以没有模型也不会失败。队友照常拉起、照常加入大厅、照常准备。
+- 进图后队友会停在原地，不会自己出牌：它的 `/health` 报 `play_phase: "paused"` 与 `session_requests: 0`，因为这条路线根本不调用模型。
+- 从外部用队友实例自己的 `GET /state` 与 `POST /action` 驱动那个角色。通过主窗口 `GET /health` 的 `data.companion.api_port` 找到它的 HTTP API（该端口通常不是 8080）。队友只能操作自己的角色，越界会返回 403 `forbidden_actor`；这条路线下 `data.companion.auto_play` 为 `false`。
+- 用**主窗口**的 `POST /teammate/control`（请求体 `{"running": true|false}`）开始 / 暂停它。这是受支持入口，不需要会话令牌（主窗口自己持有队友会话令牌）。`running: true` 仍然需要已验证的游玩模型，与游戏内「继续游玩」按钮是同一道门禁；`running: false` 随时可用。
+
+两条路线共用同一组结构条件（必须在主菜单、这是人玩的窗口、当前角色没有正在跑的自动游玩），只有模型这一档不同。完整契约见 [docs/api.md](./docs/api.md)。
+
+---
+
+## 🎮 核心玩法详解
+
+### 1. 自动游玩 (Auto-Play)
+- **文本状态决策**：compact 状态包含手牌、能量、怪物意图、遗物和血量等信息，视觉为可选补充；离线状态与动作测试不等于整局通关验收。
+- **可选视觉增强**：若配置了支持视觉的模型或外挂视觉模型，系统在需要时会自动截屏作为补充上下文辅助决策。
+- **实时看板**：游玩页面实时显示当前会话消耗的 Prompt Tokens、Completion Tokens、总 Token 数以及请求次数。
+
+### 2. 双人本地联机 (Co-op Companion)
+- **两条组队路线**：游玩模型已验证时，队友直接自走；没有模型时，队友照样拉起并入队，但会停住等待外部接管（见 **选项 C**）。
+- **零干扰隔离启动**：离线模式下自动继承 `--force-steam off` 并分配增量 `clientId`；启动器自动为副实例派生并首次克隆独立的 `settings.companion.json` 配置文件。彻底杜绝两个实例共用存档或并发写入配置导致的踩踏与冲突。
+- **队伍交流机制 (Team Conversation)**：
+  - 在人类窗口直接向 AI 队友发起讨论（如：“这回合我全力防御，你来输出”、“下层我们走问号房”）。
+  - AI 队友使用游玩模型回复，并将近期的交流内容注入后续动作决策。
+  - 聊天为只读安全设计：绝不会擅自替人类玩家出牌，也不会替暂停状态的队友代打。
+  - 对话默认由玩家发起；可选「主动发言」默认关闭，开启后 AI 队友只在战斗开始与结束时各说一句，并可在「交流风格」中选择语气（轻松搭档 / 沉稳参谋 / 简短简报）。主动发言不会代打，也遵守暂停与预算上限。
+
+### 3. AI 实时参谋 (Interactive Chat)
+- 切换到 **「对话」** 页面，可随时向模型请教游戏理解。
+- 勾选「附带当前状态」，大模型即可感知你当前的完整卡组、剩余生命与战局状态，提供针对性的构筑建议与出牌策略。
+
+---
+
+## 🛡️ 可靠性与安全护栏（玩得安心）
+
+| 安全机制 | 功能说明 | 对玩家的保障 |
+|---|---|---|
+| **会话预算护栏 (`SessionBudgetGuard`)** | 统计服务商返回的 JSON/SSE usage 与请求数，新请求前检查上限 | 达到上限后停止新请求并提示下一步；已发请求仍可能增加消耗，缺失 usage 显示未知 |
+| **连续异常自动熔断 (`AutoPlayRecovery`)** | 连续 3 次空动作或决策异常时自动停止，并采用 2s / 4s 指数退避重试 | 遇到游戏未知卡死或模型输出不可行操作时自动刹车，不浪费费用 |
+| **不可重试错误即刻停止** | 识别 401（未授权）、403 等配置类 HTTP 错误时立即终止 | 避免 API 密钥填错后仍陷入无限死循环调用 |
+| **战局生命周期边界 (`CurrentRunBoundary`)** | 严格绑定当前对局 ID (`runId`) | 投降、通关、退出至主菜单或大厅时自动终止游玩，绝不跨局乱出牌 |
+| **双开环境安全隔离 (`CoopLaunchPolicy`)** | 自动隔离离线身份与副实例配置文件 | 双开不串存档、不覆盖设置，稳定流畅联机 |
+
+---
+
+## 🛠️ 高级用户与开发者指南
+
+### 系统架构
+
+```text
+┌───────────────────────────────────────────────────────────┐
+│                    Slay the Spire 2                       │
+│  ┌─────────────────────────────────────────────────────┐  │
+│  │             STS2AIAgent (C# Mod)                    │  │
+│  │  - Godot In-Game Overlay UI (F8)                    │  │
+│  │  - OpenAI-compatible Client & Budget Guard          │  │
+│  │  - Autoplay Decision Loop & Recovery Controller     │  │
+│  │  - GameThread Action / State Synchronizer           │  │
+│  │  - Local Dual-Instance Process Launcher             │  │
+│  └───────────────────────┬─────────────────────────────┘  │
+└──────────────────────────┼────────────────────────────────┘
+                           │ 本地 HTTP API (:8080)
+                           │ 可选 MCP (:8080/mcp)
+                           ▼
+        外部智能体 (Cursor / Claude Desktop / Codex)
+```
+
+### 开发者 HTTP API
+
+Mod 默认在本地启动 HTTP 服务（默认端口 `8080`，遇冲突自动动态选择）：
+
+- `GET /health`：服务健康检查，返回 `api_port`、`instance_role`、`mcp_enabled` 与进程 PID。在主窗口、且本次组队已连上队友时，还会额外返回 `companion` 块：队友的 `api_host`、`api_port`、`process_id`，以及本条路线的 `auto_play`。
+- `GET /state`：获取完整原始游戏状态 JSON。
+- `GET /actions/available`：获取当前所有合法动作清单与参数 Schema。
+- `GET /events/stream`：订阅游戏状态转换的 SSE 长连接流。
+- `POST /action`：执行具体游戏动作（例如 `play_card`、`choose_map_node`、`proceed` 等）。
+- `GET /data/{collection}`：导出打包的游戏元数据集合（`cards`、`relics`、`monsters`、`potions`、`events`、`powers`、`characters`）。
+- `POST /session/control`：启动 / 暂停本机角色的自动游玩（`{"running": true|false}`）。
+- `POST /teammate/control`：在**主窗口**上开始 / 暂停 AI 队友（`{"running": true|false}`）。仅 loopback、仅主窗口；这是外部 agent 受支持的控制入口（对应选项 C）。
+- `POST /companion/control` / `POST /companion/message`：控制 AI 队友实例 / 给队友发消息（仅本地双开）。这是队友实例自身的受控端点，由主进程带本次会话令牌调用；外部调用方改用 `POST /teammate/control`。
+- `POST /mcp`：可选 MCP（Streamable HTTP）。默认关闭，在悬浮窗「接入」页打开。
+
+### MCP 怎么选
+
+| 我的场景 | 用哪个入口 | 需要什么 | 如何确认连上 |
+| --- | --- | --- | --- |
+| 自己和 AI 一起玩 | 游戏内悬浮窗，不必开 MCP | 只装 Mod | 按 F8 / 点 AI，能打开「AI 队友」 |
+| Cursor / Claude / Codex 操作游戏 | **原生 MCP**：接入页打开开关 | 只装 Mod | 复制页面上的实际地址（端口可能不是 8080） |
+| stdio、layered/full、兼容旧客户端 | 可选 Python `mcp_server/` | Python + uv | 在发布包根目录运行 `scripts/test-mcp-tool-profile.ps1` |
+
+外部客户端步骤：F8 → **接入** → 勾选 **打开 MCP 服务** → 复制页面地址或 JSON。地址与 HTTP API 同一端口，只监听 `127.0.0.1`。不要写死 `8080` 或 `8765`。
+
+Python sidecar 不是玩家必装，也不再作为推荐入口。
+
+默认形态（把端口换成「接入」页上显示的那个）：
+   ```json
+   {
+     "mcpServers": {
+       "sts2-ai-agent": {
+         "type": "http",
+         "url": "http://127.0.0.1:8080/mcp"
+       }
+     }
+   }
+   ```
+内置 MCP 工具在内置自动游玩所用的工具面之上多一个 `health_check`：`get_game_state`、`get_available_actions`、`act`、`get_game_data_*`、`wait_until_actionable`。默认的 `guided` 档还提供 `decide`（一次调用给出状态、可用动作与场景指引）、`get_scene_guidance`、`get_raw_game_state`、`get_decision_log`、`get_run_summary` 与 `diff_state`。
+
+游戏内自动游玩已经按配套 skill 的合同在打。若用 **外部** Agent 经 MCP 操作游戏（Cursor / Claude / Codex，或可选的 Python sidecar），请同时加载 [`sts2-mcp-player`](./skills/sts2-mcp-player/SKILL.md)。只接工具、不加载 skill，也能点合法动作；要接近游戏内自动游玩的效果，需要这份配套 skill。
+
+---
+
+## 🧪 源码构建与自动化测试
+
+独立核心测试和 MCP 契约测试可**脱离游戏客户端运行**。Godot 界面、真实游戏动作、多人同步、存档与安装渠道仍需分别实机验证：
+
+GitHub 发布包只带 `scripts/` 下用于启动和检查 Python sidecar 的脚本；下面的构建、预检和实机命令需要完整源码仓库。
+
+### 编译 Mod
+
+> ⚠️ **注意**：编译前必须**先关闭游戏**，否则 DLL 会被进程锁定无法写入。
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File ".\scripts\build-mod.ps1" -Configuration Release
+
+# Linux / macOS
+./scripts/build-mod.sh --configuration Release
+```
+编译产物 `STS2AIAgent.dll` 与 `STS2AIAgent.pck` 会自动拷贝至游戏 `mods/` 目录。
+
+### 运行自动化测试
+
+- **C# 核心单元测试**：
+  ```powershell
+  dotnet run --project STS2AIAgent.Tests/STS2AIAgent.Tests.csproj
+  ```
+  涵盖会话预算守卫、自动恢复退避、战局边界拦截、离线双开隔离、网络端口自动后备、原生存档切换等。
+- **Python MCP 契约测试**：
+  ```powershell
+  cd mcp_server
+  uv run python -m unittest discover -s tests -v
+  ```
+- **一键全量发布前预检**：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File ".\scripts\preflight-release.ps1"
+  ```
+
+---
+
+## ❓ 常见问题排查 (FAQ)
+
+### Q1: 进入游戏后按 F8 没有任何反应？
+1. 工坊用户确认已「带 Mod 启动」。GitHub 用户确认 zip 的 `mod/` 里三个文件已放到游戏 `mods/`。不要同时留工坊和手动拷贝。
+2. 确认复制到的是 Steam 游戏实际的安装目录，而不是从 Git 克隆的项目源码目录。
+3. 观察游戏主界面右侧屏幕边缘是否有半透明的灰色 **AI** 标签，若有可直接用鼠标点击展开。
+
+### Q2: 自动游玩突然停住了，怎么恢复？
+1. 看「AI 队友」页的状态和下一步。配置错误不会无限重试；改完设置、测试通过后点「继续游玩」，不必重启整个游戏。
+2. Token 若显示「未知」，表示服务没返回 usage，不是消耗为 0。预算仍可用请求次数限制。
+3. 需要排查时点「导出诊断」。导出不含 API Key、授权头和会话令牌，默认也不含聊天正文。
+
+### Q3: 本地双开副窗口打不开或提示失败？
+1. 本地双开通过游戏内部的联机大厅进行对接。
+2. 启动器已自动配置 `--force-steam off` 与增量 `clientId`；部分杀毒软件可能会拦截子进程拉起，请加入信任列表。
+3. 若端口被占用，Mod 会自动寻找后续可用端口，请以悬浮窗显示的地址为准。
+
+---
+
+## 📁 仓库结构
+
+```text
+STS2-Agent/
+├── STS2AIAgent/          # C# 游戏内 Mod（Godot UI 悬浮窗、决策循环、预算守卫、HTTP 服务）
+├── STS2AIAgent.Tests/    # C# 核心单元测试（无游戏依赖）
+├── mcp_server/           # FastMCP Server 封装（Python）
+├── scripts/              # 构建、部署、启动与全量预检脚本
+├── skills/               # 面向 MCP 外部 Agent 的策略 Skill 规范
+├── docs/                 # 开发设计文档与 API 接口参考
+├── PRODUCT_PLAN_CURRENT.md # 官方当前状态与证据边界
+└── COOP_DELIVERY.md      # 历史联机交付证据索引
+```
+
+---
+
+## 开源协议
+
+本项目采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 协议开源。

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大肥鱼 · 直播控制</title>
+  <link rel="stylesheet" href="/shared/base.css">
+  <link rel="stylesheet" href="control.css">
+</head>
+<body>
+  <main class="app">
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">大肥鱼</span>
+        <span class="brand-sub">直播控制</span>
+      </div>
+      <div class="conn" id="conn" data-state="pending">
+        <span class="conn-dot" aria-hidden="true"></span>
+        <span id="connText">连接中</span>
+      </div>
+    </header>
+
+    <section class="hero" id="hero" data-live="false">
+      <div class="hero-copy">
+        <p class="hero-label" id="state">未开播</p>
+        <p class="hero-time" id="since" aria-live="polite">—</p>
+      </div>
+      <div class="hero-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    </section>
+
+    <section class="metrics" aria-label="运行状态">
+      <div class="metric">
+        <span class="metric-label">平台</span>
+        <span class="metric-value" id="platform">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">在线</span>
+        <span class="metric-value num" id="viewers">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">游戏</span>
+        <span class="metric-value" id="game">—</span>
+      </div>
+      <div class="metric">
+        <span class="metric-label">形象</span>
+        <span class="metric-value" id="avatar">—</span>
+      </div>
+    </section>
+
+    <section class="actions">
+      <button id="start" type="button" class="btn btn-primary">开播</button>
+      <button id="end" type="button" class="btn btn-quiet">下播</button>
+    </section>
+
+    <p class="note">开播/下播时程序会自动感知，按钮只在没收到信号时兜底。下播后她会先道别，再整理记忆、写日记、发动态。</p>
+
+    <section class="detail" aria-label="记录">
+      <div class="detail-row">
+        <span class="detail-label">上一篇日记</span>
+        <span class="detail-value" id="diary">—</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">动态</span>
+        <span class="detail-value" id="dynamic">—</span>
+      </div>
+    </section>
+
+    <details class="env" id="env">
+      <summary class="env-summary">
+        <span class="env-title">环境自检</span>
+        <span class="env-badge" id="envBadge" data-tone="idle">检查中…</span>
+      </summary>
+      <div class="env-body" id="envBody">
+        <p class="note">读取运行环境…</p>
+      </div>
+    </details>
+
+    <details class="env" id="mod">
+      <summary class="env-summary">
+        <span class="env-title">游戏 Mod</span>
+        <span class="env-badge" id="modBadge" data-tone="idle">读取中…</span>
+      </summary>
+      <div class="env-body">
+        <p class="mod-line" id="modDir">游戏目录：—</p>
+        <p class="mod-line" id="modVer">Mod 状态：—</p>
+        <div class="mod-actions">
+          <button id="modInstall" type="button" class="btn btn-small">安装 / 更新 Mod</button>
+        </div>
+        <p class="note" id="modHint">游戏运行中不能改，先完全退出游戏。</p>
+
+        <form class="mod-form" id="modForm">
+          <label class="mod-field">
+            <span>接口地址</span>
+            <input id="modBase" type="text" placeholder="https://api.deepseek.com/v1" autocomplete="off">
+          </label>
+          <label class="mod-field">
+            <span>API Key</span>
+            <input id="modKey" type="password" placeholder="留空则不修改" autocomplete="new-password">
+          </label>
+          <label class="mod-field">
+            <span>模型名</span>
+            <input id="modModel" type="text" placeholder="deepseek-flash" autocomplete="off">
+          </label>
+          <button type="submit" class="btn btn-small" id="modSave">保存配置</button>
+        </form>
+        <p class="note" id="modMsg" hidden></p>
+      </div>
+    </details>
+
+    <details class="test" id="test" hidden>
+      <summary class="test-summary">模拟弹幕 <span class="test-tag">测试模式</span></summary>
+      <div class="test-body">
+        <div class="field-row">
+          <input id="name" maxlength="24" placeholder="昵称" value="测试观众" aria-label="昵称">
+          <input id="text" maxlength="200" placeholder="说点什么，回车发送" aria-label="弹幕内容">
+        </div>
+        <div class="field-row">
+          <button id="say" type="button" class="btn btn-small">发弹幕</button>
+          <button id="enter" type="button" class="btn btn-small">进场</button>
+          <button id="gift" type="button" class="btn btn-small">送礼</button>
+        </div>
+        <p class="note">同一昵称算同一个人。她不会每条都回；点名「大肥鱼」或提问更容易被接。熟人要等下播整理后才会进 <code>熟人.md</code>。</p>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </div>
+    </details>
+
+    <footer class="foot">记忆在 <code>vtuber-host\memory\</code>，记事本就能改</footer>
+  </main>
+  <script type="module" src="control.js?v=1102h"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+# ===== 游戏本体（版权 + 体积）=====
+Slay the Spire 2/
+
+# ===== 工具链（手工装的 .NET SDK，695MB，和项目无关）=====
+.dotnet/
+.wv-data/
+.workbuddy-ai/
+.workbuddy/
+
+# ===== 虚拟环境 =====
+**/.venv/
+**/venv/
+**/.env
+**/node_modules/
+
+# ===== 大体积生成产物 =====
+# 动作帧序列（426MB，可由 raw_videos 重新跑 tools/normalize_actions.py 生成）
+assets/frames2/
+assets/frames/
+assets/_tmp/
+# 原始生成视频（49MB）
+assets/raw_videos/
+# dsh-pet 的参考动作库（53MB，来源是第三方 MIT 项目）
+assets/actions/
+assets/webm_pet/
+
+# 预览图和输出
+_preview/
+outputs/
+_backup/
+
+# 构建产物
+build-launcher/
+dist-launcher/
+*.spec.bak
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# ===== 打包 / 可执行 =====
+*.exe
+*.rar
+*.zip
+
+# ===== 日志与临时 =====
+*.log
+.tmp_*
+_tmp_*
+
+# ===== 编辑器 / 系统 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ===== 敏感信息 =====
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+
+# 子仓库历史备份
+**/.git.bak/
