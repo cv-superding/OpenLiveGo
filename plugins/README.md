@@ -17,9 +17,14 @@
   "type": "python",
   "entry": "plugin.py",
   "tags": ["互动"],
-  "homepage": "https://example.com"
+  "homepage": "https://example.com",
+  "repository": "https://github.com/you/your-plugin",
+  "license": "MIT",
+  "readmeFile": "README.md"
 }
 ```
+
+`repository` / `homepage` 会显示在插件详情里并可直接跳转浏览器；`readmeFile` 默认 `README.md`。
 
 `type`：
 
