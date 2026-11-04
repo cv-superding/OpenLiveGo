@@ -901,6 +901,12 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 bare = runtime_settings.normalize_obs({'preset': 'portrait'})
                 self.assertEqual(bare['game']['top'], 270)
                 self.assertEqual(bare['components']['avatar'], {'left': 0, 'top': 860, 'width': 540, 'height': 870})
+                auto = runtime_settings.auto_components(
+                    {'width': 1080, 'height': 1920},
+                    {'left': 24, 'top': 270, 'width': 1032, 'height': 581},
+                    {'left': 590, 'top': 870, 'width': 466, 'height': 750})
+                self.assertGreater(auto['music']['width'], 400)
+                self.assertLess(auto['status']['left'], 100)
                 self.assertIn('avatar', saved['obs']['components'])
                 self.assertGreater(saved['obs']['components']['avatar']['height'], 800)
                 cfg = load_config()
@@ -937,7 +943,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('BaseCY=1920', text)
 
     def test_media_request_supports_video_and_formats(self):
-        from host.media_trigger import pick_request
+        from host.media_trigger import MediaTrigger, pick_request
         video = pick_request('生成视频：鲸鱼娘', (720, 1280))
         self.assertEqual(video['kind'], 'video')
         self.assertEqual(video['prompt'], '鲸鱼娘')
@@ -951,6 +957,13 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(image['kind'], 'image')
         self.assertEqual(image['prompt'], '鲸鱼娘')
         self.assertEqual(pick_request('画质真好'), {})
+
+        trigger = MediaTrigger(None, None, None, default_video_size=(1080, 1920))
+        self.assertGreater(trigger._place({'kind': 'video', 'width': 720, 'height': 1280})['h'], 0.7)
+        self.assertLess(trigger._place({'kind': 'video', 'width': 1280, 'height': 720})['h'], 0.4)
+        self.assertEqual(trigger._place({'kind': 'image'})['w'], 0.26)
+        landscape_canvas = MediaTrigger(None, None, None, default_video_size=(1920, 1080))
+        self.assertGreater(landscape_canvas._place({'kind': 'video', 'width': 720, 'height': 1280})['h'], 0.7)
 
     async def test_media_api_passes_video_size(self):
         class FakeMedia:

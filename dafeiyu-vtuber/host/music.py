@@ -89,11 +89,26 @@ class MusicPlayer:
         self.hub = hub
         self.scheduler = scheduler
         self.enabled = bool(enabled)
-        self.volume = max(0.0, min(1.0, float(volume)))
-        self.max_queue = max(1, min(50, int(max_queue)))
-        self.user_gap = max(0.0, float(user_gap))
-        self.rescan_seconds = max(5.0, float(rescan_seconds))
-        self.max_track_seconds = max(30.0, float(max_track_seconds))
+        try:
+            self.volume = max(0.0, min(1.0, float(volume)))
+        except (TypeError, ValueError):
+            self.volume = 0.7
+        try:
+            self.max_queue = max(1, min(50, int(max_queue)))
+        except (TypeError, ValueError):
+            self.max_queue = 8
+        try:
+            self.user_gap = max(0.0, float(user_gap))
+        except (TypeError, ValueError):
+            self.user_gap = USER_GAP
+        try:
+            self.rescan_seconds = max(5.0, float(rescan_seconds))
+        except (TypeError, ValueError):
+            self.rescan_seconds = 20.0
+        try:
+            self.max_track_seconds = max(30.0, float(max_track_seconds))
+        except (TypeError, ValueError):
+            self.max_track_seconds = 900.0
         self.tracks: list[dict] = []
         self.queue: deque[dict] = deque()
         self.current: dict | None = None
@@ -218,6 +233,8 @@ class MusicPlayer:
 
     def add_manual(self, query: str, user: str = '控制台') -> dict:
         """控制台点歌：跳过单人冷却，但仍然遵守队列上限。"""
+        if not self.enabled:
+            return {'ok': False, 'message': '点歌台未启用'}
         query = (query or '').strip()[:MAX_QUERY]
         if not query:
             return {'ok': False, 'message': '先写歌名'}
@@ -269,6 +286,8 @@ class MusicPlayer:
         return {'previous': previous, 'current': self.current['title'] if self.current else ''}
 
     def play(self, track_id: str) -> dict:
+        if not self.enabled:
+            return {'ok': False, 'message': '点歌台未启用'}
         track = self._track(track_id)
         if not track:
             return {'ok': False, 'message': '曲库里没有这首歌'}
@@ -282,7 +301,13 @@ class MusicPlayer:
     def pause(self, paused=None) -> bool:
         if self.current is None:
             return False
+        was_paused = self.paused
         self.paused = not self.paused if paused is None else bool(paused)
+        if self.paused:
+            self._cancel_watchdog()
+        elif was_paused:
+            # 暂停期间不能按播放时长自动切歌；恢复时重新起计时。
+            self._arm_watchdog()
         self._broadcast_soon()
         return self.paused
 
@@ -313,11 +338,12 @@ class MusicPlayer:
             self._watchdog.cancel()
         self._watchdog = None
 
-    def _arm_watchdog(self, seconds=None):
+    def _arm_watchdog(self):
         self._cancel_watchdog()
-        if self.current is None:
+        if self.current is None or self.paused:
             return
-        limit = self.max_track_seconds if seconds is None else max(5.0, float(seconds) + 15.0)
+        duration = self.current.get('duration')
+        limit = max(5.0, float(duration) + 15.0) if duration else self.max_track_seconds
         track_id = self.current['id']
 
         async def watch():
@@ -339,7 +365,9 @@ class MusicPlayer:
         except (TypeError, ValueError):
             return
         if 1.0 <= seconds <= 3600.0:
-            self._arm_watchdog(seconds)
+            self.current['duration'] = seconds
+            if not self.paused:
+                self._arm_watchdog()
 
     async def ended(self, track_id: str) -> None:
         if not self.current or self.current['id'] != track_id:

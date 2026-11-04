@@ -296,8 +296,11 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         if music is None:
             raise web.HTTPNotFound()
         rel = unquote(request.match_info.get('name') or '')
-        folder = music.folder.resolve()
-        path = (folder / rel).resolve()
+        try:
+            folder = music.folder.resolve()
+            path = (folder / rel).resolve()
+        except (OSError, ValueError):
+            raise web.HTTPNotFound()
         content_type = {'.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav',
                         '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
                         '.opus': 'audio/ogg', '.webm': 'audio/webm'}.get(path.suffix.lower())
@@ -1083,6 +1086,8 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         hub.status['manual_chat'] = True
 
     async def shutdown(app):
+        if music is not None:
+            await music.close()
         await asyncio.gather(*(p.ws.close(code=1001, message=b'Host shutting down') for p in list(hub.peers.values())))
     app.on_shutdown.append(shutdown)
     return app

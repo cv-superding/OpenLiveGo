@@ -35,35 +35,48 @@ function readRect(source, fallback, canvas) {
 }
 
 function autoComponents(canvas, game, danmaku) {
-  const statusTop = MARGIN;
-  const status = {
-    left: danmaku.left,
-    top: statusTop,
-    width: danmaku.width,
-    height: Math.max(120, danmaku.top - statusTop - GAP),
-  };
-  // 游戏全屏预设时 game 底边已经到画布底部：字幕改为浮在画面底部，别跑到画布外。
-  const subtitleTop = Math.min(game.top + game.height + GAP + 4, canvas.height - 190);
-  const subtitle = {
-    left: game.left,
-    top: subtitleTop,
-    width: Math.max(480, game.width - AVATAR_ZONE),
-    height: Math.max(110, canvas.height - MARGIN - subtitleTop),
-  };
-  let avatar;
-  let music;
   if (canvas.width > canvas.height) {
-    const scale = canvas.width / 1920;
-    avatar = { left: 1390 * scale, top: 370 * scale, width: 600 * scale, height: 720 * scale };
-    music = { left: Math.max(0, canvas.width / 2 - 300), top: MARGIN, width: 600, height: 220 };
-  } else {
-    avatar = { left: canvas.width * 0.02, top: canvas.height * 0.43,
-      width: canvas.width * 0.56, height: canvas.height * 0.47 };
-    music = {
-      left: status.left + status.width + 24, top: MARGIN,
-      width: Math.max(1, canvas.width - (status.left + status.width + 48)), height: 220,
+    const statusTop = MARGIN;
+    const status = {
+      left: danmaku.left,
+      top: statusTop,
+      width: danmaku.width,
+      height: Math.max(120, danmaku.top - statusTop - GAP),
     };
+    // 游戏全屏预设时 game 底边已经到画布底部：字幕改为浮在画面底部，别跑到画布外。
+    const subtitleTop = Math.min(game.top + game.height + GAP + 4, canvas.height - 190);
+    const subtitle = {
+      left: game.left,
+      top: subtitleTop,
+      width: Math.max(480, game.width - AVATAR_ZONE),
+      height: Math.max(110, canvas.height - MARGIN - subtitleTop),
+    };
+    const scale = canvas.width / 1920;
+    const avatar = { left: 1390 * scale, top: 370 * scale, width: 600 * scale, height: 720 * scale };
+    const music = { left: Math.max(0, canvas.width / 2 - 300), top: MARGIN, width: 600, height: 220 };
+    return { status, subtitle, avatar, music };
   }
+
+  // 竖屏没有左右两栏：状态卡和点歌台放顶部，字幕贴底，形象占左下。
+  const statusHeight = Math.max(160, Math.min(240, Math.round(canvas.height * 0.115)));
+  const status = {
+    left: Math.round(canvas.width * 0.022), top: MARGIN,
+    width: Math.round(canvas.width * 0.48), height: statusHeight,
+  };
+  const subtitleHeight = Math.max(90, Math.round(canvas.height * 0.075));
+  const subtitle = {
+    left: MARGIN, top: canvas.height - 24 - subtitleHeight,
+    width: Math.max(1, canvas.width - 48), height: subtitleHeight,
+  };
+  const avatarHeight = Math.round(canvas.height * 0.453);
+  const avatar = {
+    left: 0, top: subtitle.top - 20 - avatarHeight,
+    width: Math.round(canvas.width * 0.5), height: avatarHeight,
+  };
+  const music = {
+    left: status.left + status.width + 24, top: MARGIN,
+    width: Math.max(1, canvas.width - status.left - status.width - 48), height: statusHeight,
+  };
   return { status, subtitle, avatar, music };
 }
 

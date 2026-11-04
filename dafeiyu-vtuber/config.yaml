@@ -7,6 +7,9 @@ overlay:
   # game 是游戏画面区域（舞台背景在这里挖洞，OBS 游戏采集放进去）。
   # 状态卡、字幕、形象、点歌台的位置在 components 里；启动器拖动预览后会写进
   # launcher_settings.json 并覆盖这里。改完重启主播程序。
+  canvas:
+    width: 1920
+    height: 1080
   game:
     left: 456
     top: 24

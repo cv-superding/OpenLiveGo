@@ -1907,6 +1907,7 @@ connect((packet) => {
     if (online) {
       everConnected = true;
       pollStatus();
+      if (state.currentView === 'media') loadMusic();
     } else if (everConnected) {
       // 断线时清掉旧的就绪/游戏状态，别让断开的页面还显示“游戏中、形象就位”。
       state.status = {

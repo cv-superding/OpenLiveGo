@@ -141,34 +141,41 @@ def _clean_rect(value, fallback, canvas: dict) -> dict:
 
 
 def auto_components(canvas: dict, game: dict, danmaku: dict) -> dict:
-    """没有显式保存组件坐标时，按旧版规则推算，保证老布局不会跳位。"""
+    """没有显式保存组件坐标时按画布方向推算；横屏保持旧规则，竖屏用两栏布局。"""
     width, height = canvas['width'], canvas['height']
-    status_top = 24
-    status = {
-        'left': danmaku['left'], 'top': status_top, 'width': danmaku['width'],
-        'height': max(120, danmaku['top'] - status_top - 18),
-    }
-    subtitle_top = min(game['top'] + game['height'] + 22, height - 190)
-    subtitle = {
-        'left': game['left'], 'top': subtitle_top,
-        'width': max(480, game['width'] - 400),
-        'height': max(110, height - 24 - subtitle_top),
-    }
     if width > height:
+        status_top = 24
+        status = {
+            'left': danmaku['left'], 'top': status_top, 'width': danmaku['width'],
+            'height': max(120, danmaku['top'] - status_top - 18),
+        }
+        subtitle_top = min(game['top'] + game['height'] + 22, height - 190)
+        subtitle = {
+            'left': game['left'], 'top': subtitle_top,
+            'width': max(480, game['width'] - 400),
+            'height': max(110, height - 24 - subtitle_top),
+        }
         scale = width / 1920
         avatar = {
             'left': round(1390 * scale), 'top': round(370 * scale),
             'width': round(600 * scale), 'height': round(720 * scale),
         }
         music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}
-    else:
-        avatar = {'left': round(width * 0.02), 'top': round(height * 0.43),
-                  'width': round(width * 0.56), 'height': round(height * 0.47)}
-        music = {'left': status['left'] + status['width'] + 24, 'top': 24,
-                 'width': max(1, width - (status['left'] + status['width'] + 48)),
-                 'height': 220}
-    return {'status': status, 'subtitle': subtitle, 'avatar': avatar,
-            'music': music}
+        return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}
+
+    status_height = max(160, min(240, round(height * 0.115)))
+    status = {'left': round(width * 0.022), 'top': 24,
+              'width': round(width * 0.48), 'height': status_height}
+    subtitle_height = max(90, round(height * 0.075))
+    subtitle = {'left': 24, 'top': height - 24 - subtitle_height,
+                'width': max(1, width - 48), 'height': subtitle_height}
+    avatar_height = round(height * 0.453)
+    avatar = {'left': 0, 'top': subtitle['top'] - 20 - avatar_height,
+              'width': round(width * 0.5), 'height': avatar_height}
+    music = {'left': status['left'] + status['width'] + 24, 'top': 24,
+             'width': max(1, width - status['left'] - status['width'] - 48),
+             'height': status_height}
+    return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}
 
 
 def normalize_obs(value) -> dict:

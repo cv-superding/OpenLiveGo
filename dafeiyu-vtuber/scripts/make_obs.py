@@ -126,14 +126,20 @@ def apply_runtime_obs(cfg):
     return cfg
 
 
+def canvas_size(value):
+    raw = value if isinstance(value, dict) else {}
+    try:
+        width = int(raw.get('width') or 1920)
+        height = int(raw.get('height') or 1080)
+    except (TypeError, ValueError):
+        width, height = 1920, 1080
+    return {'width': max(320, min(3840, width)), 'height': max(320, min(3840, height))}
+
+
 def collection(cfg):
     overlay = cfg['overlay']
     game, delay = overlay['game'], float(overlay.get('game_delay_seconds') or 0)
-    canvas = overlay.get('canvas') or {'width': 1920, 'height': 1080}
-    try:
-        canvas = {'width': int(canvas.get('width') or 1920), 'height': int(canvas.get('height') or 1080)}
-    except (AttributeError, TypeError, ValueError):
-        canvas = {'width': 1920, 'height': 1080}
+    canvas = canvas_size(overlay.get('canvas'))
     flags = overlay.get('sources') or {}
     def on(name):
         return bool(flags.get(name, True))
@@ -232,9 +238,10 @@ def main():
     cfg = yaml.safe_load((ROOT / 'config.yaml').read_text(encoding='utf-8'))
     cfg = apply_runtime_obs(cfg)
     scenes = obs_dir / 'basic' / 'scenes' / f'{NAME}.json'
+    scenes.parent.mkdir(parents=True, exist_ok=True)
     backup(scenes)
     scenes.write_text(json.dumps(collection(cfg), ensure_ascii=False, indent=1), encoding='utf-8')
-    canvas = cfg['overlay'].get('canvas') or {'width': 1920, 'height': 1080}
+    canvas = canvas_size(cfg['overlay'].get('canvas'))
     ini = profile(obs_dir, canvas)
     launcher(args.obs_exe, cfg['overlay'].get('game_delay_seconds'))
     print(f'场景集合：{scenes}\n配置文件：{ini}\n启动脚本：{ROOT / "obs.bat"}\n'

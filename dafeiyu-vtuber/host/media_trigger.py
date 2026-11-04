@@ -146,11 +146,29 @@ class MediaTrigger:
         asyncio.create_task(self._run(name, request))
         return True
 
-    def _place(self):
-        """视频按画布方向摆放：竖屏画布放在画面中上部，横屏按原来的右上角。"""
-        width, height = self.default_video_size
-        if height > width:
-            return {'x': 0.08, 'y': 0.18, 'w': 0.84, 'h': 0.42}
+    def _place(self, request=None):
+        """按画布方向和视频比例摆放，避免竖屏视频被塞进横屏框里裁掉。"""
+        request = request or {}
+        if request.get('kind') != 'video':
+            return {'x': 0.70, 'y': 0.14, 'w': 0.26, 'h': 0.30}
+        canvas_w, canvas_h = self.default_video_size
+        canvas_portrait = canvas_h > canvas_w
+        width = request.get('width') or canvas_w
+        height = request.get('height') or canvas_h
+        if width == height:
+            video_shape = 'square'
+        else:
+            video_shape = 'portrait' if height > width else 'landscape'
+        if canvas_portrait:
+            if video_shape == 'portrait':
+                return {'x': 0.10, 'y': 0.12, 'w': 0.80, 'h': 0.80}
+            if video_shape == 'square':
+                return {'x': 0.24, 'y': 0.24, 'w': 0.52, 'h': 0.30}
+            return {'x': 0.08, 'y': 0.30, 'w': 0.84, 'h': 0.27}
+        if video_shape == 'portrait':
+            return {'x': 0.37, 'y': 0.10, 'w': 0.26, 'h': 0.80}
+        if video_shape == 'square':
+            return {'x': 0.74, 'y': 0.12, 'w': 0.20, 'h': 0.36}
         return {'x': 0.70, 'y': 0.14, 'w': 0.26, 'h': 0.30}
 
     async def _run(self, name: str, request: dict):
@@ -179,7 +197,7 @@ class MediaTrigger:
                                  f'draw-fail:{prompt[:12]}', ttl=15)
             return
         await self.hub.broadcast('media_show', url=result['url'], mediaKind=kind,
-                                 ttl=30, **self._place())
+                                 ttl=30, **self._place(request))
         done = '一起看看。' if kind == 'video' else '看看像不像。'
         self.scheduler.offer(f'{name} 要的{noun}好了，{done}', 'chat', 35,
                              f'draw-done:{name}:{prompt[:12]}', ttl=25)

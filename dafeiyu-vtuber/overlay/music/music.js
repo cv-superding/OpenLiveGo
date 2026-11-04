@@ -43,6 +43,8 @@ function playCurrent(data) {
     player.load();
     currentId = '';
     currentUrl = '';
+    pendingPlay = false;
+    unlock.hidden = true;
     card.hidden = true;
     return;
   }
@@ -59,18 +61,25 @@ function playCurrent(data) {
     currentId = current.id;
     currentUrl = current.url;
     player.src = current.url;
-    pendingPlay = true;
-    player.play().then(() => {
-      pendingPlay = false;
+    pendingPlay = false;
+    if (data.paused) {
       unlock.hidden = true;
-    }).catch(() => {
-      // OBS 浏览器源通常允许自动播放；普通浏览器需要用户点一下。
-      pendingPlay = false;
-      unlock.hidden = false;
-    });
+    } else {
+      pendingPlay = true;
+      player.play().then(() => {
+        pendingPlay = false;
+        unlock.hidden = true;
+      }).catch(() => {
+        // OBS 浏览器源通常允许自动播放；普通浏览器需要用户点一下。
+        pendingPlay = false;
+        unlock.hidden = false;
+      });
+    }
   }
-  if (data.paused) player.pause();
-  else if (player.paused && !pendingPlay) {
+  if (data.paused) {
+    player.pause();
+    unlock.hidden = true;
+  } else if (player.paused && !pendingPlay) {
     player.play().then(() => { unlock.hidden = true; }).catch(() => { unlock.hidden = false; });
   }
 }
