@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import aiohttp
 from aiohttp import web
-from .config import ROOT, load_config, load_secrets, validate_secrets
+from .config import ROOT, ConfigError, load_config, load_secrets, validate_secrets
 from .media import MediaGen
 from .media_trigger import MediaTrigger
 from .music import MusicPlayer
@@ -337,6 +337,10 @@ def main():
         asyncio.run(run(args))
     except KeyboardInterrupt:
         pass
+    except ConfigError as exc:
+        # 配置错误的消息由我们自己生成，不含密钥，直接给用户看。
+        log.error('Host stopped: %s', exc)
+        raise SystemExit(1) from None
     except Exception as exc:
         # Keep keys out even if an upstream library attaches a URL/header to its exception.
         log.error('Host stopped (%s); check configuration and connectivity; no secret details logged', type(exc).__name__)

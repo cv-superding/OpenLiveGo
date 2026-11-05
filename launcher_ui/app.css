@@ -1879,6 +1879,42 @@ button.card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px
 .plugin-card.is-clickable:hover { box-shadow: var(--shadow-lift); border-color: #c3d7f3; }
 .plugin-card.is-clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
+/* ---------- 内置 .env 编辑器 ---------- */
+
+.env-editor { width: min(880px, 100%); }
+.env-editor-icon { font-size: 12px; font-weight: 800; letter-spacing: -.4px; }
+.env-editor-body { display: flex; flex-direction: column; gap: 10px; }
+.env-editor-tip { margin: 0; font-size: 12px; line-height: 1.65; color: var(--text-faint); }
+
+#envEditorText {
+  width: 100%;
+  min-height: 380px;
+  resize: vertical;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fbff;
+  color: var(--text);
+  font: 12.5px/1.75 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  tab-size: 2;
+}
+#envEditorText:focus {
+  outline: none;
+  border-color: var(--brand-hi);
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+#envEditorText:disabled { opacity: .6; }
+
+.env-editor-status { margin: 0; min-height: 18px; font-size: 11.5px; line-height: 1.5; color: var(--text-faint); }
+.env-editor-status[data-tone="ok"] { color: var(--ok); }
+.env-editor-status[data-tone="warn"] { color: var(--warn); }
+.env-editor-status[data-tone="bad"] { color: var(--bad); }
+
+@media (max-height: 760px) {
+  #envEditorText { min-height: 250px; }
+}
+
 @media (max-width: 600px) {
   .modal-backdrop { padding: 12px; }
   .plugin-detail { max-height: 92vh; }

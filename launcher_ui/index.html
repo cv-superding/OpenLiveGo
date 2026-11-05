@@ -607,6 +607,32 @@
       </footer>
     </section>
   </div>
+
+  <!-- 内置 .env 编辑器：保存到本机，不再弹记事本 -->
+  <div class="modal-backdrop" id="envEditor" hidden>
+    <section class="plugin-detail env-editor" role="dialog" aria-modal="true" aria-labelledby="envEditorTitle">
+      <header class="pd-head">
+        <div class="pd-icon env-editor-icon" aria-hidden="true">.env</div>
+        <div class="pd-head-copy">
+          <h2 id="envEditorTitle">编辑 .env</h2>
+          <p id="envEditorPath">密钥只保存在本机，不会上传</p>
+        </div>
+        <button class="pd-close" id="envEditorClose" type="button" aria-label="关闭">×</button>
+      </header>
+      <div class="pd-body env-editor-body">
+        <p class="env-editor-tip" id="envEditorHint">填写 DeepSeek Key 和直播间号后保存；修改会先备份为 .env.bak。</p>
+        <textarea id="envEditorText" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label=".env 内容"></textarea>
+        <p class="env-editor-status" id="envEditorStatus"></p>
+      </div>
+      <footer class="pd-foot">
+        <p>保存后下次启动生效；主播程序正在运行时需要重启。</p>
+        <div class="pd-actions">
+          <button class="btn btn-ghost" id="envEditorCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="envEditorSave" type="button">保存配置</button>
+        </div>
+      </footer>
+    </section>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>

@@ -141,6 +141,14 @@ def _active_host_port() -> int | None:
 
 
 HOST_PORT = _active_host_port() or _read_host_port()
+HOST_LOG = PROJECT / 'runtime' / 'host.log'
+
+
+def _tail_text(path: Path, limit: int = 6000) -> str:
+    try:
+        return path.read_bytes()[-limit:].decode('utf-8', 'replace')
+    except OSError:
+        return ''
 
 
 def local_open(url, timeout=5):
@@ -174,9 +182,9 @@ def obs_running() -> bool:
         return False
 
 
-def host_alive() -> bool:
+def host_alive(timeout: float = 2) -> bool:
     try:
-        with local_open(f'http://127.0.0.1:{HOST_PORT}/health', timeout=2) as r:
+        with local_open(f'http://127.0.0.1:{HOST_PORT}/health', timeout=timeout) as r:
             return r.status == 200
     except Exception:
         return False
@@ -300,6 +308,35 @@ class Api:
         except Exception:
             return '读取插件状态失败', False
 
+    def _read_env_values(self) -> dict:
+        try:
+            text = (PROJECT / '.env').read_text(encoding='utf-8')
+        except OSError:
+            return {}
+        values = {}
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            values[key.strip()] = value.strip()
+        return values
+
+    def _env_missing(self) -> list[str]:
+        values = self._read_env_values()
+        missing = []
+        if not values.get('DEEPSEEK_HOST_API_KEY'):
+            missing.append('DeepSeek Key')
+        provider = (values.get('TTS_PROVIDER') or 'elevenlabs').strip().lower()
+        if provider == 'elevenlabs':
+            if not values.get('ELEVENLABS_API_KEY'):
+                missing.append('ElevenLabs Key')
+            if not values.get('ELEVENLABS_VOICE_ID'):
+                missing.append('ElevenLabs 音色')
+        if not (values.get('DOUYIN_ROOM_ID') or values.get('BILI_ROOM_ID')):
+            missing.append('直播间号')
+        return missing
+
     def check(self) -> dict:
         items = {}
         try:
@@ -364,22 +401,7 @@ class Api:
             if not env_path.is_file():
                 items['config'] = {'ok': False, 'text': '缺少 .env'}
             else:
-                try:
-                    text = env_path.read_text(encoding='utf-8')
-                except OSError:
-                    text = ''
-                values = {}
-                for line in text.splitlines():
-                    line = line.strip()
-                    if not line or line.startswith('#') or '=' not in line:
-                        continue
-                    key, value = line.split('=', 1)
-                    values[key.strip()] = value.strip()
-                missing = []
-                if not values.get('DEEPSEEK_HOST_API_KEY'):
-                    missing.append('DeepSeek')
-                if not (values.get('DOUYIN_ROOM_ID') or values.get('BILI_ROOM_ID')):
-                    missing.append('直播间号')
+                missing = self._env_missing()
                 items['config'] = ({'ok': True, 'text': '密钥与直播间已配置'}
                                    if not missing else
                                    {'ok': False, 'text': '缺少：' + ' / '.join(missing)})
@@ -453,7 +475,7 @@ class Api:
             if host_alive():   # 旧端口还有进程：先重启，别起两个
                 return {'ok': False, 'message': f'端口已改为 {new_port}，先点「重启主播程序」'}
             HOST_PORT = new_port
-        if host_alive():
+        if host_alive(0.7):
             return {'ok': True, 'message': '主播程序已经在运行了'}
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -465,22 +487,50 @@ class Api:
         py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
         if not py.is_file():
             return {'ok': False, 'message': '虚拟环境不存在，先安装依赖或跑 bootstrap.bat'}
+        missing = self._env_missing()
+        if missing:
+            return {'ok': False, 'needsConfig': True,
+                    'message': '启动前先补全 .env：' + ' / '.join(missing)}
         try:
             env = dict(os.environ)
             # 代理模式（system / proxy / direct）来自运行设置；pip 和主播程序用同一套。
             launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
             env['PYTHONUTF8'] = '1'
-            flags = subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0
-            _state['host_proc'] = subprocess.Popen([str(py), '-m', 'host.app'], cwd=str(PROJECT),
-                                              env=env, creationflags=flags)
+            env['PYTHONUNBUFFERED'] = '1'
+            HOST_LOG.parent.mkdir(parents=True, exist_ok=True)
+            # 不再弹黑窗口：输出写进 runtime/host.log，启动失败时直接回传到界面。
+            with open(HOST_LOG, 'wb') as log_file:
+                _state['host_proc'] = subprocess.Popen(
+                    [str(py), '-m', 'host.app'], cwd=str(PROJECT), env=env,
+                    stdout=log_file, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         except Exception as exc:
             return {'ok': False, 'message': f'启动失败：{exc}'}
 
-        for _ in range(40):
-            if host_alive():
+        proc = _state['host_proc']
+        deadline = time.monotonic() + 20
+        checks = 0
+        while time.monotonic() < deadline:
+            if proc is not None and proc.poll() is not None:
+                _state['host_proc'] = None
+                return {'ok': False,
+                        'message': f'主播程序启动失败（退出码 {proc.returncode}）',
+                        'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
+            if checks % 4 == 0 and host_alive(0.3):
                 return {'ok': True, 'message': '主播程序已就绪，控制台会自动加载'}
-            time.sleep(0.5)
-        return {'ok': False, 'message': '等了 20 秒还没就绪，看弹出的控制台窗口里的报错'}
+            checks += 1
+            time.sleep(0.2)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        _state['host_proc'] = None
+        return {'ok': False, 'message': '20 秒内没有就绪，已结束这次启动；原因见下方日志',
+                'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
 
     def stop_host(self) -> dict:
         """先让主播程序自己优雅退出；失败再终止启动器拉起的那个进程。"""
@@ -682,8 +732,49 @@ class Api:
         result.update({'hostRunning': host_alive(), 'currentPort': HOST_PORT, 'obsRunning': obs_running()})
         return result
 
+    def get_env_text(self) -> dict:
+        """给内置编辑器读取 .env；不存在时从模板建一份。"""
+        env_path = PROJECT / '.env'
+        example = PROJECT / '.env.example'
+        try:
+            if not env_path.is_file() and example.is_file():
+                shutil.copy2(example, env_path)
+            text = env_path.read_text(encoding='utf-8') if env_path.is_file() else ''
+            return {'ok': True, 'text': text, 'path': str(env_path),
+                    'missing': self._env_missing(), 'hostRunning': host_alive(0.6)}
+        except Exception as exc:
+            return {'ok': False, 'message': f'读取 .env 失败：{exc}'}
+
+    def save_env_text(self, text: str) -> dict:
+        if not isinstance(text, str):
+            return {'ok': False, 'message': '内容格式不对'}
+        if len(text) > 200_000:
+            return {'ok': False, 'message': '.env 内容过长（上限 200 KB）'}
+        env_path = PROJECT / '.env'
+        tmp_path = env_path.with_name('.env.tmp')
+        try:
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            if env_path.is_file():
+                shutil.copy2(env_path, env_path.with_name('.env.bak'))
+            tmp_path.write_text(text, encoding='utf-8')
+            os.replace(tmp_path, env_path)
+            missing = self._env_missing()
+            message = ('已保存 .env，可以启动直播了' if not missing
+                       else '已保存 .env；还缺：' + ' / '.join(missing))
+            running = host_alive(0.6)
+            if running:
+                message += '；正在运行的主播程序需要重启才会生效'
+            return {'ok': True, 'message': message, 'missing': missing,
+                    'hostRunning': running, 'path': str(env_path)}
+        except Exception as exc:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {'ok': False, 'message': f'保存 .env 失败：{exc}'}
+
     def edit_env(self) -> dict:
-        """打开 .env；不存在时先从模板复制一份，避免用户对着空白文件猜字段。"""
+        """保留外部编辑入口；启动器界面默认使用内置编辑器。"""
         env_path = PROJECT / '.env'
         example = PROJECT / '.env.example'
         try:

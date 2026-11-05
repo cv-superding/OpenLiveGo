@@ -6,6 +6,10 @@ from dotenv import dotenv_values
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class ConfigError(ValueError):
+    """可修复的配置问题；消息不含密钥，可以安全写进启动日志。"""
+
+
 def load_config(path=None):
     base = yaml.safe_load((ROOT / 'config.yaml').read_text(encoding='utf-8'))
     if path and Path(path).resolve() != ROOT / 'config.yaml':
@@ -35,15 +39,15 @@ def load_config(path=None):
     except (ImportError, OSError, ValueError, TypeError):
         pass
     if base['server']['host'] not in ('127.0.0.1', 'localhost', '::1'):
-        raise ValueError('Server must bind to loopback; public binding is not supported')
+        raise ConfigError('Server must bind to loopback; public binding is not supported')
     if not 1024 <= int(base['server']['port']) <= 65535:
-        raise ValueError('Invalid server port')
+        raise ConfigError('Invalid server port')
     platform = (base.get('platform') or 'bilibili').strip().lower()
     if platform not in ('bilibili', 'douyin'):
-        raise ValueError('platform must be bilibili or douyin')
+        raise ConfigError('platform must be bilibili or douyin')
     base['platform'] = platform
     if not isinstance(base.get(platform), dict):
-        raise ValueError(f'Missing config section for platform: {platform}')
+        raise ConfigError(f'Missing config section for platform: {platform}')
     for section, keys in {
         'brain': ['max_tokens', 'max_text_chars', 'requests_per_minute', 'requests_per_hour',
                   'chat_replies_per_minute', 'min_gap_seconds', 'idle_seconds', 'chat_batch_seconds',
@@ -52,15 +56,15 @@ def load_config(path=None):
         'game': ['snapshot_seconds', 'reconnect_seconds', 'decision_cooldown_seconds', 'topic_ttl_seconds'],
     }.items():
         if any(float(base[section][k]) <= 0 for k in keys):
-            raise ValueError(f'Positive settings required in {section}')
+            raise ConfigError(f'Positive settings required in {section}')
     if base['diary']['dynamic'] not in ('auto', 'draft', 'off') or not 0 < int(base['diary']['max_tokens']) <= 3000:
-        raise ValueError('diary.dynamic must be auto/draft/off; diary.max_tokens <= 3000')
+        raise ConfigError('diary.dynamic must be auto/draft/off; diary.max_tokens <= 3000')
     if base['brain']['max_text_chars'] > 300 or base['brain']['max_tokens'] > 500:
-        raise ValueError('Safety/cost cap: max_text_chars <=300, max_tokens <=500')
+        raise ConfigError('Safety/cost cap: max_text_chars <=300, max_tokens <=500')
     if not isinstance(base['brain'].get('viewer_memory_live', True), bool):
-        raise ValueError('brain.viewer_memory_live must be true/false')
+        raise ConfigError('brain.viewer_memory_live must be true/false')
     if not 1 <= int(base['brain'].get('viewer_memory_max_tokens', 320)) <= 500:
-        raise ValueError('brain.viewer_memory_max_tokens must be between 1 and 500')
+        raise ConfigError('brain.viewer_memory_max_tokens must be between 1 and 500')
     return base
 
 
@@ -72,25 +76,25 @@ def load_secrets():
 def validate_secrets(secrets, offline=False):
     game = urlparse(secrets.get('STS2_AGENT_URL') or 'http://127.0.0.1:8080')
     if game.scheme != 'http' or game.hostname not in ('127.0.0.1', 'localhost', '::1') or game.username:
-        raise ValueError('STS2_AGENT_URL must be a local HTTP URL')
+        raise ConfigError('STS2_AGENT_URL must be a local HTTP URL')
     if not offline:
         provider = (secrets.get('TTS_PROVIDER') or 'elevenlabs').strip().lower()
         if provider not in ('elevenlabs', 'edge'):
-            raise ValueError('TTS_PROVIDER must be elevenlabs or edge')
+            raise ConfigError('TTS_PROVIDER must be elevenlabs or edge')
         # edge 走微软 Edge 朗读接口，不需要任何 key；elevenlabs 才校验它自己那两个。
         required = ['DEEPSEEK_HOST_API_KEY']
         if provider == 'elevenlabs':
             required += ['ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID']
         missing = [k for k in required if not secrets.get(k)]
         if missing:
-            raise ValueError('Missing .env variable(s): ' + ', '.join(missing))
+            raise ConfigError('Missing .env variable(s): ' + ', '.join(missing))
         ds = urlparse(secrets.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com')
         local_llm = (ds.hostname or '').lower() in ('127.0.0.1', 'localhost', '::1')
         if ds.username or ds.password:
-            raise ValueError('DEEPSEEK_BASE_URL must not embed credentials')
+            raise ConfigError('DEEPSEEK_BASE_URL must not embed credentials')
         # 本机网关（Ollama / LM Studio / magpie 之类）走明文 HTTP 是正常用法；
         # 公网必须 HTTPS，否则 key 会在链路上裸奔。
         if not (ds.scheme == 'https' or (ds.scheme == 'http' and local_llm)):
-            raise ValueError('DEEPSEEK_BASE_URL must be HTTPS (plain HTTP only for localhost)')
+            raise ConfigError('DEEPSEEK_BASE_URL must be HTTPS (plain HTTP only for localhost)')
         if not (secrets.get('DEEPSEEK_HOST_MODEL') or 'deepseek-chat').strip():
-            raise ValueError('DEEPSEEK_HOST_MODEL must not be empty')
+            raise ConfigError('DEEPSEEK_HOST_MODEL must not be empty')

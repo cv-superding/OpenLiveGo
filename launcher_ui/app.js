@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 let state = { hostAlive: false, primary: 'start' };
 let api = null;
 let toolBusy = false;
+let envEditorBusy = false;
+let envEditorSeq = 0;
 
 /* ---------- 渲染 ---------- */
 
@@ -1006,6 +1008,14 @@ async function onPrimary() {
   await startHostFromEnv();
 }
 
+function appendHostDetail(detail) {
+  const lines = String(detail || '').split(/\r?\n/).map((line) => line.trim())
+    .filter(Boolean).slice(-8);
+  for (const line of lines) {
+    appendLog(line.length > 240 ? `${line.slice(0, 240)}…` : line, 'bad');
+  }
+}
+
 async function startHostFromEnv() {
   if (!api || toolBusy) return;
   toolBusy = true;
@@ -1013,12 +1023,16 @@ async function startHostFromEnv() {
   const button = $('btnPrimary');
   const label = button.textContent;
   button.textContent = '启动中…';
+  let result = null;
   try {
-    const r = await api.start_host();
-    appendLog(r.message || '', r.ok ? 'ok' : 'bad');
-    if (r.ok) {
+    result = await api.start_host();
+    appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
+    if (result && result.ok) {
       avatarLoaded = false;
       loadAvatarPacks();
+    } else if (result) {
+      if (result.detail) appendHostDetail(result.detail);
+      if (result.needsConfig) openEnvEditor(result.message || '启动前先补全 .env');
     }
   } catch (err) {
     appendLog(`启动失败：${err}`, 'bad');
@@ -1027,7 +1041,7 @@ async function startHostFromEnv() {
     toolBusy = false;
     setToolBusy(false);
   }
-  setTimeout(refresh, 2600);
+  setTimeout(refresh, result && result.ok ? 2600 : 500);
 }
 
 function scrollToEnvNetwork() {
@@ -1050,7 +1064,7 @@ function handleEnvCard(key) {
   if (key === 'python') refresh();
   else if (key === 'packages') installDependencies();
   else if (key === 'plugin') switchTab('plugins');
-  else if (key === 'config') editEnvFile();
+  else if (key === 'config') openEnvEditor();
   else if (key === 'host') {
     if (state.hostAlive) switchTab('console');
     else startHostFromEnv();
@@ -1689,9 +1703,9 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnSetupAll', 'setupWithGame', 'btnPrimary', 'btnInstallDeps', 'btnMakeObs',
-                    'btnOpenObs', 'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork', 'btnTestNetwork',
-                    'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
+  for (const id of ['btnSetupAll', 'setupWithGame', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
+                    'btnMakeObs', 'btnOpenObs', 'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork',
+                    'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
     const button = $(id);
     if (button) button.disabled = busy;
   }
@@ -1799,13 +1813,83 @@ async function setupAll() {
   }
 }
 
-async function editEnvFile() {
+function envMissingText(missing) {
+  return missing && missing.length ? '还缺：' + missing.join(' / ') : '配置看起来已经齐全';
+}
+
+function setEnvEditorStatus(text, tone) {
+  const node = $('envEditorStatus');
+  if (!node) return;
+  node.textContent = text || '';
+  if (tone) node.dataset.tone = tone;
+  else delete node.dataset.tone;
+}
+
+function closeEnvEditor() {
+  envEditorSeq += 1;
+  const modal = $('envEditor');
+  if (modal) modal.hidden = true;
+}
+
+async function openEnvEditor(notice = '') {
   if (!api) return;
+  const modal = $('envEditor');
+  const textarea = $('envEditorText');
+  if (!modal || !textarea) return;
+  const seq = ++envEditorSeq;
+  modal.hidden = false;
+  $('envEditorHint').textContent = notice
+    || '填写 DeepSeek Key 和直播间号后保存；修改会先备份为 .env.bak。';
+  textarea.value = '';
+  textarea.disabled = true;
+  $('envEditorSave').disabled = true;
+  setEnvEditorStatus('正在读取 .env…', '');
   try {
-    const result = await api.edit_env();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+    const data = await api.get_env_text();
+    if (seq !== envEditorSeq) return;
+    if (!data || !data.ok) throw new Error((data && data.message) || '读取失败');
+    textarea.value = data.text || '';
+    if (data.path) $('envEditorPath').textContent = data.path;
+    setEnvEditorStatus(envMissingText(data.missing),
+      data.missing && data.missing.length ? 'warn' : 'ok');
   } catch (err) {
-    appendLog(`打开 .env 失败：${err}`, 'bad');
+    if (seq === envEditorSeq) setEnvEditorStatus(`读取失败：${err}`, 'bad');
+  } finally {
+    if (seq === envEditorSeq) {
+      textarea.disabled = false;
+      $('envEditorSave').disabled = false;
+      textarea.focus();
+    }
+  }
+}
+
+async function saveEnvEditor() {
+  if (!api || envEditorBusy) return;
+  envEditorBusy = true;
+  const button = $('envEditorSave');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '保存中…';
+  try {
+    const result = await api.save_env_text($('envEditorText').value);
+    if (!result || !result.ok) {
+      const message = (result && result.message) || '保存失败';
+      setEnvEditorStatus(message, 'bad');
+      appendLog(message, 'bad');
+      return;
+    }
+    appendLog(result.message || '已保存 .env', 'ok');
+    setEnvEditorStatus(result.message || '已保存 .env',
+      result.missing && result.missing.length ? 'warn' : 'ok');
+    if (!(result.missing && result.missing.length)) closeEnvEditor();
+    refresh();
+  } catch (err) {
+    setEnvEditorStatus(`保存失败：${err}`, 'bad');
+    appendLog(`保存 .env 失败：${err}`, 'bad');
+  } finally {
+    envEditorBusy = false;
+    button.disabled = false;
+    button.textContent = label;
   }
 }
 
@@ -2890,8 +2974,22 @@ function bind() {
   $('pluginDetail').addEventListener('click', (event) => {
     if (event.target === $('pluginDetail')) closePluginDetail();
   });
+  $('envEditorClose').addEventListener('click', closeEnvEditor);
+  $('envEditorCancel').addEventListener('click', closeEnvEditor);
+  $('envEditorSave').addEventListener('click', saveEnvEditor);
+  $('envEditor').addEventListener('click', (event) => {
+    if (event.target === $('envEditor')) closeEnvEditor();
+  });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && pluginDetailId) closePluginDetail();
+    if (event.key === 'Escape') {
+      if (pluginDetailId) closePluginDetail();
+      if (!$('envEditor').hidden) closeEnvEditor();
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
+        && !$('envEditor').hidden) {
+      event.preventDefault();
+      saveEnvEditor();
+    }
   });
   document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => {
     radio.addEventListener('change', () => {
@@ -2918,7 +3016,7 @@ function bind() {
   $('btnMakeObs').addEventListener('click', makeObsScene);
   $('btnOpenObs').addEventListener('click', openObs);
   $('btnLoginBili').addEventListener('click', loginBilibili);
-  $('btnEditEnv').addEventListener('click', editEnvFile);
+  $('btnEditEnv').addEventListener('click', () => openEnvEditor());
   $('btnRestartHost').addEventListener('click', restartHostAction);
   $('btnStopHost').addEventListener('click', stopHostAction);
   $('btnReloadAvatars').addEventListener('click', () => {
