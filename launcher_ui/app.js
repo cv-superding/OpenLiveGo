@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 
-let state = { modOk: false, hostAlive: false, primary: 'install' };
+let state = { hostAlive: false, primary: 'start' };
 let api = null;
 let toolBusy = false;
 
@@ -97,7 +97,7 @@ function hideProgress(delay = 0) {
 
 function setBusy(busy) {
   $('btnRefresh').disabled = busy;
-  if (busy) $('btnPrimary').disabled = true;
+  $('btnPrimary').disabled = busy;
 }
 
 function renderCheck(d) {
@@ -107,21 +107,10 @@ function renderCheck(d) {
     setBusy(false);
     return;
   }
-  for (const key of ['python', 'packages', 'plugin', 'config', 'game', 'mod', 'host']) {
+  for (const key of ['python', 'packages', 'plugin', 'config', 'host']) {
     const item = d.items[key];
     if (item) setRow(key, item.ok ? 'ok' : 'bad', item.text);
   }
-  // 游戏/Mod 是 game-sts2 插件提供的工具；没启用插件时整块隐藏，避免误导。
-  for (const key of ['game', 'mod']) {
-    const card = document.querySelector(`.card[data-key="${key}"]`);
-    if (card) card.hidden = !d.items[key];
-  }
-  const gamePath = document.querySelector('.path[data-kind="game"]');
-  if (gamePath) gamePath.hidden = !d.items.game;
-
-  // 环境页不再展示 STS2 专用卡片；Mod 工具在控制台的游戏页里。
-  state.modOk = document.querySelector('.card[data-key="mod"]')
-    ? Boolean(d.items.mod?.ok) : true;
   state.hostAlive = Boolean(d.items.host?.ok);
   const envReady = Boolean(d.items.python?.ok && d.items.packages?.ok
     && (!d.items.config || d.items.config.ok));
@@ -148,19 +137,11 @@ function renderCheck(d) {
     depsButton.textContent = packages && packages.ok ? '重装依赖' : '安装 / 修复依赖';
   }
 
-  if (state.modOk && state.hostAlive) {
-    state.primary = 'idle';
-    $('btnPrimary').textContent = '一切就绪';
-    $('btnPrimary').disabled = true;
-  } else if (!state.modOk) {
-    state.primary = 'install';
-    $('btnPrimary').textContent = '安装 / 更新 Mod';
-    $('btnPrimary').disabled = false;
-  } else {
-    state.primary = 'start';
-    $('btnPrimary').textContent = '启动直播';
-    $('btnPrimary').disabled = false;
-  }
+  state.primary = state.hostAlive ? 'running' : 'start';
+  $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : '启动直播';
+  $('btnPrimary').disabled = false;
+  const hostCard = document.querySelector('.card[data-key="host"]');
+  if (hostCard) hostCard.title = state.hostAlive ? '打开控制台' : '启动主播程序';
 
   setStatus(state.hostAlive ? 'ok' : 'idle', state.hostAlive ? '主播程序运行中' : '未启动');
   setBusy(false);
@@ -1004,7 +985,7 @@ function switchTab(name) {
 /* ---------- 动作 ---------- */
 
 async function refresh() {
-  if (!api) return;
+  if (!api || toolBusy) return;
   setBusy(true);
   setStatus('idle', '检查中');
   try {
@@ -1017,34 +998,62 @@ async function refresh() {
 }
 
 async function onPrimary() {
-  if (!api || state.primary === 'idle') return;
-  setBusy(true);
-  if (state.primary === 'install') {
-    $('btnPrimary').textContent = '安装中…';
-    setProgress(4, '准备中…');
-    try {
-      const r = await api.install();
-      setProgress(r.ok ? 100 : 0, r.message || '');
-      appendLog(r.message || '', r.ok ? 'ok' : 'bad');
-      if (r.ok) hideProgress(1400);
-    } catch (err) {
-      appendLog(`安装失败：${err}`, 'bad');
-      hideProgress(0);
+  if (!api) return;
+  if (state.primary === 'running') {
+    switchTab('console');
+    return;
+  }
+  await startHostFromEnv();
+}
+
+async function startHostFromEnv() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnPrimary');
+  const label = button.textContent;
+  button.textContent = '启动中…';
+  try {
+    const r = await api.start_host();
+    appendLog(r.message || '', r.ok ? 'ok' : 'bad');
+    if (r.ok) {
+      avatarLoaded = false;
+      loadAvatarPacks();
     }
-    setTimeout(refresh, 600);
-  } else if (state.primary === 'start') {
-    $('btnPrimary').textContent = '启动中…';
-    try {
-      const r = await api.start_host();
-      appendLog(r.message || '', r.ok ? 'ok' : 'bad');
-      if (r.ok) {
-        avatarLoaded = false;
-        loadAvatarPacks();
-      }
-    } catch (err) {
-      appendLog(`启动失败：${err}`, 'bad');
-    }
-    setTimeout(refresh, 2600);
+  } catch (err) {
+    appendLog(`启动失败：${err}`, 'bad');
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+  setTimeout(refresh, 2600);
+}
+
+function scrollToEnvNetwork() {
+  const panel = $('panel-env');
+  const target = $('envNetwork');
+  if (!panel || !target) return;
+  const top = panel.scrollTop
+    + target.getBoundingClientRect().top
+    - panel.getBoundingClientRect().top
+    - 18;
+  panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  target.classList.remove('is-flash');
+  void target.offsetWidth;
+  target.classList.add('is-flash');
+  setTimeout(() => target.classList.remove('is-flash'), 1400);
+}
+
+function handleEnvCard(key) {
+  if (!api || toolBusy) return;
+  if (key === 'python') refresh();
+  else if (key === 'packages') installDependencies();
+  else if (key === 'plugin') switchTab('plugins');
+  else if (key === 'config') editEnvFile();
+  else if (key === 'host') {
+    if (state.hostAlive) switchTab('console');
+    else startHostFromEnv();
   }
 }
 
@@ -1680,8 +1689,8 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnSetupAll', 'setupWithGame', 'btnInstallDeps', 'btnMakeObs', 'btnOpenObs',
-                    'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork', 'btnTestNetwork',
+  for (const id of ['btnSetupAll', 'setupWithGame', 'btnPrimary', 'btnInstallDeps', 'btnMakeObs',
+                    'btnOpenObs', 'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork', 'btnTestNetwork',
                     'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
     const button = $(id);
     if (button) button.disabled = busy;
@@ -2835,6 +2844,10 @@ function bind() {
   });
   $('btnPrimary').addEventListener('click', onPrimary);
   $('btnRefresh').addEventListener('click', refresh);
+  document.querySelectorAll('#list .card[data-key]').forEach((card) => {
+    card.addEventListener('click', () => handleEnvCard(card.dataset.key));
+  });
+  $('btnNetworkJump').addEventListener('click', scrollToEnvNetwork);
   $('btnBack').addEventListener('click', () => switchTab('env'));
   $('btnLive').addEventListener('click', toggleLive);
   $('btnOpenControl').addEventListener('click', async () => {

@@ -88,93 +88,12 @@
           <p class="progress-text" id="progressText"></p>
         </div>
 
-        <div class="cards" id="list">
-          <div class="card" data-key="python">
-            <span class="card-dot"></span>
-            <span class="card-name">Python 环境</span>
-            <span class="card-value">—</span>
-          </div>
-          <div class="card" data-key="packages">
-            <span class="card-dot"></span>
-            <span class="card-name">依赖包</span>
-            <span class="card-value">—</span>
-          </div>
-          <div class="card" data-key="plugin">
-            <span class="card-dot"></span>
-            <span class="card-name">扩展插件</span>
-            <span class="card-value">—</span>
-          </div>
-          <div class="card" data-key="config">
-            <span class="card-dot"></span>
-            <span class="card-name">密钥配置</span>
-            <span class="card-value">—</span>
-          </div>
-          <div class="card" data-key="host">
-            <span class="card-dot"></span>
-            <span class="card-name">主播程序</span>
-            <span class="card-value">—</span>
-          </div>
-        </div>
-
-        <h2 class="block-title">外部程序</h2>
-        <div class="paths" id="pathList">
-          <div class="path" data-kind="obs">
-            <span class="card-dot"></span>
-            <div class="path-body">
-              <span class="path-name">OBS Studio</span>
-              <span class="path-value" data-role="path">检测中…</span>
-            </div>
-            <button class="ghost-btn" type="button" data-kind="obs">选择</button>
-          </div>
-          <div class="path" data-kind="companion">
-            <span class="card-dot"></span>
-            <div class="path-body">
-              <span class="path-name">抖音直播伴侣</span>
-              <span class="path-value" data-role="path">检测中…</span>
-            </div>
-            <button class="ghost-btn" type="button" data-kind="companion">选择</button>
-          </div>
-        </div>
-
-        <h2 class="block-title">安装与网络</h2>
-        <div class="set-group">
-          <div class="set-head">
-            <h3>网络与端口</h3>
-            <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
-          </div>
-          <div class="set-fields">
-            <label class="set-field"><span>代理模式</span>
-              <select id="netMode">
-                <option value="system">跟随系统代理</option>
-                <option value="proxy">手动代理</option>
-                <option value="direct">直连</option>
-              </select>
-            </label>
-            <label class="set-field"><span>代理地址</span>
-              <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
-            </label>
-            <label class="set-field"><span>代理端口</span>
-              <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
-            </label>
-            <label class="set-field"><span>服务端口</span>
-              <input id="serverPort" type="number" min="1024" max="65535" value="8765">
-            </label>
-          </div>
-          <div class="set-actions">
-            <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
-            <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
-            <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
-            <span class="save-hint" id="netHint"></span>
-          </div>
-        </div>
-
-        <div class="actions">
-          <button class="btn btn-primary" id="btnPrimary" type="button">安装 / 更新 Mod</button>
+        <div class="env-quick" aria-label="环境快捷操作">
+          <button class="btn btn-primary" id="btnPrimary" type="button">启动直播</button>
           <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
-        </div>
-
-        <div class="actions">
+          <span class="env-quick-sep" aria-hidden="true"></span>
           <button class="btn btn-ghost" id="btnInstallDeps" type="button">安装 / 修复依赖</button>
+          <button class="btn btn-ghost" id="btnNetworkJump" type="button">网络与端口 <span class="jump-arrow" aria-hidden="true">↓</span></button>
           <button class="btn btn-ghost" id="btnMakeObs" type="button">生成 OBS 场景</button>
           <button class="btn btn-ghost" id="btnOpenObs" type="button">打开 OBS</button>
           <button class="btn btn-ghost" id="btnLoginBili" type="button">B站扫码登录</button>
@@ -182,8 +101,98 @@
         </div>
         <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；B站扫码登录会打开一个新控制台窗口。</p>
 
-        <h2 class="block-title">日志</h2>
-        <div class="log" id="log" aria-live="polite"></div>
+        <div class="env-cards-head">
+          <h2 class="block-title">运行状态</h2>
+          <span class="env-cards-tip">点一下卡片就能处理对应项</span>
+        </div>
+        <div class="cards" id="list">
+          <button class="card" type="button" data-key="python" title="重新检查运行环境">
+            <span class="card-dot"></span>
+            <span class="card-name">Python 环境</span>
+            <span class="card-value">—</span>
+          </button>
+          <button class="card" type="button" data-key="packages" title="安装或修复 Python 依赖">
+            <span class="card-dot"></span>
+            <span class="card-name">依赖包</span>
+            <span class="card-value">—</span>
+          </button>
+          <button class="card" type="button" data-key="plugin" title="打开插件市场">
+            <span class="card-dot"></span>
+            <span class="card-name">扩展插件</span>
+            <span class="card-value">—</span>
+          </button>
+          <button class="card" type="button" data-key="config" title="编辑 .env 密钥配置">
+            <span class="card-dot"></span>
+            <span class="card-name">密钥配置</span>
+            <span class="card-value">—</span>
+          </button>
+          <button class="card" type="button" data-key="host" title="启动主播程序">
+            <span class="card-dot"></span>
+            <span class="card-name">主播程序</span>
+            <span class="card-value">—</span>
+          </button>
+        </div>
+
+        <div class="env-lower">
+          <div class="env-lower-main">
+            <h2 class="block-title">外部程序</h2>
+            <div class="paths" id="pathList">
+              <div class="path" data-kind="obs">
+                <span class="card-dot"></span>
+                <div class="path-body">
+                  <span class="path-name">OBS Studio</span>
+                  <span class="path-value" data-role="path">检测中…</span>
+                </div>
+                <button class="ghost-btn" type="button" data-kind="obs">选择</button>
+              </div>
+              <div class="path" data-kind="companion">
+                <span class="card-dot"></span>
+                <div class="path-body">
+                  <span class="path-name">抖音直播伴侣</span>
+                  <span class="path-value" data-role="path">检测中…</span>
+                </div>
+                <button class="ghost-btn" type="button" data-kind="companion">选择</button>
+              </div>
+            </div>
+
+            <h2 class="block-title" id="envNetworkTitle">安装与网络</h2>
+            <div class="set-group" id="envNetwork" tabindex="-1">
+              <div class="set-head">
+                <h3>网络与端口</h3>
+                <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
+              </div>
+              <div class="set-fields">
+                <label class="set-field"><span>代理模式</span>
+                  <select id="netMode">
+                    <option value="system">跟随系统代理</option>
+                    <option value="proxy">手动代理</option>
+                    <option value="direct">直连</option>
+                  </select>
+                </label>
+                <label class="set-field"><span>代理地址</span>
+                  <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
+                </label>
+                <label class="set-field"><span>代理端口</span>
+                  <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
+                </label>
+                <label class="set-field"><span>服务端口</span>
+                  <input id="serverPort" type="number" min="1024" max="65535" value="8765">
+                </label>
+              </div>
+              <div class="set-actions">
+                <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
+                <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
+                <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
+                <span class="save-hint" id="netHint"></span>
+              </div>
+            </div>
+          </div>
+
+          <aside class="env-side">
+            <h2 class="block-title">运行日志</h2>
+            <div class="log" id="log" aria-live="polite"></div>
+          </aside>
+        </div>
       </section>
 
       <!-- 控制台 -->
