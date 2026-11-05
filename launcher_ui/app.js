@@ -1849,6 +1849,8 @@ async function openEnvEditor(notice = '') {
     if (seq !== envEditorSeq) return;
     if (!data || !data.ok) throw new Error((data && data.message) || '读取失败');
     textarea.value = data.text || '';
+    textarea.scrollTop = 0;
+    textarea.setSelectionRange(0, 0);
     if (data.path) $('envEditorPath').textContent = data.path;
     setEnvEditorStatus(envMissingText(data.missing),
       data.missing && data.missing.length ? 'warn' : 'ok');
