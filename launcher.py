@@ -337,6 +337,15 @@ class Api:
             missing.append('直播间号')
         return missing
 
+    def _env_flags(self) -> dict:
+        values = self._read_env_values()
+        return {
+            'hasDeepseek': bool(values.get('DEEPSEEK_HOST_API_KEY')),
+            'hasDouyinRoom': bool(values.get('DOUYIN_ROOM_ID')),
+            'hasBiliRoom': bool(values.get('BILI_ROOM_ID')),
+            'hasRoom': bool(values.get('DOUYIN_ROOM_ID') or values.get('BILI_ROOM_ID')),
+        }
+
     def check(self) -> dict:
         items = {}
         try:
@@ -396,17 +405,29 @@ class Api:
             except Exception:
                 items['obs'] = {'ok': False, 'text': '检测失败'}
 
+            try:
+                appdata = os.environ.get('APPDATA')
+                scene_path = (Path(appdata) / 'obs-studio' / 'basic' / 'scenes' / 'DaFeiYu.json'
+                              if appdata else None)
+                scene_ok = bool(scene_path and scene_path.is_file())
+                items['obsScene'] = {'ok': scene_ok, 'text': '场景已生成' if scene_ok else '场景未生成'}
+            except Exception:
+                items['obsScene'] = {'ok': False, 'text': '场景检测失败'}
+
             # 只检查配置项是否存在，不读取/回显任何密钥值。
             env_path = PROJECT / '.env'
             if not env_path.is_file():
                 items['config'] = {'ok': False, 'text': '缺少 .env'}
             else:
                 missing = self._env_missing()
-                items['config'] = ({'ok': True, 'text': '密钥与直播间已配置'}
-                                   if not missing else
-                                   {'ok': False, 'text': '缺少：' + ' / '.join(missing)})
+                items['config'] = {
+                    'ok': not missing,
+                    'text': '密钥与直播间已配置' if not missing else '缺少：' + ' / '.join(missing),
+                    'missing': missing,
+                    **self._env_flags(),
+                }
 
-            alive = host_alive()
+            alive = host_alive(0.8)
             items['host'] = {'ok': alive, 'text': '正在运行' if alive else '未启动'}
             return {'items': items, 'error': None}
         except Exception as exc:
@@ -732,6 +753,47 @@ class Api:
         result.update({'hostRunning': host_alive(), 'currentPort': HOST_PORT, 'obsRunning': obs_running()})
         return result
 
+    def _write_env_content(self, text: str) -> Path:
+        env_path = PROJECT / '.env'
+        tmp_path = env_path.with_name('.env.tmp')
+        try:
+            env_path.parent.mkdir(parents=True, exist_ok=True)
+            if env_path.is_file():
+                shutil.copy2(env_path, env_path.with_name('.env.bak'))
+            tmp_path.write_text(text, encoding='utf-8')
+            os.replace(tmp_path, env_path)
+            return env_path
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _update_env_values(self, updates: dict) -> Path:
+        env_path = PROJECT / '.env'
+        example = PROJECT / '.env.example'
+        if not env_path.is_file() and example.is_file():
+            shutil.copy2(example, env_path)
+        try:
+            text = env_path.read_text(encoding='utf-8')
+        except OSError:
+            text = ''
+        lines = text.splitlines()
+        seen = set()
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if not stripped or stripped.startswith('#') or '=' not in stripped:
+                continue
+            key = stripped.split('=', 1)[0].strip()
+            if key in updates:
+                lines[index] = f'{key}={updates[key]}'
+                seen.add(key)
+        for key, value in updates.items():
+            if key not in seen:
+                lines.append(f'{key}={value}')
+        return self._write_env_content('\n'.join(lines).rstrip() + '\n')
+
     def get_env_text(self) -> dict:
         """给内置编辑器读取 .env；不存在时从模板建一份。"""
         env_path = PROJECT / '.env'
@@ -745,19 +807,52 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': f'读取 .env 失败：{exc}'}
 
+    def get_env_form(self) -> dict:
+        values = self._read_env_values()
+        return {'ok': True,
+                'deepseekKey': values.get('DEEPSEEK_HOST_API_KEY', ''),
+                'douyinRoom': values.get('DOUYIN_ROOM_ID', ''),
+                'biliRoom': values.get('BILI_ROOM_ID', ''),
+                'missing': self._env_missing(),
+                **self._env_flags()}
+
+    def save_env_form(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            return {'ok': False, 'message': '参数不对'}
+        updates = {}
+        for field, key in (('deepseekKey', 'DEEPSEEK_HOST_API_KEY'),
+                           ('douyinRoom', 'DOUYIN_ROOM_ID'),
+                           ('biliRoom', 'BILI_ROOM_ID')):
+            if field not in payload:
+                continue
+            value = payload[field]
+            if not isinstance(value, str):
+                return {'ok': False, 'message': '填写内容格式不对'}
+            value = value.strip()
+            if '\n' in value or '\r' in value:
+                return {'ok': False, 'message': '填写内容里不能换行'}
+            updates[key] = value
+        if not updates:
+            return {'ok': False, 'message': '没有要保存的内容'}
+        try:
+            env_path = self._update_env_values(updates)
+            missing = self._env_missing()
+            running = host_alive(0.6)
+            message = '配置已保存' if not missing else '已保存；还缺：' + ' / '.join(missing)
+            if running:
+                message += '；正在运行的主播程序需要重启才会生效'
+            return {'ok': True, 'message': message, 'missing': missing,
+                    **self._env_flags(), 'hostRunning': running, 'path': str(env_path)}
+        except Exception as exc:
+            return {'ok': False, 'message': f'保存配置失败：{exc}'}
+
     def save_env_text(self, text: str) -> dict:
         if not isinstance(text, str):
             return {'ok': False, 'message': '内容格式不对'}
         if len(text) > 200_000:
             return {'ok': False, 'message': '.env 内容过长（上限 200 KB）'}
-        env_path = PROJECT / '.env'
-        tmp_path = env_path.with_name('.env.tmp')
         try:
-            env_path.parent.mkdir(parents=True, exist_ok=True)
-            if env_path.is_file():
-                shutil.copy2(env_path, env_path.with_name('.env.bak'))
-            tmp_path.write_text(text, encoding='utf-8')
-            os.replace(tmp_path, env_path)
+            env_path = self._write_env_content(text)
             missing = self._env_missing()
             message = ('已保存 .env，可以启动直播了' if not missing
                        else '已保存 .env；还缺：' + ' / '.join(missing))
@@ -767,10 +862,6 @@ class Api:
             return {'ok': True, 'message': message, 'missing': missing,
                     'hostRunning': running, 'path': str(env_path)}
         except Exception as exc:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
             return {'ok': False, 'message': f'保存 .env 失败：{exc}'}
 
     def edit_env(self) -> dict:

@@ -4,26 +4,31 @@
 
 const $ = (id) => document.getElementById(id);
 
-let state = { hostAlive: false, primary: 'start' };
+let state = {
+  hostAlive: false,
+  primary: 'start',
+  envReady: false,
+  configOk: false,
+  configMissing: [],
+  hasDeepseek: false,
+  hasRoom: false,
+  obsOk: false,
+  obsSceneOk: false,
+};
 let api = null;
 let toolBusy = false;
 let envEditorBusy = false;
 let envEditorSeq = 0;
+let envFormLoaded = false;
+let guideActive = '';
+let guideAuto = true;
+const GUIDE_KEYS = ['env', 'key', 'room', 'obs', 'host'];
 
 /* ---------- 渲染 ---------- */
 
 function setStatus(tone, text) {
   $('status').dataset.tone = tone;
   $('statusText').textContent = text;
-}
-
-function setRow(key, status, value) {
-  const row = document.querySelector(`.card[data-key="${key}"]`);
-  // 值和卡片的类名一旦对不上就跳过，别让一个元素缺失把整页渲染打断
-  const val = row ? row.querySelector('.card-value') : null;
-  if (!row || !val) return;
-  row.dataset.status = status;
-  val.textContent = value;
 }
 
 function appendLog(text, tone) {
@@ -49,11 +54,16 @@ const SETUP_STEPS = {
 };
 
 function setSetupStep(key, state, detail = '') {
+  const label = detail || ({ pending: '待检查', running: '进行中', done: '已完成', warn: '需注意', skip: '可选', failed: '失败' }[state] || '待检查');
   const node = document.querySelector(`.setup-step[data-step="${key}"]`);
-  if (!node) return;
-  node.dataset.state = state || 'pending';
-  const text = node.querySelector('em');
-  if (text) text.textContent = detail || ({ pending: '待检查', running: '进行中', done: '已完成', warn: '需注意', skip: '可选', failed: '失败' }[state] || '待检查');
+  if (node) {
+    node.dataset.state = state || 'pending';
+    const text = node.querySelector('em');
+    if (text) text.textContent = label;
+  }
+  if (key === 'venv' || key === 'deps' || key === 'plugin') {
+    setGuideStatus('env', `${SETUP_STEPS[key]}：${label}`);
+  }
 }
 
 function resetSetupSteps() {
@@ -72,6 +82,97 @@ function renderSetupStepsFromCheck(d) {
   }
   setSetupStep('external', items.obs?.ok ? 'done' : 'warn', items.obs?.ok ? '已找到 OBS' : '未找到 OBS');
   setSetupStep('config', items.config?.ok ? 'done' : 'warn', items.config?.ok ? '已配置' : (items.config?.text || '缺少 .env'));
+}
+
+function setGuideStatus(key, text) {
+  const panel = document.querySelector(`.guide-panel[data-guide-panel="${key}"]`);
+  const status = panel ? panel.querySelector('[data-guide-status]') : null;
+  if (status) status.textContent = text || '';
+}
+
+function setGuideStepState(key, done, text) {
+  const button = document.querySelector(`.stepper-item[data-guide-step="${key}"]`);
+  if (button) {
+    button.classList.toggle('is-done', Boolean(done));
+    const row = button.closest('li');
+    if (row) row.classList.toggle('is-done', Boolean(done));
+  }
+  setGuideStatus(key, text);
+}
+
+function activateGuideStep(key, manual = true) {
+  if (!GUIDE_KEYS.includes(key)) return;
+  guideActive = key;
+  if (manual) guideAuto = false;
+  document.querySelectorAll('.stepper-item[data-guide-step]').forEach((item) => {
+    item.classList.toggle('is-active', item.dataset.guideStep === key);
+  });
+  document.querySelectorAll('.guide-panel[data-guide-panel]').forEach((panel) => {
+    panel.classList.toggle('is-active', panel.dataset.guidePanel === key);
+  });
+  if (key === 'key' || key === 'room') loadEnvForm();
+  if (manual) {
+    const input = key === 'key' ? $('guideDeepseekKey')
+      : key === 'room' ? $('guideDouyinRoom') : null;
+    if (input) input.focus({ preventScroll: true });
+  }
+}
+
+function renderGuide(d) {
+  const items = d.items || {};
+  const envReady = Boolean(items.python?.ok && items.packages?.ok);
+  const hasDeepseek = Boolean(items.config?.hasDeepseek);
+  const hasDouyinRoom = Boolean(items.config?.hasDouyinRoom);
+  const hasBiliRoom = Boolean(items.config?.hasBiliRoom);
+  const hasRoom = Boolean(items.config?.hasRoom);
+  const obsOk = Boolean(items.obs?.ok);
+  const sceneOk = Boolean(items.obsScene?.ok);
+  const obsReady = obsOk && sceneOk;
+  const hostAlive = Boolean(items.host?.ok);
+  state.envReady = envReady;
+  state.configOk = Boolean(items.config?.ok);
+  state.configMissing = items.config?.missing || [];
+  state.hasDeepseek = hasDeepseek;
+  state.hasRoom = hasRoom;
+  state.obsOk = obsOk;
+  state.obsSceneOk = sceneOk;
+
+  const pluginText = items.plugin?.ok ? '游戏插件已启用'
+    : `游戏插件${items.plugin?.text || '可选'}`;
+  setGuideStepState('env', envReady,
+    envReady
+      ? `已完成：Python 就绪 · 依赖齐全 · ${pluginText}`
+      : `未完成：${items.python?.ok ? '依赖未装齐' : '缺少虚拟环境'}；点「一键配齐 / 修复」即可`);
+  setGuideStepState('key', hasDeepseek,
+    hasDeepseek
+      ? '已填写：DeepSeek Key 已保存'
+      : '未填写：点下面的链接获取 Key，再粘贴到输入框');
+  let roomText = '未填写：填 live.douyin.com/ 后面的数字';
+  if (hasDouyinRoom) roomText = '已填写：抖音直播间号已保存';
+  else if (hasBiliRoom) roomText = '已填写：B站直播间号已保存（用 B站直播才需要）';
+  setGuideStepState('room', hasRoom, roomText);
+  let obsText;
+  if (!obsOk) obsText = '未找到：先下载 OBS；装过但没识别到就点「选择目录」';
+  else if (!sceneOk) obsText = `已找到 OBS：${items.obs.text}；还没生成场景，先关掉 OBS 再点「生成 OBS 场景」`;
+  else obsText = '已完成：OBS 场景已生成，可以打开 OBS 检查画面';
+  setGuideStepState('obs', obsReady, obsText);
+  setGuideStepState('host', hostAlive,
+    hostAlive ? '运行中：可以点「打开控制台」' : '未启动：前四步完成后点「启动直播」');
+
+  const obsAction = $('btnGuideObsAction');
+  const obsSecondary = $('btnGuideObsSecondary');
+  if (obsAction) {
+    obsAction.textContent = !obsOk ? '下载 OBS' : sceneOk ? '重新生成场景' : '生成 OBS 场景';
+  }
+  if (obsSecondary) obsSecondary.textContent = obsOk ? '打开 OBS' : '已安装？选择目录';
+
+  if (guideAuto) {
+    const next = !envReady ? 'env' : !hasDeepseek ? 'key'
+      : !hasRoom ? 'room' : !obsReady ? 'obs' : 'host';
+    activateGuideStep(next, false);
+  } else if (guideActive && GUIDE_KEYS.includes(guideActive)) {
+    activateGuideStep(guideActive, false);
+  }
 }
 
 function setProgress(pct, text) {
@@ -109,30 +210,9 @@ function renderCheck(d) {
     setBusy(false);
     return;
   }
-  for (const key of ['python', 'packages', 'plugin', 'config', 'host']) {
-    const item = d.items[key];
-    if (item) setRow(key, item.ok ? 'ok' : 'bad', item.text);
-  }
   state.hostAlive = Boolean(d.items.host?.ok);
-  const envReady = Boolean(d.items.python?.ok && d.items.packages?.ok
-    && (!d.items.config || d.items.config.ok));
   renderSetupStepsFromCheck(d);
-  const hero = $('envSetup');
-  if (hero) {
-    hero.classList.toggle('is-ready', envReady);
-    const kicker = hero.querySelector('.env-setup-kicker');
-    const title = hero.querySelector('h2');
-    const note = hero.querySelector('p');
-    const setupLabel = hero.querySelector('.btn-label');
-    if (kicker) kicker.textContent = envReady ? 'READY' : 'FIRST RUN';
-    if (title) title.textContent = envReady ? '运行环境已就绪' : '一键配齐运行环境';
-    if (note) note.textContent = envReady
-      ? 'Python 环境和依赖已经安装；需要修复或重装时再点一次即可。'
-      : '自动创建虚拟环境、安装依赖并安装当前游戏插件；已有项目会自动跳过。';
-    if (setupLabel && !$('btnSetupAll').classList.contains('is-loading')) {
-      setupLabel.textContent = envReady ? '重新检查 / 修复环境' : '一键配齐环境';
-    }
-  }
+  renderGuide(d);
   const depsButton = $('btnInstallDeps');
   if (depsButton) {
     const packages = d.items.packages;
@@ -142,8 +222,6 @@ function renderCheck(d) {
   state.primary = state.hostAlive ? 'running' : 'start';
   $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : '启动直播';
   $('btnPrimary').disabled = false;
-  const hostCard = document.querySelector('.card[data-key="host"]');
-  if (hostCard) hostCard.title = state.hostAlive ? '打开控制台' : '启动主播程序';
 
   setStatus(state.hostAlive ? 'ok' : 'idle', state.hostAlive ? '主播程序运行中' : '未启动');
   setBusy(false);
@@ -1016,8 +1094,31 @@ function appendHostDetail(detail) {
   }
 }
 
+function scrollGuideIntoView() {
+  const guide = $('envGuide');
+  if (guide) guide.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 async function startHostFromEnv() {
   if (!api || toolBusy) return;
+  if (!state.envReady) {
+    activateGuideStep('env');
+    scrollGuideIntoView();
+    appendLog('先完成第 1 步：准备运行环境', 'bad');
+    return;
+  }
+  if (!state.hasDeepseek) {
+    activateGuideStep('key');
+    scrollGuideIntoView();
+    appendLog('先完成第 2 步：填写 DeepSeek Key', 'bad');
+    return;
+  }
+  if (!state.hasRoom) {
+    activateGuideStep('room');
+    scrollGuideIntoView();
+    appendLog('先完成第 3 步：填写直播间号', 'bad');
+    return;
+  }
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnPrimary');
@@ -1032,7 +1133,17 @@ async function startHostFromEnv() {
       loadAvatarPacks();
     } else if (result) {
       if (result.detail) appendHostDetail(result.detail);
-      if (result.needsConfig) openEnvEditor(result.message || '启动前先补全 .env');
+      if (result.needsConfig) {
+        if (state.configMissing.some((item) => item.includes('DeepSeek'))) {
+          activateGuideStep('key');
+          scrollGuideIntoView();
+        } else if (state.configMissing.some((item) => item.includes('直播间'))) {
+          activateGuideStep('room');
+          scrollGuideIntoView();
+        } else {
+          openEnvEditor(result.message || '启动前先补全 .env');
+        }
+      }
     }
   } catch (err) {
     appendLog(`启动失败：${err}`, 'bad');
@@ -1057,18 +1168,6 @@ function scrollToEnvNetwork() {
   void target.offsetWidth;
   target.classList.add('is-flash');
   setTimeout(() => target.classList.remove('is-flash'), 1400);
-}
-
-function handleEnvCard(key) {
-  if (!api || toolBusy) return;
-  if (key === 'python') refresh();
-  else if (key === 'packages') installDependencies();
-  else if (key === 'plugin') switchTab('plugins');
-  else if (key === 'config') openEnvEditor();
-  else if (key === 'host') {
-    if (state.hostAlive) switchTab('console');
-    else startHostFromEnv();
-  }
 }
 
 /* ---------- 设置页 ---------- */
@@ -1703,9 +1802,11 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnSetupAll', 'setupWithGame', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
-                    'btnMakeObs', 'btnOpenObs', 'btnLoginBili', 'btnEditEnv', 'btnSaveNetwork',
-                    'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost', 'btnStopHost']) {
+  for (const id of ['setupWithGame', 'btnGuideSetup', 'btnGuideSaveKey',
+                    'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
+                    'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
+                    'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
+                    'btnStopHost']) {
     const button = $(id);
     if (button) button.disabled = busy;
   }
@@ -1784,7 +1885,7 @@ async function setupAll() {
   if (!api || toolBusy) return;
   toolBusy = true;
   setToolBusy(true);
-  const button = $('btnSetupAll');
+  const button = $('btnGuideSetup');
   const label = button ? button.querySelector('.btn-label') : null;
   if (button) button.classList.add('is-loading');
   resetSetupSteps();
@@ -1806,9 +1907,10 @@ async function setupAll() {
     hideProgress(0);
   } finally {
     if (button) button.classList.remove('is-loading');
-    if (label) label.textContent = '一键配齐环境';
+    if (label) label.textContent = '一键配齐 / 修复';
     toolBusy = false;
     setToolBusy(false);
+    guideAuto = true;
     refresh();
   }
 }
@@ -1883,6 +1985,8 @@ async function saveEnvEditor() {
     appendLog(result.message || '已保存 .env', 'ok');
     setEnvEditorStatus(result.message || '已保存 .env',
       result.missing && result.missing.length ? 'warn' : 'ok');
+    envFormLoaded = false;
+    loadEnvForm(true);
     if (!(result.missing && result.missing.length)) closeEnvEditor();
     refresh();
   } catch (err) {
@@ -1892,6 +1996,120 @@ async function saveEnvEditor() {
     envEditorBusy = false;
     button.disabled = false;
     button.textContent = label;
+  }
+}
+
+function toggleGuideKey() {
+  const input = $('guideDeepseekKey');
+  const button = $('guideToggleKey');
+  if (!input || !button) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  button.textContent = show ? '隐藏' : '显示';
+}
+
+async function loadEnvForm(force = false) {
+  if (!api || (envFormLoaded && !force)) return;
+  try {
+    const data = await api.get_env_form();
+    if (!data || !data.ok) return;
+    const key = $('guideDeepseekKey');
+    const room = $('guideDouyinRoom');
+    if (key) key.value = data.deepseekKey || '';
+    if (room) room.value = data.douyinRoom || '';
+    envFormLoaded = true;
+  } catch {
+    // 读不到就保留用户已经输入的内容
+  }
+}
+
+async function saveGuideValue(field, inputId, buttonId, nextStep) {
+  if (!api || toolBusy) return;
+  const input = $(inputId);
+  let value = input ? input.value.trim() : '';
+  if (field === 'douyinRoom') {
+    const match = value.match(/live\.douyin\.com\/([^/?#\s]+)/i);
+    if (match) {
+      value = match[1];
+      if (input) input.value = value;
+    }
+  }
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $(buttonId);
+  const label = button.textContent;
+  button.textContent = '保存中…';
+  let result = null;
+  try {
+    const payload = {};
+    payload[field] = value;
+    result = await api.save_env_form(payload);
+    appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
+    if (result && result.ok) {
+      envFormLoaded = true;
+      if (field === 'deepseekKey') state.hasDeepseek = Boolean(value);
+      if (field === 'douyinRoom') state.hasRoom = Boolean(value);
+      if (value) {
+        activateGuideStep(nextStep);
+        scrollGuideIntoView();
+      } else {
+        setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', '已清空，请重新填写');
+      }
+    } else {
+      setGuideStatus(field === 'deepseekKey' ? 'key' : 'room',
+        (result && result.message) || '保存失败');
+    }
+  } catch (err) {
+    appendLog(`保存配置失败：${err}`, 'bad');
+    setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', `保存失败：${err}`);
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+  if (result && result.ok) refresh();
+}
+
+async function guideObsAction() {
+  if (!api || toolBusy) return;
+  if (state.obsOk) {
+    const result = await makeObsScene();
+    if (result && result.ok) {
+      activateGuideStep('host');
+      scrollGuideIntoView();
+      refresh();
+    }
+    return;
+  }
+  const result = await api.open_url('https://obsproject.com/download').catch(() => null);
+  if (result && !result.ok) {
+    appendLog(result.message || '打不开 OBS 下载页', 'bad');
+  } else {
+    appendLog('已打开 OBS 下载页；装好后回来点「重新检查」', '');
+  }
+}
+
+async function guideObsSecondary() {
+  if (!api || toolBusy) return;
+  if (state.obsOk) {
+    await openObs();
+    return;
+  }
+  const button = $('btnGuideObsSecondary');
+  button.disabled = true;
+  try {
+    const result = await api.choose_folder('obs');
+    if (result.ok) {
+      appendLog(`已记住 OBS 路径：${result.path}`, 'ok');
+      await loadPaths();
+      refresh();
+    } else if (!result.cancelled) {
+      appendLog(result.message || '选择失败', 'bad');
+    }
+  } catch (err) {
+    appendLog(`选择 OBS 目录失败：${err}`, 'bad');
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1920,20 +2138,22 @@ async function installDependencies() {
     button.textContent = label;
     toolBusy = false;
     setToolBusy(false);
+    guideAuto = true;
     refresh();
   }
 }
 
 async function makeObsScene() {
-  if (!api || toolBusy) return;
+  if (!api || toolBusy) return null;
   toolBusy = true;
   setToolBusy(true);
-  const button = $('btnMakeObs');
-  const label = button.textContent;
-  button.textContent = '生成中…';
+  const button = $('btnGuideObsAction');
+  const label = button ? button.textContent : '';
+  if (button) button.textContent = '生成中…';
   setProgress(2, '准备生成 OBS 场景…');
+  let result = null;
   try {
-    const result = await api.make_obs_scene();
+    result = await api.make_obs_scene();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     if (result.ok) {
       setProgress(100, 'OBS 场景已生成');
@@ -1945,10 +2165,11 @@ async function makeObsScene() {
     appendLog(`生成 OBS 场景失败：${err}`, 'bad');
     hideProgress(0);
   } finally {
-    button.textContent = label;
+    if (button) button.textContent = label;
     toolBusy = false;
     setToolBusy(false);
   }
+  return result;
 }
 
 async function openObs() {
@@ -2930,9 +3151,6 @@ function bind() {
   });
   $('btnPrimary').addEventListener('click', onPrimary);
   $('btnRefresh').addEventListener('click', refresh);
-  document.querySelectorAll('#list .card[data-key]').forEach((card) => {
-    card.addEventListener('click', () => handleEnvCard(card.dataset.key));
-  });
   $('btnNetworkJump').addEventListener('click', scrollToEnvNetwork);
   $('btnBack').addEventListener('click', () => switchTab('env'));
   $('btnLive').addEventListener('click', toggleLive);
@@ -3013,10 +3231,32 @@ function bind() {
   bindObsPreview();
   $('btnReloadNetwork').addEventListener('click', loadNetwork);
   $('netMode').addEventListener('change', setNetworkModeState);
-  $('btnSetupAll').addEventListener('click', setupAll);
+  $('btnGuideSetup').addEventListener('click', setupAll);
+  $('btnGuideSaveKey').addEventListener('click', () =>
+    saveGuideValue('deepseekKey', 'guideDeepseekKey', 'btnGuideSaveKey', 'room'));
+  $('btnGuideSaveRoom').addEventListener('click', () =>
+    saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs'));
+  $('guideToggleKey').addEventListener('click', toggleGuideKey);
+  $('guideDeepseekLink').addEventListener('click', async () => {
+    const result = await api.open_url('https://platform.deepseek.com/api_keys').catch(() => null);
+    if (result && !result.ok) appendLog(result.message || '打不开 DeepSeek 开放平台', 'bad');
+  });
   $('btnInstallDeps').addEventListener('click', installDependencies);
-  $('btnMakeObs').addEventListener('click', makeObsScene);
-  $('btnOpenObs').addEventListener('click', openObs);
+  $('btnGuideObsAction').addEventListener('click', guideObsAction);
+  $('btnGuideObsSecondary').addEventListener('click', guideObsSecondary);
+  document.querySelectorAll('.stepper-item[data-guide-step]').forEach((item) => {
+    item.addEventListener('click', () => activateGuideStep(item.dataset.guideStep));
+  });
+  $('guideDeepseekKey').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      saveGuideValue('deepseekKey', 'guideDeepseekKey', 'btnGuideSaveKey', 'room');
+    }
+  });
+  $('guideDouyinRoom').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs');
+    }
+  });
   $('btnLoginBili').addEventListener('click', loginBilibili);
   $('btnEditEnv').addEventListener('click', () => openEnvEditor());
   $('btnRestartHost').addEventListener('click', restartHostAction);
@@ -3034,6 +3274,7 @@ function bind() {
   bindAvatarPicker();
   bindMediaGen();
   loadAvatarPacks();
+  loadEnvForm();
   // 回车直接发，少点一次
   $('btnSaveSettings').addEventListener('click', saveSettings);
   $('btnReloadSettings').addEventListener('click', () => {
