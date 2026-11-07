@@ -535,18 +535,6 @@ body {
   background: var(--surface);
 }
 
-.guide-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  cursor: pointer;
-  user-select: none;
-}
-.guide-option input { accent-color: var(--brand); }
-
 .guide-inline-help { max-width: 560px; margin-top: 10px; font-size: 11.5px; color: var(--text-faint); }
 .guide-inline-help summary { cursor: pointer; color: var(--brand); font-weight: 620; }
 .guide-inline-help p { margin: 6px 0 0; line-height: 1.65; }

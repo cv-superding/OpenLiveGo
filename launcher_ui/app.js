@@ -49,8 +49,7 @@ function appendLog(text, tone) {
 let progressHideTimer = 0;
 
 const SETUP_STEPS = {
-  venv: '虚拟环境', deps: 'Python 依赖', plugin: '扩展插件',
-  external: '外部程序', config: '密钥配置',
+  venv: '虚拟环境', deps: 'Python 依赖', external: '外部程序', config: '密钥配置',
 };
 
 function setSetupStep(key, state, detail = '') {
@@ -61,7 +60,7 @@ function setSetupStep(key, state, detail = '') {
     const text = node.querySelector('em');
     if (text) text.textContent = label;
   }
-  if (key === 'venv' || key === 'deps' || key === 'plugin') {
+  if (key === 'venv' || key === 'deps') {
     setGuideStatus('env', `${SETUP_STEPS[key]}：${label}`);
   }
 }
@@ -137,11 +136,9 @@ function renderGuide(d) {
   state.obsOk = obsOk;
   state.obsSceneOk = sceneOk;
 
-  const pluginText = items.plugin?.ok ? '游戏插件已启用'
-    : `游戏插件${items.plugin?.text || '可选'}`;
   setGuideStepState('env', envReady,
     envReady
-      ? `已完成：Python 就绪 · 依赖齐全 · ${pluginText}`
+      ? '已完成：Python 就绪 · 依赖齐全'
       : `未完成：${items.python?.ok ? '依赖未装齐' : '缺少虚拟环境'}；点「一键配齐 / 修复」即可`);
   setGuideStepState('key', hasDeepseek,
     hasDeepseek
@@ -1802,7 +1799,7 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['setupWithGame', 'btnGuideSetup', 'btnGuideSaveKey',
+  for (const id of ['btnGuideSetup', 'btnGuideSaveKey',
                     'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
                     'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
@@ -1890,10 +1887,9 @@ async function setupAll() {
   if (button) button.classList.add('is-loading');
   resetSetupSteps();
   setProgress(1, '检查运行环境…');
-  appendLog('开始一键配齐环境：虚拟环境 → 依赖 → 可选游戏插件', '');
+  appendLog('开始一键配齐环境：虚拟环境 → Python 依赖 → 外部程序', '');
   try {
-    const installGame = Boolean(!$('setupWithGame') || $('setupWithGame').checked);
-    const result = await api.setup_environment(installGame);
+    const result = await api.setup_environment();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     for (const warning of result.warnings || []) appendLog(`提示：${warning}`, 'warn');
     if (result.ok) {

@@ -989,8 +989,8 @@ class Api:
         self._log('依赖安装完成', 'ok')
         return {'ok': True, 'message': '依赖安装完成'}
 
-    def setup_environment(self, install_game: bool = True) -> dict:
-        """一键配齐运行环境：虚拟环境 + Python 依赖 + 当前游戏插件。"""
+    def setup_environment(self) -> dict:
+        """一键配齐通用运行环境：虚拟环境 + Python 依赖 + 外部程序检查。"""
         with _state['lock']:
             if _state['busy']:
                 return {'ok': False, 'message': '正在处理其他任务，请稍候'}
@@ -998,31 +998,20 @@ class Api:
         try:
             if host_alive():
                 return {'ok': False, 'message': '先停止主播程序，再配环境'}
-            for key in ('venv', 'deps', 'plugin', 'external', 'config'):
+            for key in ('venv', 'deps', 'external', 'config'):
                 self._push('setSetupStep', key, 'pending', '待检查')
             self._push('setSetupStep', 'venv', 'running', '创建/检查中')
             self._push('setProgress', 2, '检查 Python 环境…')
-            deps = self._install_dependencies(start=5, end=64)
+            deps = self._install_dependencies(start=5, end=70)
             if not deps.get('ok'):
                 self._push('setSetupStep', 'venv', 'failed', '失败')
                 self._push('setSetupStep', 'deps', 'failed', '失败')
                 return deps
             self._push('setSetupStep', 'venv', 'done', '已就绪')
             self._push('setSetupStep', 'deps', 'done', '已就绪')
-            if install_game:
-                self._push('setSetupStep', 'plugin', 'running', '检查当前游戏插件')
-                self._push('setProgress', 68, '准备当前游戏插件…')
-                plugin = self._install_current_game_plugin()
-            else:
-                plugin = {'message': '已跳过游戏插件', 'warning': ''}
-            plugin_state = ('done' if not plugin.get('warning') else 'warn') if install_game else 'skip'
-            self._push('setSetupStep', 'plugin', plugin_state,
-                       '已就绪' if plugin_state == 'done' else ('需安装（可选）' if plugin_state == 'warn' else '已跳过（可选）'))
-            self._push('setSetupStep', 'external', 'running', '检查 OBS/游戏目录')
-            self._push('setProgress', 88, '检查外部程序…')
+            self._push('setSetupStep', 'external', 'running', '检查 OBS')
+            self._push('setProgress', 86, '检查外部程序…')
             warnings = []
-            if plugin.get('warning'):
-                warnings.append(plugin['warning'])
             try:
                 paths = launcher_paths.detect_all().get('items') or {}
                 obs_ok = bool((paths.get('obs') or {}).get('ok'))
@@ -1040,36 +1029,14 @@ class Api:
                        '已就绪' if env_ok else '缺少 .env')
             self._push('setProgress', 100, '环境已配齐')
             self._log('一键配齐环境完成', 'ok')
-            message = '环境已配齐：Python 依赖和当前游戏插件已就绪'
+            message = '环境已配齐：Python 依赖已就绪'
             if warnings:
                 message += '；注意：' + '；'.join(warnings)
-            return {'ok': True, 'message': message, 'warnings': warnings,
-                    'plugin': plugin.get('message', '')}
+            return {'ok': True, 'message': message, 'warnings': warnings}
         except Exception as exc:
             return {'ok': False, 'message': f'配环境失败：{type(exc).__name__}: {exc}'}
         finally:
             _state['busy'] = False
-
-    def _install_current_game_plugin(self) -> dict:
-        if plugin_market is None:
-            return {'ok': True, 'message': '插件模块不可用，跳过游戏插件', 'warning': '插件模块不可用'}
-        try:
-            data = json.loads((PROJECT / 'games.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {'ok': True, 'message': '没有 games.json，跳过游戏插件',
-                    'warning': '没有读到 games.json，无法自动安装游戏插件'}
-        active = str(data.get('active') or '').strip()
-        games = data.get('games') if isinstance(data.get('games'), list) else []
-        current = next((g for g in games if isinstance(g, dict) and str(g.get('id') or '') == active), None)
-        kind = str((current or {}).get('kind') or '').strip()
-        if not kind:
-            return {'ok': True, 'message': '还没选择游戏，跳过游戏插件',
-                    'warning': '还没在游戏页选择游戏，无法自动安装游戏插件'}
-        plugin_id = plugin_market.ensure_game_plugin(kind, force=True)
-        if plugin_id:
-            return {'ok': True, 'message': f'游戏插件已就绪：{plugin_id}'}
-        return {'ok': True, 'message': f'没有找到可自动安装的 {kind} 游戏插件',
-                'warning': f'没有找到 {kind} 的内置游戏插件，请到插件市场安装'}
 
     def make_obs_scene(self) -> dict:
         with _state['lock']:
