@@ -289,7 +289,7 @@ function bindPaths() {
 /* ---------- 控制台：本地渲染，不嵌任何页面 ---------- */
 
 const PLATFORM_STATE = {
-  connected: ['已连', 'ok'],
+  connected: ['已连接', 'ok'],
   connecting: ['连接中', 'warn'],
   reconnecting: ['重连中', 'warn'],
   offline: ['未开播', 'idle'],
@@ -317,7 +317,7 @@ function mini(id, text, tone) {
   }
 }
 
-const BLOCKER_NAME = { obs: 'OBS 没开', platform: '平台没连上', avatar: '形象页没连上' };
+const BLOCKER_NAME = { obs: 'OBS 未运行', platform: '平台未连接', avatar: '形象页未连接' };
 
 async function pollStatus() {
   const card = document.querySelector('.live-card');
@@ -359,19 +359,23 @@ async function pollStatus() {
   if (liveNow && s.since) {
     const mins = Math.max(0, Math.floor((Date.now() - new Date(s.since).getTime()) / 60000));
     $('liveTime').textContent = mins < 1 ? '刚刚开播' : `已经播了 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分`;
+  } else if (sessionLive) {
+    $('liveTime').textContent = '直播链路中断，检查 OBS、平台和形象页';
+  } else if (!d.linkReady) {
+    $('liveTime').textContent = 'OBS、平台、形象都就绪后才能开播';
   } else {
-    $('liveTime').textContent = '';
+    $('liveTime').textContent = '准备就绪，点「开播」';
   }
 
   const st = d.bilibili || 'disabled';
   const [ptext, ptone] = PLATFORM_STATE[st] || ['断开', 'bad'];
   const pname = { bilibili: 'B站', douyin: '抖音' }[d.platform] || d.platform || '';
 
-  mini('mObs', link.obs ? '运行中' : '没开', link.obs ? 'ok' : 'bad');
+  mini('mObs', link.obs ? '运行中' : '未运行', link.obs ? 'ok' : 'bad');
   mini('mPlatform', st === 'disabled' ? ptext : `${pname} ${ptext}`.trim(),
     link.platform ? 'ok' : (st === 'disabled' ? 'idle' : 'bad'));
-  mini('mAvatar', d.avatar_ready ? (d.speaking ? '说话中' : '就位') : '没连上', link.avatar ? 'ok' : 'bad');
-  mini('mGame', d.game_stream && d.game_online ? '游戏中' : (d.game_online ? '已连接' : '未开'),
+  mini('mAvatar', d.avatar_ready ? (d.speaking ? '说话中' : '就位') : '未连接', link.avatar ? 'ok' : 'bad');
+  mini('mGame', d.game_stream && d.game_online ? '游戏中' : (d.game_online ? '已连接' : '未接入'),
     d.game_online ? (d.game_stream ? 'ok' : 'warn') : 'idle');
 
   // 缺口提示：说清楚到底差哪一环，别让按钮状态成为谜
@@ -721,9 +725,9 @@ async function loadGameEnvironment() {
   try {
     const env = await api.get_game_environment();
     if (env && env.ok) renderGameEnvironment(env);
-    else $('gameHeroMeta').textContent = (env && env.message) || '读不到游戏环境';
+    else $('gameHeroMeta').textContent = '主播程序未启动，启动后可查看游戏运行环境';
   } catch (err) {
-    $('gameHeroMeta').textContent = `读不到游戏环境：${err}`;
+    $('gameHeroMeta').textContent = '主播程序未启动，启动后可查看游戏运行环境';
   }
 }
 
@@ -874,7 +878,7 @@ async function loadGames(force = false) {
     const r = await api.get_games().catch(() => null);
     if (loadId !== gamesLoadSeq) return;
     if (!r || !r.ok) {
-      body.innerHTML = `<p class="empty-note">${esc((r && r.message) || '读不到游戏配置，主播程序可能没启动。')}</p>`;
+      body.innerHTML = '<p class="empty-note">主播程序未启动，启动后这里会显示游戏配置。</p>';
       return;
     }
     gamesCache = r;
@@ -1046,8 +1050,8 @@ function switchTab(name) {
   document.querySelectorAll('.panel').forEach((p) => {
     p.classList.toggle('is-active', p.id === `panel-${name}`);
   });
-  const main = document.querySelector('.main');
-  if (main) main.scrollTop = 0;
+  const panel = document.querySelector('.panel.is-active');
+  if (panel) panel.scrollTop = 0;
   if (name === 'console') startPolling();
   else stopPolling();
   if (name === 'games') loadGamePage();
@@ -1450,6 +1454,11 @@ let modOriginal = {};
 let settingsLoading = false;
 let settingsLoadSeq = 0;
 
+function setSettingsEditorVisible(visible) {
+  const editor = $('settingsEditor');
+  if (editor) editor.hidden = !visible;
+}
+
 async function loadSettings(force = false) {
   const body = $('settingsBody');
   if (!api) return;
@@ -1459,6 +1468,7 @@ async function loadSettings(force = false) {
   if (!force && body.querySelector('.set-group')) return;
   if (!force && settingsLoading) return;   // 预取还没回来时不要再发一个请求
   if (!force && settingsCache) {
+    setSettingsEditorVisible(true);
     renderSettingsBody(settingsCache.env, settingsCache.mod);
     if (personaCache) applyPersona(personaCache);
     else loadPersona();
@@ -1483,31 +1493,16 @@ async function loadSettings(force = false) {
     // 用户点了「重新读取」或又触发一次加载时，旧结果不能再覆盖新结果。
     if (loadId !== settingsLoadSeq) return;
     if (!env || !env.ok) {
-      // 配置是主播程序提供的，它没跑就什么都读不到。与其让用户对着
-      //「读不到配置」发呆，不如直接把启动按钮放在这里。
+      // 配置由主播程序提供；未启动时只保留一个明确出口，不再渲染空的编辑区。
+      setSettingsEditorVisible(false);
       body.innerHTML = `<div class="empty">
-          <p class="empty-title">主播程序还没启动</p>
-          <p class="empty-note">${esc((env && env.message) || '设置项由主播程序读取，先把它启动起来。')}</p>
-          <button class="btn btn-primary" type="button" id="btnStartHere">启动主播程序</button>
+          <p class="empty-title">主播程序未启动</p>
+          <p class="empty-note">设置由主播程序提供。先在环境页完成配置并启动，启动后这里会自动读取模型、语音和人格卡。</p>
+          <button class="btn btn-primary" type="button" id="btnStartHere">去环境页启动</button>
+          <button class="ghost-btn" type="button" id="btnSettingsRetry">重新读取设置</button>
         </div>`;
-      const startBtn = $('btnStartHere');
-      if (startBtn) {
-        startBtn.addEventListener('click', async () => {
-          startBtn.disabled = true;
-          startBtn.textContent = '启动中，最多等 20 秒…';
-          try {
-            const r = await api.start_host();
-            appendLog((r && r.message) || '', r && r.ok ? 'ok' : 'bad');
-            if (r && r.ok) loadSettings(true);
-          } finally {
-            startBtn.disabled = false;
-            startBtn.textContent = '启动主播程序';
-          }
-        });
-      }
-      const msg = $('personaMsg');
-      if (msg) { msg.textContent = '主播程序未启动，暂时读不到'; msg.dataset.tone = 'bad'; }
-      // 保存按钮在这时候点了也只会失败，直接禁掉更省事
+      $('btnStartHere').addEventListener('click', () => switchTab('env'));
+      $('btnSettingsRetry').addEventListener('click', () => loadSettings(true));
       const saveBtn = $('btnSaveSettings');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.title = '主播程序未启动'; }
       settingsCache = null;
@@ -1516,6 +1511,7 @@ async function loadSettings(force = false) {
 
     // 游戏 Mod 的配置在另一个文件里（%APPDATA%\STS2AIAgent\settings.json），已随上面并行取回
     settingsCache = { env, mod };
+    setSettingsEditorVisible(true);
 
     renderSettingsBody(env, mod);
     personaCache = null;   // 强制刷新一次人格卡
@@ -2645,16 +2641,24 @@ async function loadObs(force = false) {
     if (!data || !data.ok) {
       const hint = $('obsHint');
       if (hint) hint.textContent = (data && data.message) || '读不到 OBS 配置';
+      $('obsSummaryState').textContent = '读取 OBS 配置失败';
+      $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
+      $('obsSummaryDot').dataset.tone = 'warn';
       return;
     }
     const running = Boolean(data.obsRunning);
-    $('obsState').textContent = running ? '运行中（生成前请先退出）' : '没开';
+    $('obsState').textContent = running ? '运行中（生成前请先退出）' : '未运行';
     $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
     $('obsScenePath').textContent = data.scenePath
       ? `${data.scenePath}${data.sceneExists ? ' · 已生成' : ' · 还没生成'}`
       : '—';
     $('obsProfilePath').textContent = data.profilePath || '—';
     $('obsExePath').textContent = data.obsPath || '没找到 OBS';
+    $('obsSummaryState').textContent = running ? 'OBS 正在运行' : 'OBS 未运行';
+    let summary = data.sceneExists ? '场景已生成' : '场景还没生成，先选预设并应用';
+    if (data.sceneExists && running) summary += '；生成前请先退出 OBS';
+    $('obsSummaryDetail').textContent = summary;
+    $('obsSummaryDot').dataset.tone = running ? 'ok' : 'warn';
     fillObsForm(data.obs || {});
     obsDirty = false;
     const hint = $('obsHint');
@@ -2667,6 +2671,9 @@ async function loadObs(force = false) {
     if (seq !== obsLoadSeq) return;
     const hint = $('obsHint');
     if (hint) hint.textContent = `读取 OBS 配置失败：${err}`;
+    $('obsSummaryState').textContent = '读取 OBS 配置失败';
+    $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
+    $('obsSummaryDot').dataset.tone = 'warn';
   }
 }
 
