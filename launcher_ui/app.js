@@ -136,6 +136,15 @@ function renderGuide(d) {
   state.obsOk = obsOk;
   state.obsSceneOk = sceneOk;
 
+  const venvPath = $('venvPath');
+  if (venvPath) {
+    const path = items.python?.path || '';
+    venvPath.textContent = path || '未知';
+    venvPath.title = path;
+  }
+  const resetVenv = $('btnResetVenv');
+  if (resetVenv) resetVenv.disabled = !items.python?.isCustom;
+
   setGuideStepState('env', envReady,
     envReady
       ? '已完成：Python 就绪 · 依赖齐全'
@@ -1749,7 +1758,7 @@ function fillNetwork(data) {
   if (hint) {
     if (data.restartRequired) hint.textContent = `已保存服务端口 ${data.server.port}，重启主播程序后生效`;
     else if (data.hostRunning) hint.textContent = `当前服务端口 ${data.currentPort || ''}`;
-    else hint.textContent = '主播程序未启动';
+    else hint.textContent = '保存后下次启动生效';
   }
 }
 
@@ -1795,7 +1804,7 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnGuideSetup', 'btnGuideSaveKey',
+  for (const id of ['btnGuideSetup', 'btnGuideSaveKey', 'btnChooseVenv', 'btnResetVenv',
                     'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
                     'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
@@ -2103,6 +2112,58 @@ async function guideObsSecondary() {
   } finally {
     button.disabled = false;
   }
+}
+
+async function chooseVenvFolder() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnChooseVenv');
+  const label = button.textContent;
+  button.textContent = '选择中…';
+  let result = null;
+  try {
+    result = await api.choose_venv_folder();
+    if (result && !result.cancelled) {
+      appendLog(result.message || '', result && result.ok ? 'ok' : 'bad');
+      if (result.ok) {
+        $('venvPath').textContent = result.path || '';
+        guideAuto = true;
+      }
+    }
+  } catch (err) {
+    appendLog(`更换环境目录失败：${err}`, 'bad');
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+  if (result && result.ok) refresh();
+}
+
+async function resetVenvFolder() {
+  if (!api || toolBusy) return;
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnResetVenv');
+  const label = button.textContent;
+  button.textContent = '恢复中…';
+  let result = null;
+  try {
+    result = await api.reset_venv_folder();
+    appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
+    if (result && result.ok) {
+      $('venvPath').textContent = result.path || '';
+      guideAuto = true;
+    }
+  } catch (err) {
+    appendLog(`恢复默认环境目录失败：${err}`, 'bad');
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+  if (result && result.ok) refresh();
 }
 
 async function installDependencies() {
@@ -3235,6 +3296,8 @@ function bind() {
   $('btnReloadNetwork').addEventListener('click', loadNetwork);
   $('netMode').addEventListener('change', setNetworkModeState);
   $('btnGuideSetup').addEventListener('click', setupAll);
+  $('btnChooseVenv').addEventListener('click', chooseVenvFolder);
+  $('btnResetVenv').addEventListener('click', resetVenvFolder);
   $('btnGuideSaveKey').addEventListener('click', () =>
     saveGuideValue('deepseekKey', 'guideDeepseekKey', 'btnGuideSaveKey', 'room'));
   $('btnGuideSaveRoom').addEventListener('click', () =>

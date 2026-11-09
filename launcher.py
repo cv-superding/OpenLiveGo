@@ -349,9 +349,16 @@ class Api:
     def check(self) -> dict:
         items = {}
         try:
-            venv_py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
-            items['python'] = {'ok': venv_py.is_file(),
-                               'text': '虚拟环境就绪' if venv_py.is_file() else '缺少 .venv'}
+            venv_dir = self._venv_dir()
+            venv_py = self._venv_python()
+            default_dir = PROJECT / '.venv'
+            items['python'] = {
+                'ok': venv_py.is_file(),
+                'text': '虚拟环境就绪' if venv_py.is_file() else '缺少虚拟环境',
+                'path': str(venv_dir),
+                'defaultPath': str(default_dir),
+                'isCustom': venv_dir.resolve() != default_dir.resolve(),
+            }
 
             if venv_py.is_file():
                 code = ('import importlib.util as u;'
@@ -505,9 +512,9 @@ class Api:
             return {'ok': False, 'message': f'端口 {HOST_PORT} 已被其他程序监听，换一个服务端口'}
         except OSError:
             pass  # 连不上通常就是空闲；TIME_WAIT 也不会误报
-        py = PROJECT / '.venv' / 'Scripts' / 'python.exe'
+        py = self._venv_python()
         if not py.is_file():
-            return {'ok': False, 'message': '虚拟环境不存在，先安装依赖或跑 bootstrap.bat'}
+            return {'ok': False, 'message': '虚拟环境不存在，先在环境页点「一键配齐」'}
         missing = self._env_missing()
         if missing:
             return {'ok': False, 'needsConfig': True,
@@ -887,8 +894,24 @@ class Api:
 
     # ---------- 环境安装 / 外部程序 ----------
 
+    def _venv_dir(self) -> Path:
+        cfg = launcher_paths.load_config()
+        raw = (cfg.get('paths') or {}).get('venv')
+        if isinstance(raw, str) and raw.strip():
+            return Path(raw)
+        return PROJECT / '.venv'
+
     def _venv_python(self) -> Path:
-        return PROJECT / '.venv' / 'Scripts' / 'python.exe'
+        return self._venv_dir() / 'Scripts' / 'python.exe'
+
+    def _save_venv_dir(self, path: Path | None) -> bool:
+        cfg = launcher_paths.load_config()
+        paths = cfg.setdefault('paths', {})
+        if path is None:
+            paths.pop('venv', None)
+        else:
+            paths['venv'] = str(path)
+        return launcher_paths.save_config(cfg)
 
     def _find_bootstrap_python(self) -> list[str] | None:
         if not getattr(sys, 'frozen', False) and sys.version_info >= (3, 11):
@@ -945,11 +968,13 @@ class Api:
             boot = self._find_bootstrap_python()
             if not boot:
                 return {'ok': False, 'message': '没找到可用的 Python 3.11+，先安装 Python'}
+            venv_dir = self._venv_dir()
             self._push('setProgress', pct(4), '创建虚拟环境…')
-            self._log('正在创建 .venv…')
+            self._log(f'正在创建虚拟环境：{venv_dir}')
             try:
+                venv_dir.parent.mkdir(parents=True, exist_ok=True)
                 created = subprocess.run(
-                    [*boot, '-m', 'venv', str(PROJECT / '.venv')],
+                    [*boot, '-m', 'venv', str(venv_dir)],
                     cwd=str(PROJECT), capture_output=True, timeout=180, creationflags=NO_WINDOW,
                     text=True, encoding='utf-8', errors='replace')
             except (OSError, subprocess.SubprocessError) as exc:
@@ -1122,6 +1147,46 @@ class Api:
             return {'ok': False, 'message': '已取消', 'cancelled': True}
         folder = picked[0] if isinstance(picked, (list, tuple)) else picked
         return launcher_paths.remember(kind, folder)
+
+    def choose_venv_folder(self) -> dict:
+        """选择 Python 环境目录：空目录会在下次配环境时创建，已有 venv 可直接用。"""
+        if host_alive():
+            return {'ok': False, 'message': '先停止主播程序，再更换环境目录'}
+        window = _state['window']
+        if window is None:
+            return {'ok': False, 'message': '窗口还没准备好'}
+        start = str(self._venv_dir().parent)
+        try:
+            picked = window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
+        except Exception as exc:
+            return {'ok': False, 'message': f'打不开选择框：{exc}'}
+        if not picked:
+            return {'ok': False, 'message': '已取消', 'cancelled': True}
+        folder = Path(picked[0] if isinstance(picked, (list, tuple)) else picked).resolve()
+        python = folder / 'Scripts' / 'python.exe'
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if any(folder.iterdir()) and not python.is_file():
+                return {'ok': False,
+                        'message': '这个目录不是空的，也没有 Scripts\\python.exe；请选空文件夹或现成的 .venv'}
+        except OSError as exc:
+            return {'ok': False, 'message': f'环境目录不可用：{exc}'}
+        if not self._save_venv_dir(folder):
+            return {'ok': False, 'message': '环境目录可用，但保存 launcher_settings.json 失败'}
+        if python.is_file():
+            message = f'环境目录已切换：{folder}'
+        else:
+            message = f'环境目录已切换：{folder}；点「一键配齐」安装依赖'
+        return {'ok': True, 'path': str(folder), 'isCustom': True, 'message': message}
+
+    def reset_venv_folder(self) -> dict:
+        if host_alive():
+            return {'ok': False, 'message': '先停止主播程序，再恢复默认环境目录'}
+        if not self._save_venv_dir(None):
+            return {'ok': False, 'message': '恢复失败：保存 launcher_settings.json 出错'}
+        default = PROJECT / '.venv'
+        return {'ok': True, 'path': str(default), 'isCustom': False,
+                'message': f'已恢复默认环境目录：{default}'}
 
     def open_url(self, url: str) -> dict:
         """去下载页。只允许 http/https，别让页面借这个口子执行本地命令。"""

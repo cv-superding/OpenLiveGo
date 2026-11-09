@@ -134,6 +134,17 @@
                 <span class="guide-eyebrow">第 1 步 / 共 5 步</span>
                 <h3 id="guideEnvTitle">准备运行环境</h3>
                 <p>第一次使用点一次「一键配齐」。自动创建 Python 虚拟环境并安装依赖；不直播游戏不需要装游戏插件。</p>
+                <div class="guide-path-row">
+                  <div class="guide-path-copy">
+                    <span>Python 环境目录</span>
+                    <code id="venvPath">读取中…</code>
+                  </div>
+                  <div class="guide-path-actions">
+                    <button class="ghost-btn" id="btnChooseVenv" type="button">更改目录</button>
+                    <button class="ghost-btn" id="btnResetVenv" type="button" disabled>默认位置</button>
+                  </div>
+                </div>
+                <p class="guide-path-hint">环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
                 <p class="guide-detail" data-guide-status="env">正在检查…</p>
               </div>
               <div class="guide-panel-actions">
@@ -261,8 +272,8 @@
                 <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
                 <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
                 <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
-                <span class="save-hint" id="netHint"></span>
               </div>
+              <p class="set-note" id="netHint"></p>
             </div>
           </div>
 
