@@ -1,2 +1,6 @@
 -r requirements.txt
+# 开发/测试要同时跑两个平台的单测，故两套平台 extras 都装。
+-r requirements-bilibili.txt
+-r requirements-douyin.txt
+pytest>=8,<9
 playwright>=1.55,<2

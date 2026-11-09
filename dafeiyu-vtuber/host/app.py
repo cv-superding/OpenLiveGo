@@ -20,12 +20,11 @@ from .providers import Brain, TTS, AudioStore, ProviderError
 from .game_api import GameContext, SilentTopics
 from .guidance import Guidance
 from .plugins import PluginManager
-from . import bilibili as platform_bilibili
-from . import douyin as platform_douyin
-from .bilibili import ChatIngress
+from .ingress import ChatIngress
 from .web import Hub, create_app
 from .memory import Memory
 from .social import Social
+from .aggregate import EventAggregator
 from .lifecycle import StreamLife
 
 log = logging.getLogger('host')
@@ -73,7 +72,7 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
                 continue  # Don't spend TTS credit if the avatar disappeared while thinking.
             audio = await tts.synthesize(line['text'])
             voiced = time.monotonic()
-            speech = {**line, **audio}
+            speech = {**line, **audio, 'topic_kind': topic.kind, 'source_ids': tuple(getattr(topic, 'source_ids', ()))}
             reason = await hub.play(speech)
             spoken = line['text'] if reason == 'ended' else None
             if spoken and plugins:
@@ -139,13 +138,17 @@ async def run(args):
     scheduler = Scheduler(config['brain'])
     memory = Memory()
     memory.ensure()
-    social = Social(memory)
+    social = Social(memory, config=config.get('social'))
     batcher = ChatBatcher(scheduler, social)
     store = AudioStore(ROOT / 'runtime' / 'audio', config['audio'])
     ingress_queue = asyncio.Queue(maxsize=300)
     platform_name = (config.get('platform') or 'bilibili').strip().lower()
     platform_cfg = config.get(platform_name) or {}
-    platform = platform_douyin if platform_name == 'douyin' else platform_bilibili
+    # 平台 SDK 按需导入：只播 B站 就不必装抖音那套 JS 引擎/签名依赖，反之亦然。
+    if platform_name == 'douyin':
+        from . import douyin as platform
+    else:
+        from . import bilibili as platform
     room_live = platform.room_live
     # 生成模型要早于 ChatIngress 建好：弹幕点单需要在收弹幕时就可用
     media = MediaGen(secrets, ROOT / 'overlay' / 'media')
@@ -180,7 +183,8 @@ async def run(args):
     hub.music = music
     ingress = ChatIngress(ingress_queue, safety, batcher, hub, social,
                           label='抖音' if platform_name == 'douyin' else 'B站',
-                          trigger=media_trigger, plugins=plugins, music=music)
+                          trigger=media_trigger, plugins=plugins, music=music,
+                          aggregator=EventAggregator(config.get('social')))
     hub.status['game_kind'] = game_kind
     hub.status['game_name'] = active_game.get('name') or ''
     hub.game_kinds = plugins.game_kinds()

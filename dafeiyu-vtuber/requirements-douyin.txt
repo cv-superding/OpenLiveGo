@@ -1,0 +1,7 @@
+# 抖音弹幕 extras（vendor/douyin_live，AGPL-3.0）。仅 platform=douyin 时由启动器增量安装。
+# 含 JS 引擎/签名依赖，只播 B站 的用户不会被强装。
+requests>=2.31,<3
+betterproto==2.0.0b6
+websocket-client>=1.7,<2
+PyExecJS>=1.5,<2
+mini_racer>=0.12

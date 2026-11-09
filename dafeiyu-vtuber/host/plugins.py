@@ -11,8 +11,9 @@
 游戏插件（type=game）不挂这些钩子，而是暴露 create_game(ctx)；
 核心按 games.json 的 kind 调用它。
 
-钩子可以同步或 async；异常只会跳过这个插件，不影响直播主流程。
-插件是本机可信代码，不做沙箱；市场界面会明确提示来源和风险。
+钩子可以同步或 async；异常只会跳过这个插件，不影响直播主流程。async 钩子有超时上限。
+插件仍以本机权限运行（不做 OS 沙箱）；声明了 permissions 的插件按能力门控，
+只能用到授权过的上下文字段，市场界面会展示权限并提示来源和风险。
 """
 from __future__ import annotations
 
@@ -33,18 +34,43 @@ HOOK_TIMEOUT = 3.0
 
 
 class PluginContext:
+    """插件能摸到的东西。声明了 permissions 的插件进能力门控（沙箱-lite）：
+    只暴露门控方法，原始 scheduler/hub 不给，memory/status 按权限放行。
+    未声明 permissions 的老插件按本机可信代码对待，保持原样直接暴露。"""
+
     def __init__(self, manager, manifest):
         self.manager = manager
         self.manifest = manifest
-        self.scheduler = manager.scheduler
-        self.hub = manager.hub
-        self.memory = manager.memory
+        declared = manifest.get('permissions')
+        self.restricted = isinstance(declared, list)
+        self.permissions = {str(x) for x in declared} if self.restricted else set()
+        self._scheduler = manager.scheduler
+        self._hub = manager.hub
+        self._memory = manager.memory
+
+    def _allowed(self, permission):
+        return not self.restricted or permission in self.permissions
+
+    @property
+    def scheduler(self):
+        return None if self.restricted else self._scheduler
+
+    @property
+    def hub(self):
+        return None if self.restricted else self._hub
+
+    @property
+    def memory(self):
+        return self._memory if self._allowed('memory') else None
 
     def offer(self, text, kind='plugin', priority=55, key=None, ttl=None, gate=None, screen=None,
               reply_uid='', reply_names=(), reply_text=''):
-        if self.scheduler is None or not str(text or '').strip():
+        if not self._allowed('speak'):
+            log.warning('Plugin %s offer denied (missing speak permission)', self.manifest.get('id', '?'))
             return False
-        return self.scheduler.offer(
+        if self._scheduler is None or not str(text or '').strip():
+            return False
+        return self._scheduler.offer(
             str(text), kind, priority, key, ttl, gate, screen,
             reply_uid, tuple(reply_names or ()), reply_text,
         )
@@ -54,7 +80,9 @@ class PluginContext:
 
     @property
     def status(self):
-        return getattr(self.hub, 'status', {}) if self.hub is not None else {}
+        if not self._allowed('status'):
+            return {}
+        return getattr(self._hub, 'status', {}) if self._hub is not None else {}
 
 
 class PluginManager:

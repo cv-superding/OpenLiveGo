@@ -163,6 +163,9 @@ class Hub:
             if reason == 'ended':
                 await self.note_activity('speech', speech['text'], emotion=speech.get('emotion'),
                                          speech_id=speech.get('id'))
+                # 播放回执：这句话真的念完了，并溯源到触发它的观众事件，控制台/插件据此标记「已播报」。
+                await self.broadcast('speech_receipt', speech_id=speech.get('id'), topic_kind=speech.get('topic_kind'),
+                                     source_ids=list(speech.get('source_ids') or ()), text=speech['text'])
             return reason
         finally:
             self.pending, self.ack = None, None
@@ -1082,10 +1085,10 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             name, text, kind = str(body['name'])[:24].strip() or '测试观众', str(body.get('text', ''))[:200], body.get('kind')
         except (ValueError, KeyError, TypeError, AttributeError):
             raise web.HTTPBadRequest()
-        if kind not in ('danmaku', 'enter', 'gift', 'like'):
+        if kind not in ('danmaku', 'enter', 'gift', 'like', 'follow', 'sc'):
             raise web.HTTPBadRequest()
         text = {'enter': '来到直播间', 'gift': f'送出 {text or "小花花"} × 1',
-                'like': '点赞了直播间'}.get(kind, text)
+                'like': '点赞了直播间', 'follow': '关注了主播', 'sc': text or '醒目留言支持一下'}.get(kind, text)
         if not text:
             raise web.HTTPBadRequest()
         uid = str(zlib.crc32(name.encode('utf-8')) % 10**8 + 1)  # 同一个昵称就是同一个人，方便测熟人

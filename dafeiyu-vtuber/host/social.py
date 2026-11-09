@@ -24,23 +24,28 @@ IDLE_KINDS = {
 
 
 class Social:
-    def __init__(self, memory, clock=time.monotonic, wall=datetime.now, rng=None):
+    def __init__(self, memory, clock=time.monotonic, wall=datetime.now, rng=None, config=None):
         self.memory, self.clock, self.wall = memory, clock, wall
         self.rng = rng or random.Random()
+        c = config or {}
         self.chats = deque(maxlen=200)          # 弹幕时间戳，判断气氛
         self.speakers = {}                      # uid -> {'name', 'count', 'replied'}
         self.greeted = set()
         self.last_greet = float('-inf')
-        # 点赞/关注的道谢节流；抖音默认放得比 B站 宽，避免互动消息把牌局台词挤掉
+        # 点赞/关注的道谢节流；默认值与旧版一致，可由 config.yaml 的 social 段覆盖。
         self.last_cheer = float('-inf')
         self.last_follow = float('-inf')
-        self.cheer_gap = 240
-        self.follow_gap = 90
+        self.cheer_gap = c.get('cheer_gap_seconds', 240)
+        self.follow_gap = c.get('follow_gap_seconds', 90)
+        self.greet_gap = c.get('greet_gap_seconds', 150)
+        self.gift_chance = c.get('gift_chance', 0.7)
         self.idle_used = {}
         self.mood = ('平常', '', float('-inf'))
         self.tension = ''
         self.started = None                     # 开播的墙钟时间，由 lifecycle 设置
         self.last_priority = 50
+        self.last_names = ()
+        self.last_ids = ()                      # 最近一批被接住的事件 id，供播放回执溯源
 
     # ---------- 观察 ----------
     def observe(self, item):
@@ -92,7 +97,7 @@ class Social:
         asked = any(w in text for w in QUESTION)
         who = self.speakers.get(item['uid'], {})
         if kind == 'gift':
-            p = .7
+            p = self.gift_chance
         elif addressed:
             p = .95
         elif asked:
@@ -120,6 +125,7 @@ class Social:
         chosen.sort(key=lambda x: -self.chance(x, x['uid'] in regulars))
         chosen = chosen[:3]
         self.last_names = tuple(x['name'] for x in chosen)
+        self.last_ids = tuple(str(x['id']) for x in chosen if x.get('id'))
         # 排队优先级（越小越先说）：有人找她就插到日常牌局话题（层数45、出牌思路22–38）前面，
         # 只让残血/开打精英Boss/通关倒下这类关键时刻排在前面。卡牌游戏没有出牌时限，打牌不耽误聊天。
         talking_to_her = any(any(w in x['text'].lower() for w in ADDRESS) or any(w in x['text'] for w in QUESTION) for x in chosen)
@@ -156,7 +162,7 @@ class Social:
     def greet(self, item):
         """熟人进场：偶尔认出来打个招呼。返回话题文本或 None。"""
         uid = item['uid']
-        if uid in self.greeted or self.clock() - self.last_greet < 150:
+        if uid in self.greeted or self.clock() - self.last_greet < self.greet_gap:
             return None
         note = self.memory.viewer_note(uid)
         if note is None:

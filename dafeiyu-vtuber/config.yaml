@@ -120,6 +120,19 @@ audio:
   retention_seconds: 1800
   max_files: 160
   max_bytes: 100000000
+social:
+  # 道谢/招呼节流（秒）：点赞、关注、熟人进场各自多久最多说一句。改完重启生效。
+  cheer_gap_seconds: 240
+  follow_gap_seconds: 90
+  greet_gap_seconds: 150
+  # 礼物被接话的概率（0–1）：越高越常感谢礼物，但不鼓励消费。
+  gift_chance: 0.7
+  # 跨平台事件聚合（秒）：进场/关注按同一 uid 冷却去重，礼物按相同文本短窗口去重。
+  # 0 = 关闭该项去重。抖音上游已做连击总量与点赞窗口，这里只做最终的跨平台去重。
+  enter_gap_seconds: 60
+  gift_gap_seconds: 10
+  # 聚合表最多记多少个 key，超出淘汰最旧，避免内存无界增长。
+  aggregate_max_keys: 2000
 safety:
   # 追加敏感词，不替代内置规则；只在本地过滤，不会发到模型。
   extra_blocked_words: []

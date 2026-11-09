@@ -6,6 +6,9 @@
   "description": "每到整点让大肥鱼报一次时间，顺口提醒大家喝水或活动一下。",
   "type": "python",
   "entry": "plugin.py",
+  "permissions": [
+    "speak"
+  ],
   "tags": [
     "直播",
     "互动"

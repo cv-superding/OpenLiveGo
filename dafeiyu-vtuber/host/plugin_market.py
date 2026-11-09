@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import urllib.parse
 import urllib.request
@@ -43,6 +44,27 @@ TYPES = ('python', 'persona', 'game')
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 MAX_CATALOG_BYTES = 1_000_000
 MAX_PLUGIN_BYTES = 20_000_000
+# 解压后累计上限：单个文件都不大、但成千上万个小文件也能撑爆磁盘（zip 炸弹）。
+MAX_PLUGIN_TOTAL_BYTES = 60_000_000
+MAX_BACKUP_VERSIONS = 5
+PERMISSIONS = ('speak', 'memory', 'status')
+
+
+def _backup_root() -> Path:
+    return PLUGINS / '.backup'
+
+
+def _version_key(version: str) -> tuple:
+    parts = re.findall(r'\d+', str(version or ''))
+    return tuple(int(p) for p in parts[:4]) or (0,)
+
+
+def _newer(candidate: str, current: str) -> bool:
+    return _version_key(candidate) > _version_key(current)
+
+
+def _safe_version(version: str) -> str:
+    return re.sub(r'[^0-9A-Za-z._-]', '_', str(version or 'unknown'))[:40] or 'unknown'
 
 
 def _read_json(path: Path, fallback):
@@ -105,6 +127,12 @@ def read_manifest(folder: Path) -> dict | None:
         'file': str(data.get('file') or ''),
         'game': data.get('game') if isinstance(data.get('game'), dict) else {},
     }
+    # 只有显式声明 permissions 的插件才进能力门控；未声明的老插件按本机可信代码放行。
+    if isinstance(data.get('permissions'), list):
+        manifest['permissions'] = [str(x)[:24] for x in data['permissions'] if isinstance(x, str)][:16]
+    # 插件额外 Python 依赖：基础环境不装这些，装/配插件环境时才增量补装。
+    if isinstance(data.get('requirements'), list):
+        manifest['requirements'] = [str(x)[:120] for x in data['requirements'] if isinstance(x, str)][:20]
     try:
         target = _safe_relative(folder, manifest['entry'] if kind in ('python', 'game') else manifest['file'])
         if not target.is_file():
@@ -175,6 +203,8 @@ def _entry_from_remote(item: dict) -> dict | None:
         'license': str(item.get('license') or '')[:80],
         'readme': str(item.get('readme') or '')[:120000],
         'game': item.get('game') if isinstance(item.get('game'), dict) else {},
+        'permissions': [str(x)[:24] for x in (item.get('permissions') or []) if isinstance(x, str)][:16],
+        'requirements': [str(x)[:120] for x in (item.get('requirements') or []) if isinstance(x, str)][:20],
         'source': 'remote',
         'builtin': False,
         'download': download,
@@ -233,7 +263,12 @@ def catalog(include_remote: bool = True) -> dict:
         entry['installed'] = bool(installed_manifest)
         entry['enabled'] = bool(installed_manifest and state.get(plugin_id))
         entry['installedVersion'] = installed_manifest['version'] if installed_manifest else ''
-        entry['updateAvailable'] = bool(installed_manifest and installed_manifest['version'] != entry['version'])
+        entry['updateAvailable'] = bool(installed_manifest and _newer(entry['version'], installed_manifest['version']))
+        perms = (installed_manifest or entry).get('permissions')
+        entry['permissions'] = perms if isinstance(perms, list) else []
+        reqs = (installed_manifest or entry).get('requirements')
+        entry['requirements'] = reqs if isinstance(reqs, list) else []
+        entry['rollbackAvailable'] = bool(installed_manifest and _backup_versions(plugin_id))
         builtin_folder = Path(entry['folder']) if entry.get('folder') else None
         if installed_manifest:
             entry['readme'] = _readme_text(folder, installed_manifest.get('readmeFile'))
@@ -266,12 +301,18 @@ def _extract_zip(data: bytes, dest: Path) -> Path:
     extract = dest / 'extract'
     extract.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive) as zf:
+        total = 0
         for member in zf.infolist():
             name = member.filename.replace('\\', '/')
-            if name.startswith('/') or '..' in Path(name).parts:
+            if name.startswith('/') or '..' in Path(name).parts or re.match(r'^[A-Za-z]:', name):
                 raise ValueError('插件压缩包包含越界路径')
+            if stat.S_ISLNK(member.external_attr >> 16):
+                raise ValueError('插件压缩包包含符号链接')
             if member.file_size > MAX_PLUGIN_BYTES:
                 raise ValueError('插件压缩包解压后过大')
+            total += member.file_size
+            if total > MAX_PLUGIN_TOTAL_BYTES:
+                raise ValueError('插件压缩包解压后总量过大')
         zf.extractall(extract)
     if read_manifest(extract):
         return extract
@@ -330,9 +371,17 @@ def install(plugin_id: str, force: bool = False, opener=None) -> dict:
         manifest = read_manifest(source_dir)
         if not manifest or manifest['id'] != plugin_id:
             return {'ok': False, 'message': '插件清单不合法或 ID 不匹配'}
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(source_dir, target)
+        backup_path = _backup_current(target, plugin_id)
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(source_dir, target)
+        except OSError:
+            # 覆盖中途失败：把刚备份的旧版本还原回去，不留半残插件。
+            if backup_path is not None:
+                shutil.rmtree(target, ignore_errors=True)
+                shutil.copytree(backup_path, target)
+            raise
         state = _state()
         state[plugin_id] = True
         _write_json(STATE, state)
@@ -357,6 +406,69 @@ def uninstall(plugin_id: str) -> dict:
     state.pop(plugin_id, None)
     _write_json(STATE, state)
     return {'ok': True, 'message': '已卸载，重启主播程序后生效'}
+
+
+def _backup_current(target: Path, plugin_id: str):
+    """覆盖安装前把现有版本备份到 .backup/<id>/<version>，返回备份路径（无旧版本则 None）。"""
+    if not target.exists():
+        return None
+    manifest = read_manifest(target)
+    version = _safe_version(manifest['version'] if manifest else 'unknown')
+    dest = _backup_root() / plugin_id / version
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(target, dest)
+    _prune_backups(plugin_id)
+    return dest
+
+
+def _backup_versions(plugin_id: str) -> list:
+    root = _backup_root() / plugin_id
+    if not root.is_dir():
+        return []
+    return sorted((d.name for d in root.iterdir() if d.is_dir()), key=_version_key)
+
+
+def _prune_backups(plugin_id: str):
+    root = _backup_root() / plugin_id
+    if not root.is_dir():
+        return
+    versions = sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: _version_key(d.name))
+    for old in versions[:-MAX_BACKUP_VERSIONS]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def backup_versions(plugin_id: str) -> list:
+    return _backup_versions(_safe_id(plugin_id))
+
+
+def plugin_requirements(plugin_id: str) -> list:
+    """插件声明的额外 pip 依赖（增量安装用）。过滤掉 pip 选项，只留包要求字符串。"""
+    manifest = read_manifest(_in_installed(_safe_id(plugin_id)))
+    raw = manifest.get('requirements') or [] if manifest else []
+    return [r.strip() for r in raw if r.strip() and not r.strip().startswith('-')]
+
+
+def rollback(plugin_id: str) -> dict:
+    plugin_id = _safe_id(plugin_id)
+    target = _in_installed(plugin_id)
+    versions = _backup_versions(plugin_id)
+    if not versions:
+        return {'ok': False, 'message': '没有可回滚的备份'}
+    source = _backup_root() / plugin_id / versions[-1]
+    try:
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(source, target)
+    except OSError as exc:
+        return {'ok': False, 'message': f'回滚失败：{exc}'}
+    manifest = read_manifest(target)
+    state = _state()
+    state[plugin_id] = True
+    _write_json(STATE, state)
+    version = manifest['version'] if manifest else versions[-1]
+    return {'ok': True, 'message': f'已回滚到 {version}，重启主播程序后生效', 'version': version}
 
 
 def ensure_game_plugin(kind: str, force: bool = False) -> str | None:

@@ -20,6 +20,7 @@ class Topic:
     screen: str = field(default=None, compare=False)  # 牌局话题产生时的画面；画面变了就不说
     reply_names: tuple = field(default=(), compare=False)  # 回弹幕：回的是谁，话里要叫出昵称
     reply_text: str = field(default='', compare=False)  # 已过滤的观众原话；用于核对记忆依据
+    source_ids: tuple = field(default=(), compare=False)  # 触发这句话的观众事件 id；播放回执据此溯源
 
 
 class Gate:
@@ -58,7 +59,7 @@ class Scheduler:
         while self.game_said and now - self.game_said[0] >= 60:
             self.game_said.popleft()
 
-    def offer(self, text, kind='game', priority=30, key=None, ttl=None, gate=None, screen=None, reply_uid='', reply_names=(), reply_text=''):
+    def offer(self, text, kind='game', priority=30, key=None, ttl=None, gate=None, screen=None, reply_uid='', reply_names=(), reply_text='', source_ids=()):
         self.purge()
         now = self.clock()
         key = key or text
@@ -68,7 +69,7 @@ class Scheduler:
         if len(self.seen) > 4000:
             self.seen.pop(next(iter(self.seen)))
         t = Topic(priority, next(self.counter), text, kind, key, now,
-                  now + (ttl or self.c['topic_ttl_seconds']), gate, reply_uid, screen, tuple(reply_names), reply_text)
+                  now + (ttl or self.c['topic_ttl_seconds']), gate, reply_uid, screen, tuple(reply_names), reply_text, tuple(source_ids))
         heapq.heappush(self.queue, t)
         if len(self.queue) > self.c['queue_size']:
             candidates = [q for q in self.queue if not q.reply_uid]
@@ -144,7 +145,8 @@ class ChatBatcher:
                       '\n请直接回复这条弹幕，不要跳过或改聊其他话题。')
             if self.scheduler.offer(prompt, 'chat', 10,
                     key=f'direct-chat:{item.get("id", next(self.scheduler.counter))}',
-                    ttl=float('inf'), reply_uid=uid, reply_names=(item['name'],), reply_text=text):
+                    ttl=float('inf'), reply_uid=uid, reply_names=(item['name'],), reply_text=text,
+                    source_ids=(str(item['id']),) if item.get('id') else ()):
                 times.append(now)
             return
         key = ''.join(text.lower().split())
@@ -153,7 +155,7 @@ class ChatBatcher:
             return
         if len(self.items) < 100:
             self.items[key] = {'text': text, 'name': item['name'], 'kind': item['kind'], 'count': 1,
-                               'uid': item.get('uid', ''), 'at': self.scheduler.clock()}
+                               'uid': item.get('uid', ''), 'id': item.get('id', ''), 'at': self.scheduler.clock()}
 
     def flush(self, force=False):
         now = self.scheduler.clock()
@@ -171,11 +173,12 @@ class ChatBatcher:
             if text:
                 self.scheduler.offer(text, 'chat', self.social.last_priority,
                                      key='chat:' + '|'.join(x['text'] for x in items[:3]),
-                                     reply_names=self.social.last_names)
+                                     reply_names=self.social.last_names, source_ids=self.social.last_ids)
         elif items:
             picked = items[:3]
             text = '合并观众消息（不必逐条回复，只挑有趣的；感谢支持但不鼓励消费）：' + '；'.join(
                 f'{x["name"]}说{x["text"]}（{x["count"]}条相似）' for x in picked)
             self.scheduler.offer(text, 'chat', 40 if picked[0]['kind'] == 'sc' else 55,
                                  key='chat:' + '|'.join(x['text'] for x in picked),
-                                 reply_names=tuple(x['name'] for x in picked))
+                                 reply_names=tuple(x['name'] for x in picked),
+                                 source_ids=tuple(str(x['id']) for x in picked if x.get('id')))

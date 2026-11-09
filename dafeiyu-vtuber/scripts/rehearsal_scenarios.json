@@ -1,0 +1,117 @@
+{
+  "scenarios": [
+    {
+      "name": "happy-path",
+      "description": "六类观众事件走真实管线，假形象正常回执，应说出多句并全部 ended。",
+      "steps": [
+        {"action": "inject", "events": [
+          {"kind": "danmaku", "name": "海盐汽水", "text": "大肥鱼为什么先叠格挡呀？", "uid": "101"},
+          {"kind": "sc", "name": "深海潜水员", "text": "这张牌看起来好厉害！", "uid": "102"},
+          {"kind": "gift", "name": "鲸落", "gift": "小花花", "num": 3, "uid": "103"},
+          {"kind": "follow", "name": "新朋友", "uid": "104"},
+          {"kind": "like", "name": "珍珠泡泡", "text": "点了 12 个赞", "uid": "105"},
+          {"kind": "enter", "name": "路人甲", "uid": "106"}
+        ]},
+        {"action": "wait", "seconds": 3.0}
+      ],
+      "expect": {"injected": 6, "accepted": ">=6", "outcomes.ended": ">=3", "dropped_full": 0}
+    },
+    {
+      "name": "ack-drop",
+      "description": "形象页不回 speech_done：播放超时并触发退避计数。",
+      "fault": "drop",
+      "audio_grace": 0.05,
+      "steps": [
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小明", "text": "在吗？", "uid": "1"}]},
+        {"action": "wait", "seconds": 1.6}
+      ],
+      "expect": {"outcomes.timeout": ">=1", "avatar.ack_timeouts": ">=1"}
+    },
+    {
+      "name": "ack-delay-ok",
+      "description": "回执延迟但仍落在播放宽限内：正常 ended。",
+      "fault": "delay",
+      "delay": 0.2,
+      "audio_grace": 0.6,
+      "steps": [
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小明", "text": "在吗？", "uid": "1"}]},
+        {"action": "wait", "seconds": 1.6}
+      ],
+      "expect": {"outcomes.ended": ">=1"}
+    },
+    {
+      "name": "ack-delay-late",
+      "description": "回执延迟超过播放宽限：判超时，不无限等待。",
+      "fault": "delay",
+      "delay": 1.3,
+      "audio_grace": 0.05,
+      "steps": [
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小明", "text": "在吗？", "uid": "1"}]},
+        {"action": "wait", "seconds": 1.8}
+      ],
+      "expect": {"outcomes.timeout": ">=1"}
+    },
+    {
+      "name": "ack-error",
+      "description": "形象页回执 error：播放结果为 error，管线不卡死。",
+      "fault": "error",
+      "steps": [
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小明", "text": "在吗？", "uid": "1"}]},
+        {"action": "wait", "seconds": 1.2}
+      ],
+      "expect": {"outcomes.error": ">=1"}
+    },
+    {
+      "name": "rate-limit",
+      "description": "每分钟只许一句：五条弹幕只说一句，其余留在有界队列里。",
+      "config": {"requests_per_minute": 1},
+      "steps": [
+        {"action": "inject", "events": [
+          {"kind": "danmaku", "name": "甲", "text": "第一条？", "uid": "1"},
+          {"kind": "danmaku", "name": "乙", "text": "第二条？", "uid": "2"},
+          {"kind": "danmaku", "name": "丙", "text": "第三条？", "uid": "3"},
+          {"kind": "danmaku", "name": "丁", "text": "第四条？", "uid": "4"},
+          {"kind": "danmaku", "name": "戊", "text": "第五条？", "uid": "5"}
+        ]},
+        {"action": "wait", "seconds": 1.5}
+      ],
+      "expect": {"popped_total": 1, "peak_scheduler_queue": ">=4"}
+    },
+    {
+      "name": "queue-flood",
+      "description": "队列洪泛：上限 20，灌 100 条，多余的被有界丢弃，峰值不超上限。",
+      "queue_size": 20,
+      "steps": [
+        {"action": "flood", "count": 100, "kind": "danmaku"},
+        {"action": "wait", "seconds": 1.0}
+      ],
+      "expect": {"injected": 100, "dropped_full": 80, "peak_ingress_queue": 20}
+    },
+    {
+      "name": "avatar-reconnect",
+      "description": "形象断连后重连：断连期间不播报，重连后恢复说话。",
+      "steps": [
+        {"action": "disconnect"},
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小明", "text": "断线时发的？", "uid": "1"}]},
+        {"action": "wait", "seconds": 0.6},
+        {"action": "set_fault", "fault": "ok"},
+        {"action": "reconnect"},
+        {"action": "inject", "events": [{"kind": "danmaku", "name": "小红", "text": "重连后发的？", "uid": "2"}]},
+        {"action": "wait", "seconds": 1.6}
+      ],
+      "expect": {"outcomes.ended": ">=1", "avatar.player_id": "rehearsal-avatar"}
+    },
+    {
+      "name": "follow-sc",
+      "description": "关注与醒目留言都能被接收并触发回复（test-chat 也支持这两类）。",
+      "steps": [
+        {"action": "inject", "events": [
+          {"kind": "follow", "name": "新粉", "uid": "11"},
+          {"kind": "sc", "name": "老板", "text": "醒目留言支持一下！", "uid": "12"}
+        ]},
+        {"action": "wait", "seconds": 2.0}
+      ],
+      "expect": {"accepted": ">=2", "outcomes.ended": ">=2", "popped_by_kind.chat": ">=2"}
+    }
+  ]
+}
