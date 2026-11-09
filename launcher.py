@@ -698,6 +698,59 @@ class Api:
             return {'ok': False, 'message': '项目里的插件模块不可用'}
         return plugin_market.install(plugin_id, force=True, opener=self._network_opener())
 
+    def rollback_plugin(self, plugin_id: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'message': '项目里的插件模块不可用'}
+        return plugin_market.rollback(plugin_id)
+
+    def plugin_backups(self, plugin_id: str) -> dict:
+        if plugin_market is None:
+            return {'ok': False, 'versions': []}
+        return {'ok': True, 'versions': plugin_market.backup_versions(plugin_id)}
+
+    def setup_plugin_environment(self, plugin_id: str) -> dict:
+        """增量配插件环境：先确保基础（核心+当前平台）在，再只补装该插件声明的额外依赖。
+
+        基础一键配环境永远不装插件依赖；不想播游戏的人不会被强装游戏环境。
+        """
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
+            _state['busy'] = True
+        try:
+            if host_alive():
+                return {'ok': False, 'message': '先停止主播程序，再配插件环境'}
+            if plugin_market is None:
+                return {'ok': False, 'message': '项目里的插件模块不可用'}
+            reqs = plugin_market.plugin_requirements(plugin_id)
+            base = self._install_dependencies(start=5, end=60)
+            if not base.get('ok'):
+                return base
+            if not reqs:
+                self._push('setProgress', 100, '插件环境已就绪')
+                self._log(f'插件 {plugin_id} 无需额外 Python 依赖', 'ok')
+                return {'ok': True, 'message': '基础环境已就绪；该插件无需额外 Python 依赖'}
+            py = self._venv_python()
+            env = dict(os.environ)
+            launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
+            env['PYTHONUTF8'] = '1'
+            self._push('setProgress', 70, '增量补装插件依赖…')
+            self._log(f'增量安装插件 {plugin_id} 声明的依赖：{", ".join(reqs)}')
+            try:
+                code, lines = self._stream_process(
+                    [str(py), '-m', 'pip', 'install', '--disable-pip-version-check', *reqs],
+                    env, 70, 96, '安装插件依赖')
+            except (OSError, subprocess.SubprocessError) as exc:
+                return {'ok': False, 'message': f'启动 pip 失败：{exc}'}
+            if code != 0:
+                tail = ' / '.join(line.strip() for line in (lines or [])[-3:] if line.strip())
+                return {'ok': False, 'message': f'插件依赖安装失败（退出码 {code}）：{tail or "看日志"}'}
+            self._push('setProgress', 100, '插件环境已就绪')
+            self._log(f'插件 {plugin_id} 增量依赖安装完成', 'ok')
+            return {'ok': True, 'message': f'已增量补装 {len(reqs)} 项插件依赖，重启主播程序后生效'}
+        finally:
+            _state['busy'] = False
+
     def uninstall_plugin(self, plugin_id: str) -> dict:
         if plugin_market is None:
             return {'ok': False, 'message': '项目里的插件模块不可用'}
@@ -957,6 +1010,17 @@ class Api:
         finally:
             _state['busy'] = False
 
+    def _platform_name(self) -> str:
+        """读 config.yaml 的 platform，决定增量装哪套平台 extras；读不到默认 B站。"""
+        try:
+            for line in (PROJECT / 'config.yaml').read_text(encoding='utf-8').splitlines():
+                if line.strip().startswith('platform:'):
+                    name = line.split(':', 1)[1].split('#')[0].strip().lower()
+                    return name if name in ('bilibili', 'douyin') else 'bilibili'
+        except OSError:
+            pass
+        return 'bilibili'
+
     def _install_dependencies(self, start: int = 0, end: int = 100) -> dict:
         span = max(0, end - start)
         def pct(value):
@@ -985,26 +1049,34 @@ class Api:
             py = self._venv_python()
         if not py.is_file():
             return {'ok': False, 'message': '虚拟环境里没有 python.exe'}
-        requirements = PROJECT / 'requirements.txt'
-        if not requirements.is_file():
-            return {'ok': False, 'message': 'requirements.txt 不存在'}
         env = dict(os.environ)
         launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
         env['PYTHONUTF8'] = '1'
+        platform = self._platform_name()
+        # 基础只装通用核心 + 当前平台 extras；游戏插件依赖不在这里装（装插件时增量补）。
+        files = [(PROJECT / 'requirements.txt', '核心'), (PROJECT / f'requirements-{platform}.txt', platform)]
         self._push('setProgress', pct(12), '安装依赖…')
-        self._log('开始安装 Python 依赖（日志较多，请稍候）…')
-        try:
-            code, lines = self._stream_process(
-                [str(py), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(requirements)],
-                env, pct(14), pct(94), '安装依赖')
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {'ok': False, 'message': f'启动 pip 失败：{exc}'}
-        if code != 0:
-            tail = ' / '.join(line.strip() for line in (lines or [])[-3:] if line.strip())
-            return {'ok': False, 'message': f'依赖安装失败（退出码 {code}）：{tail or "看日志"}'}
+        self._log(f'开始安装 Python 依赖（核心 + {platform} 平台，日志较多，请稍候）…')
+        for index, (req, label) in enumerate(files):
+            if not req.is_file():
+                return {'ok': False, 'message': f'{req.name} 不存在'}
+            try:
+                code, lines = self._stream_process(
+                    [str(py), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(req)],
+                    env, pct(14 + index * 40), pct(54 + index * 40), f'安装{label}依赖')
+            except (OSError, subprocess.SubprocessError) as exc:
+                return {'ok': False, 'message': f'启动 pip 失败：{exc}'}
+            if code != 0:
+                tail = ' / '.join(line.strip() for line in (lines or [])[-3:] if line.strip())
+                return {'ok': False, 'message': f'依赖安装失败（退出码 {code}）：{tail or "看日志"}'}
+        verify_imports = 'import aiohttp, yaml, dotenv, pypinyin'
+        if platform == 'bilibili':
+            verify_imports += ', brotli, pure_protobuf'
+        else:
+            verify_imports += ', requests, betterproto, websocket, execjs, py_mini_racer'
         try:
             verify = subprocess.run(
-                [str(py), '-c', 'import aiohttp, yaml, dotenv, pypinyin'],
+                [str(py), '-c', verify_imports],
                 capture_output=True, timeout=60, creationflags=NO_WINDOW)
             if verify.returncode != 0:
                 return {'ok': False, 'message': '安装完成但导入检查失败，看日志末尾'}

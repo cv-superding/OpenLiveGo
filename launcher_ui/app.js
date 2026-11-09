@@ -745,6 +745,33 @@ async function loadGamePage() {
   await loadGameEnvironment();
 }
 
+async function setupGameEnvironment() {
+  if (!api || toolBusy) return;
+  const env = gameEnv || await api.get_game_environment().catch(() => null);
+  const pluginId = (env && env.plugin && (env.plugin.plugin || env.plugin.pluginId)) || '';
+  if (!pluginId) {
+    appendLog('当前没有已安装的游戏插件；先去插件市场安装，再回来增量配环境', 'warn');
+    switchTab('plugins');
+    return;
+  }
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnGameEnv');
+  if (button) button.classList.add('is-loading');
+  appendLog(`增量配置游戏插件 ${pluginId} 的运行环境：基础 + 该插件声明的额外依赖…`, '');
+  try {
+    const result = await api.setup_plugin_environment(pluginId);
+    appendLog((result && result.message) || '插件环境配置完成', result && result.ok ? 'ok' : 'bad');
+  } catch (err) {
+    appendLog(`配插件环境失败：${err}`, 'bad');
+  } finally {
+    if (button) button.classList.remove('is-loading');
+    toolBusy = false;
+    setToolBusy(false);
+    await loadGameEnvironment();
+  }
+}
+
 async function chooseGameDir() {
   if (!api) return;
   const result = await api.choose_folder('game').catch(() => null);
@@ -2912,6 +2939,10 @@ function pluginFact(box, label, value) {
   box.appendChild(fact);
 }
 
+function pluginPermissionLabel(perm) {
+  return { speak: '发言', memory: '记忆', status: '读取状态' }[perm] || perm;
+}
+
 function openPluginDetail(item) {
   if (!item) return;
   pluginDetailId = item.id;
@@ -2932,6 +2963,9 @@ function openPluginDetail(item) {
   if (item.license) pluginFact(facts, '许可证', item.license);
   if (item.game && item.game.kind) pluginFact(facts, '游戏适配器', item.game.kind);
   if (item.game && (item.game.capabilities || []).length) pluginFact(facts, '能力', item.game.capabilities.join('、'));
+  if ((item.permissions || []).length) pluginFact(facts, '权限', item.permissions.map(pluginPermissionLabel).join('、'));
+  else if (item.type === 'python') pluginFact(facts, '权限', '未声明（按本机可信代码完整访问）');
+  if ((item.requirements || []).length) pluginFact(facts, '额外依赖', item.requirements.join('、'));
   if ((item.tags || []).length) pluginFact(facts, '标签', item.tags.join('、'));
 
   const links = $('pdLinks');
@@ -2981,6 +3015,8 @@ function openPluginDetail(item) {
   else {
     addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
     if (item.updateAvailable) addAction('更新', 'update', true);
+    if (item.rollbackAvailable) addAction('回滚', 'rollback');
+    if ((item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
   modal.hidden = false;
@@ -3058,6 +3094,13 @@ function renderPlugins() {
       card.appendChild(tags);
     }
 
+    if ((item.permissions || []).length) {
+      const perms = document.createElement('div');
+      perms.className = 'plugin-perms';
+      perms.textContent = `权限：${item.permissions.map(pluginPermissionLabel).join('、')}`;
+      card.appendChild(perms);
+    }
+
     const status = document.createElement('div');
     status.className = 'plugin-status';
     if (!item.installed) {
@@ -3103,6 +3146,7 @@ function renderPlugins() {
     } else {
       addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.updateAvailable) addAction('更新', 'update', 'primary');
+      if (item.rollbackAvailable) addAction('回滚', 'rollback');
       addAction('卸载', 'uninstall');
     }
     card.appendChild(actions);
@@ -3144,14 +3188,17 @@ async function runPluginAction(item, action) {
     }
   }
   if (action === 'uninstall' && !window.confirm(`卸载「${item.name}」？`)) return;
+  if (action === 'rollback' && !window.confirm(`把「${item.name}」回滚到上一个备份版本？`)) return;
 
   pluginBusy = true;
   renderPlugins();
-  const labels = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用' };
+  const labels = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖' };
   try {
     let result;
     if (action === 'install') result = await api.install_plugin(item.id);
     else if (action === 'update') result = await api.update_plugin(item.id);
+    else if (action === 'rollback') result = await api.rollback_plugin(item.id);
+    else if (action === 'deps') result = await api.setup_plugin_environment(item.id);
     else if (action === 'uninstall') result = await api.uninstall_plugin(item.id);
     else result = await api.set_plugin_enabled(item.id, action === 'enable');
     const hint = $('pluginHint');
@@ -3231,7 +3278,7 @@ function bind() {
   $('btnObsPreview').addEventListener('click', previewObs);
   $('btnObsRestart').addEventListener('click', restartHostAction);
   $('btnObsRefresh').addEventListener('click', () => loadObs(true));
-  $('btnGameEnv').addEventListener('click', () => switchTab('env'));
+  $('btnGameEnv').addEventListener('click', setupGameEnvironment);
   $('btnGameMarket').addEventListener('click', () => switchTab('plugins'));
   $('btnGamePluginDetail').addEventListener('click', openActiveGamePluginDetail);
   $('gameActiveSelect').addEventListener('change', async () => {
