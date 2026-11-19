@@ -368,7 +368,7 @@
         onReadyReset(msg);
         break;
       case 'action':
-        // 手动动作（跳舞等）：由启动器控制台或控制页触发。
+        // 手动动作（跳舞等）：由启动器控制台触发。
         // renderCall 会先确认渲染器实现了 playAction，video/rig 包没有就静默忽略。
         renderCall('playAction', msg.action);
         break;

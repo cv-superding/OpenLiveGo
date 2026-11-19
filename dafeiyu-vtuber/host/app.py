@@ -329,7 +329,8 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='synthetic chat/game, real paid DeepSeek + ElevenLabs')
     parser.add_argument('--offline', action='store_true', help='implies dry-run; fixed text + test tone, zero paid APIs')
     parser.add_argument('--live-game', action='store_true', help='in dry-run read real STS2 instead of fake game')
-    parser.add_argument('--manual-chat', action='store_true', help='implies dry-run; no fake danmaku, type your own on /overlay/control/')
+    parser.add_argument('--manual-chat', action='store_true',
+                        help='implies dry-run; no fake danmaku, send your own from the desktop launcher')
     parser.add_argument('--max-speeches', type=int, default=0, help='stop generating after N speeches, 0 = unlimited')
     args = parser.parse_args()
     if args.offline or args.manual_chat:

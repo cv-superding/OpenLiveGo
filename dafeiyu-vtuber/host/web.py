@@ -274,8 +274,9 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
 
     async def overlay(request):
         page = request.match_info['page']
+        # control 页已并入桌面启动器，这里不再提供；留 404 让旧书签自然失效。
         if page not in ('stage', 'danmaku', 'subtitle', 'status', 'avatar', 'avatar-placeholder',
-                        'preview', 'control', 'media', 'music'):
+                        'preview', 'media', 'music'):
             raise web.HTTPNotFound()
         if not request.path.endswith('/') and 'resource' not in request.match_info:
             raise web.HTTPFound(request.path + '/')
@@ -316,7 +317,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
     jobs = set()
 
     async def stream(request):
-        # 控制页的开播/下播按钮。只接受本机同源页面发来的请求。
+        # 桌面启动器的开播/下播按钮（经本地代理转发）。只接受本机同源请求。
         if life is None or request.headers.get('Origin') != f'{request.scheme}://{request.host}':
             raise web.HTTPForbidden()
         try:
@@ -324,9 +325,9 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
         except (ValueError, AttributeError):
             raise web.HTTPBadRequest()
         if action == 'start':
-            await life.start('控制页')
+            await life.start('启动器')
         elif action == 'end':
-            job = asyncio.create_task(life.end('控制页'))  # 要等道别说完，后台跑
+            job = asyncio.create_task(life.end('启动器'))  # 要等道别说完，后台跑
             jobs.add(job)
             job.add_done_callback(jobs.discard)
         else:
@@ -1077,7 +1078,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
     app.router.add_post('/api/games', games_config)
 
     async def fake_chat(request):
-        # 只有 --manual-chat 测试模式才注册：控制页手动模拟弹幕/进场/礼物，走和真弹幕一样的过滤。
+        # 只有 --manual-chat 测试模式才注册：启动器里手动模拟弹幕/进场/礼物，走和真弹幕一样的过滤。
         if request.headers.get('Origin') != f'{request.scheme}://{request.host}':
             raise web.HTTPForbidden()
         try:

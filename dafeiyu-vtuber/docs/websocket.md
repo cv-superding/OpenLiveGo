@@ -87,7 +87,7 @@ cancel 必须 pause、清空 src、清理嘴型/字幕；idle 恢复空闲状态
 
 `status` 包含 `layout.danmaku`（left/top/width/height，1920×1080 画布内像素，来自 config.yaml），以及字段 `banner`, `mode`（live/dry-run/offline）, `game_online`, `game_stream`, `bilibili`（disabled/connecting/connected/reconnecting）, `avatar_ready`, `speaking`, `game`（run_id, screen, floor, character, hp, max_hp, turn, teammate_online, play_running）, `stream`（live 是否在播、since 开播时间 ISO 字符串、diary 上一篇日记相对 memory/ 的路径、dynamic 动态结果说明）。不含任何配置密钥。
 
-控制页 `/overlay/control/` 用 `POST /api/stream`，正文 `{"action": "start"|"end"}`，必须带同源 `Origin` 头，否则 403。`end` 立即返回，道别和下播整理在后台进行，结果通过 `status.stream` 推送。
+桌面启动器（经本机代理）用 `POST /api/stream`，正文 `{"action": "start"|"end"}`，必须带同源 `Origin` 头，否则 403。`end` 立即返回，道别和下播整理在后台进行，结果通过 `status.stream` 推送。
 
 `danmaku` 带 `item`: `{id, kind, uid, name, avatar, medal:{name,level}, time, text}`。kind 为 danmaku/gift/sc/enter/guard，time 为 Unix 秒。头像仅允许 HTTPS B站 CDN；缺失显示姓名首字。不安全内容不会推送。`history.items` 为最近至多 30 条。`danmaku_delete.ids` 为被平台删除的 SC 标识，页面应移除相同 id。
 

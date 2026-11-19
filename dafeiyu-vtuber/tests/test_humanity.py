@@ -353,8 +353,9 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.status, 200)
             r = await client.post('/api/stream', json={'action': 'nope'}, headers={'Origin': origin})
             self.assertEqual(r.status, 400)
+            # 控制页已并入桌面启动器，服务端不再提供
             r = await client.get('/overlay/control/')
-            self.assertEqual(r.status, 200)
+            self.assertEqual(r.status, 404)
         finally:
             await client.close()
         self.assertEqual(life.calls, ['start'])
