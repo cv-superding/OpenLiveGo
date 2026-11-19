@@ -155,6 +155,15 @@ def local_open(url, timeout=5):
     return _LOCAL_OPENER.open(url, timeout=timeout)
 
 
+def _request_error_message(exc) -> str:
+    """host 没启动时给可操作的提示，而不是干巴巴的 URLError。"""
+    if isinstance(exc, urllib.error.URLError):
+        return '连不上主播程序：请先启动，或检查服务端口'
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return '连不上主播程序：请先启动，或检查服务端口'
+    return f'请求失败：{type(exc).__name__}'
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -196,7 +205,8 @@ def find_game() -> Path | None:
     return Path(hit['path']) if hit['ok'] else None
 
 
-_state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock()}
+_state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock(),
+          'host_mode': None}
 
 
 def icon_path() -> Path:
@@ -322,11 +332,15 @@ class Api:
             values[key.strip()] = value.strip()
         return values
 
-    def _env_missing(self) -> list[str]:
+    def _env_missing(self, mode: str = 'live') -> list[str]:
+        """mode='live' 校验正式开播所需配置；mode='preview' 对应 host --offline，
+        不读密钥、不连平台，零配置即可启动，因此不做任何拦截。"""
+        if mode == 'preview':
+            return []
         values = self._read_env_values()
         missing = []
         if not values.get('DEEPSEEK_HOST_API_KEY'):
-            missing.append('DeepSeek Key')
+            missing.append('模型 API Key')
         provider = (values.get('TTS_PROVIDER') or 'elevenlabs').strip().lower()
         if provider == 'elevenlabs':
             if not values.get('ELEVENLABS_API_KEY'):
@@ -493,8 +507,12 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': f'安装失败：{type(exc).__name__}: {exc}'}
 
-    def start_host(self) -> dict:
+    def start_host(self, mode: str = 'live') -> dict:
+        """mode='preview' 以 host --offline 启动：不连直播间、零付费，
+        overlay/形象/语音链路照常可验；mode='live' 维持原有正式开播行为。"""
         global HOST_PORT
+        if mode not in ('live', 'preview'):
+            return {'ok': False, 'message': f'未知的启动模式：{mode}'}
         with _state['lock']:
             if _state['busy']:
                 return {'ok': False, 'message': '正在安装/处理其他任务，完成后再启动'}
@@ -504,7 +522,8 @@ class Api:
                 return {'ok': False, 'message': f'端口已改为 {new_port}，先点「重启主播程序」'}
             HOST_PORT = new_port
         if host_alive(0.7):
-            return {'ok': True, 'message': '主播程序已经在运行了'}
+            return {'ok': True, 'mode': _state.get('host_mode') or mode,
+                    'message': '主播程序已经在运行了'}
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 probe.settimeout(0.4)
@@ -515,9 +534,9 @@ class Api:
         py = self._venv_python()
         if not py.is_file():
             return {'ok': False, 'message': '虚拟环境不存在，先在环境页点「一键配齐」'}
-        missing = self._env_missing()
+        missing = self._env_missing(mode)
         if missing:
-            return {'ok': False, 'needsConfig': True,
+            return {'ok': False, 'needsConfig': True, 'mode': mode,
                     'message': '启动前先补全 .env：' + ' / '.join(missing)}
         try:
             env = dict(os.environ)
@@ -527,11 +546,15 @@ class Api:
             env['PYTHONUNBUFFERED'] = '1'
             HOST_LOG.parent.mkdir(parents=True, exist_ok=True)
             # 不再弹黑窗口：输出写进 runtime/host.log，启动失败时直接回传到界面。
+            cmd = [str(py), '-m', 'host.app']
+            if mode == 'preview':
+                cmd.append('--offline')   # 预览：不连直播间、零付费，画面链路照常可验
             with open(HOST_LOG, 'wb') as log_file:
                 _state['host_proc'] = subprocess.Popen(
-                    [str(py), '-m', 'host.app'], cwd=str(PROJECT), env=env,
+                    cmd, cwd=str(PROJECT), env=env,
                     stdout=log_file, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         except Exception as exc:
+            _state['host_mode'] = None
             return {'ok': False, 'message': f'启动失败：{exc}'}
 
         proc = _state['host_proc']
@@ -540,11 +563,15 @@ class Api:
         while time.monotonic() < deadline:
             if proc is not None and proc.poll() is not None:
                 _state['host_proc'] = None
+                _state['host_mode'] = None
                 return {'ok': False,
                         'message': f'主播程序启动失败（退出码 {proc.returncode}）',
                         'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
             if checks % 4 == 0 and host_alive(0.3):
-                return {'ok': True, 'message': '主播程序已就绪，控制台会自动加载'}
+                _state['host_mode'] = mode
+                msg = ('本地预览已启动：未连接直播间，OBS 各源可正常加载'
+                       if mode == 'preview' else '主播程序已就绪，控制台会自动加载')
+                return {'ok': True, 'mode': mode, 'message': msg}
             checks += 1
             time.sleep(0.2)
         if proc is not None and proc.poll() is None:
@@ -557,6 +584,7 @@ class Api:
                 except Exception:
                     pass
         _state['host_proc'] = None
+        _state['host_mode'] = None
         return {'ok': False, 'message': '20 秒内没有就绪，已结束这次启动；原因见下方日志',
                 'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
 
@@ -565,6 +593,7 @@ class Api:
         global HOST_PORT
         if not host_alive():
             _state['host_proc'] = None
+            _state['host_mode'] = None
             return {'ok': True, 'message': '主播程序本来就没在运行'}
         base = f'http://127.0.0.1:{HOST_PORT}'
         try:
@@ -579,6 +608,7 @@ class Api:
         for _ in range(16):
             if not host_alive():
                 _state['host_proc'] = None
+                _state['host_mode'] = None
                 return {'ok': True, 'message': '主播程序已停止'}
             time.sleep(0.5)
         proc = _state.get('host_proc')
@@ -592,6 +622,7 @@ class Api:
                 except Exception:
                     pass
             _state['host_proc'] = None
+            _state['host_mode'] = None
             if not host_alive():
                 return {'ok': True, 'message': '主播程序已停止'}
         return {'ok': False, 'message': '停止超时，请手动关闭主播程序窗口'}
@@ -634,7 +665,7 @@ class Api:
         return result
 
     def test_network(self, payload: dict | None = None) -> dict:
-        """用当前/指定的代理设置测试 DeepSeek 和 ElevenLabs 的连通性。"""
+        """用当前/指定的代理设置测试模型接口（OpenAI 兼容）和语音的连通性。"""
         payload = payload if isinstance(payload, dict) else {}
         runtime = launcher_paths.runtime_settings()
         incoming = payload.get('network')
@@ -652,23 +683,44 @@ class Api:
         else:
             opener = urllib.request.build_opener()
 
-        targets = {'deepseek': 'https://api.deepseek.com', 'elevenlabs': 'https://api.elevenlabs.io'}
+        # 测用户实际配置的 OpenAI 兼容接口，而不是写死某个服务商。
+        values = self._read_env_values()
+        from host import endpoints
+        eps = endpoints.parse(values)
+        base = (eps[0]['baseUrl'] if eps else '') or values.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com'
+        llm_key = (eps[0].get('apiKey') if eps else '') or values.get('DEEPSEEK_HOST_API_KEY') or ''
+        tts_key = values.get('ELEVENLABS_API_KEY') or ''
+        targets = [('llm', '模型接口', base.rstrip('/') + '/models')]
+        if (values.get('TTS_PROVIDER') or 'elevenlabs').strip().lower() == 'elevenlabs':
+            targets.append(('tts', '语音', 'https://api.elevenlabs.io/v1/models'))
         results = []
-        for name, url in targets.items():
+        for name, label, url in targets:
             started = time.monotonic()
+            headers = {'User-Agent': 'DaFeiYu-Launcher/1.0'}
+            # 带上配置的 Key 才有意义：否则 /models 永远 401，分不清"网不通"和"Key 错"。
+            if name == 'llm' and llm_key:
+                headers['Authorization'] = f'Bearer {llm_key}'
+            if name == 'tts' and tts_key:
+                headers['xi-api-key'] = tts_key
             try:
-                request = urllib.request.Request(url, headers={'User-Agent': 'DaFeiYu-Launcher/1.0'})
+                request = urllib.request.Request(url, headers=headers)
                 with opener.open(request, timeout=10) as response:
-                    latency = int((time.monotonic() - started) * 1000)
-                    results.append({'name': name, 'ok': True, 'status': response.status,
-                                    'latency': latency, 'message': f'HTTP {response.status}，{latency} ms'})
+                    status = response.status
             except urllib.error.HTTPError as exc:
-                latency = int((time.monotonic() - started) * 1000)
-                results.append({'name': name, 'ok': True, 'status': exc.code,
-                                'latency': latency, 'message': f'HTTP {exc.code}，{latency} ms'})
+                status = exc.code
             except Exception as exc:
-                results.append({'name': name, 'ok': False, 'status': None,
+                results.append({'name': name, 'label': label, 'ok': False, 'status': None,
                                 'latency': None, 'message': f'连不上：{type(exc).__name__}'})
+                continue
+            latency = int((time.monotonic() - started) * 1000)
+            if status in (401, 403):
+                message = f'HTTP {status}，Key 无效或未授权'
+            elif status == 404:
+                message = f'HTTP {status}，接口地址或路径不对'
+            else:
+                message = f'HTTP {status}，{latency} ms'
+            results.append({'name': name, 'label': label, 'ok': 200 <= status < 400,
+                            'status': status, 'latency': latency, 'message': message})
         return {'ok': True, 'results': results}
 
     # ---------- 插件市场 ----------
@@ -871,6 +923,8 @@ class Api:
         values = self._read_env_values()
         return {'ok': True,
                 'deepseekKey': values.get('DEEPSEEK_HOST_API_KEY', ''),
+                'llmBaseUrl': values.get('DEEPSEEK_BASE_URL', ''),
+                'llmModel': values.get('DEEPSEEK_HOST_MODEL', ''),
                 'douyinRoom': values.get('DOUYIN_ROOM_ID', ''),
                 'biliRoom': values.get('BILI_ROOM_ID', ''),
                 'missing': self._env_missing(),
@@ -881,6 +935,8 @@ class Api:
             return {'ok': False, 'message': '参数不对'}
         updates = {}
         for field, key in (('deepseekKey', 'DEEPSEEK_HOST_API_KEY'),
+                           ('llmBaseUrl', 'DEEPSEEK_BASE_URL'),
+                           ('llmModel', 'DEEPSEEK_HOST_MODEL'),
                            ('douyinRoom', 'DOUYIN_ROOM_ID'),
                            ('biliRoom', 'BILI_ROOM_ID')):
             if field not in payload:
@@ -1273,15 +1329,11 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': str(exc)}
 
-    def open_control(self) -> dict:
-        """在默认浏览器打开 Web 控制台（完整配置/形象/素材都在这里）。"""
-        return self.open_url(f'http://127.0.0.1:{HOST_PORT}/overlay/control/')
-
     def get_env_config(self) -> dict:
-        """用户级配置（模型 key / 语音 / 房间号），已脱敏。"""
+        """用户级配置（模型 key / 语音 / 房间号），已脱敏。直接读 .env，不需要主播程序在跑。"""
         try:
-            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/env-config', timeout=4) as r:
-                return json.loads(r.read().decode('utf-8'))
+            from host import envconfig
+            return envconfig.read()
         except Exception as exc:
             return {'ok': False, 'message': f'读不到配置：{type(exc).__name__}'}
 
@@ -1289,43 +1341,54 @@ class Api:
         if not isinstance(payload, dict):
             return {'ok': False, 'message': '参数不对'}
         try:
-            req = urllib.request.Request(
-                f'http://127.0.0.1:{HOST_PORT}/api/env-config',
-                data=json.dumps(payload).encode('utf-8'),
-                headers={'Content-Type': 'application/json',
-                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
-                method='POST')
-            with local_open(req, timeout=10) as r:
-                return json.loads(r.read().decode('utf-8'))
+            from host import envconfig
+            return envconfig.write(payload)
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
 
+    def _modconfig_module(self):
+        """游戏 Mod 配置是纯文件读写；优先用已安装插件，其次内置插件，都不在则 None。"""
+        import importlib.util
+        for root in (BASE / 'plugins' / 'installed', BASE / 'plugins' / 'builtin'):
+            path = root / 'game-sts2' / 'modconfig.py'
+            if not path.is_file():
+                continue
+            try:
+                folder = str(path.parent)
+                if folder not in sys.path:
+                    sys.path.insert(0, folder)  # modconfig 依赖同目录 modinstall
+                spec = importlib.util.spec_from_file_location('launcher_modconfig', path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return module
+            except Exception:
+                continue
+        return None
+
     def get_mod_config(self) -> dict:
-        """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。"""
+        """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。文件读写，离线可用。"""
+        module = self._modconfig_module()
+        if module is None:
+            return {'ok': False, 'message': '当前没有提供 Mod 工具的游戏插件'}
         try:
-            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/mod-config', timeout=4) as r:
-                return json.loads(r.read().decode('utf-8'))
+            return module.read()
         except Exception as exc:
             return {'ok': False, 'message': f'读不到 Mod 配置：{type(exc).__name__}'}
 
     def save_mod_config(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             return {'ok': False, 'message': '参数不对'}
+        module = self._modconfig_module()
+        if module is None:
+            return {'ok': False, 'message': '当前没有提供 Mod 工具的游戏插件'}
         try:
-            req = urllib.request.Request(
-                f'http://127.0.0.1:{HOST_PORT}/api/mod-config',
-                data=json.dumps(payload).encode('utf-8'),
-                headers={'Content-Type': 'application/json',
-                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
-                method='POST')
-            with local_open(req, timeout=10) as r:
-                return json.loads(r.read().decode('utf-8'))
+            return module.write(payload)
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
 
     def test_chat(self, name: str, text: str, kind: str = 'danmaku') -> dict:
-        """模拟一条弹幕，验证 AI 会不会回——不用真开播、不用真观众。"""
-        if kind not in ('danmaku', 'enter', 'gift'):
+        """模拟一条弹幕/进场/送礼/点赞，验证 AI 会不会回——不用真开播、不用真观众。"""
+        if kind not in ('danmaku', 'enter', 'gift', 'like'):
             return {'ok': False, 'message': '未知类型'}
         body = {'name': (name or '测试观众').strip()[:24],
                 'text': (text or '').strip()[:200], 'kind': kind}
@@ -1342,6 +1405,9 @@ class Api:
                 data = json.loads(r.read().decode('utf-8'))
             return {'ok': bool(data.get('ok')), 'message': '已投递，等她回应'}
         except Exception as exc:
+            # 404 = 主播程序不是 --manual-chat 模式，这个接口压根没注册
+            if getattr(exc, 'code', None) == 404:
+                return {'ok': False, 'message': '主播程序不是测试模式，启动时加 --manual-chat 才能在这里投递'}
             return {'ok': False, 'message': f'投递失败：{type(exc).__name__}'}
 
     def get_avatar_packs(self) -> dict:
@@ -1371,7 +1437,7 @@ class Api:
             with local_open(req, timeout=timeout) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
-            return {'ok': False, 'message': f'请求失败：{type(exc).__name__}'}
+            return {'ok': False, 'message': _request_error_message(exc)}
 
     def generate_media(self, kind: str, prompt: str, size: str = '', place: dict = None) -> dict:
         """让 AI 画图/出视频并贴到画面上。图片约 10 秒，视频可能要一两分钟。"""
@@ -1383,11 +1449,17 @@ class Api:
         return self._post_json('/api/media/generate', body, timeout=280)
 
     def media_list(self) -> dict:
+        """生成历史。页面是 file://，缩略图要绝对地址才加载得出来。"""
         try:
             with local_open(f'http://127.0.0.1:{HOST_PORT}/api/media/list', timeout=10) as r:
-                return json.loads(r.read().decode('utf-8'))
+                data = json.loads(r.read().decode('utf-8'))
         except Exception as exc:
             return {'ok': False, 'message': f'读不到素材：{type(exc).__name__}', 'items': []}
+        for item in data.get('items') or []:
+            url = item.get('url') or ''
+            if url.startswith('/'):
+                item['absUrl'] = f'http://127.0.0.1:{HOST_PORT}{url}'
+        return data
 
     def media_show(self, url: str, place: dict = None) -> dict:
         body = {'url': url}
@@ -1397,6 +1469,28 @@ class Api:
 
     def media_hide(self) -> dict:
         return self._post_json('/api/media/hide', {})
+
+    def music_state(self) -> dict:
+        """点歌台：当前曲目、队列、音量。曲库清单前端用不上，不往页面传。"""
+        try:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/music/state', timeout=6) as r:
+                data = json.loads(r.read().decode('utf-8'))
+        except Exception as exc:
+            return {'ok': False, 'message': f'读不到点歌台：{type(exc).__name__}'}
+        if isinstance(data, dict):
+            data.pop('tracks', None)   # 曲库清单（可能上百首）前端用不上
+        return data
+
+    def music_action(self, action: str, query: str = '', volume: float | None = None) -> dict:
+        """点歌台操作：add / next / pause / resume / clear / volume / rescan。"""
+        if action not in ('add', 'next', 'pause', 'resume', 'clear', 'volume', 'rescan'):
+            return {'ok': False, 'message': '未知操作'}
+        body = {'action': action}
+        if query:
+            body['query'] = query
+        if volume is not None:
+            body['volume'] = volume
+        return self._post_json('/api/music/action', body, timeout=15)
 
     def _installed_game_kinds(self) -> dict:
         """已安装游戏插件注册的 kind；启动器不依赖主播程序即可展示。"""
@@ -1496,28 +1590,41 @@ class Api:
             'hostRunning': host_alive(),
         }
 
-    def get_persona(self) -> dict:
-        """人格卡（系统提示词）。改完下一句就生效，不用重启。"""
+    def _persona_path(self) -> Path:
         try:
-            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/persona', timeout=6) as r:
-                return json.loads(r.read().decode('utf-8'))
-        except Exception as exc:
-            return {'ok': False, 'message': f'读不到人格卡：{type(exc).__name__}'}
+            from host.config import load_config
+            card = (load_config().get('persona') or {}).get('card')
+        except Exception:
+            card = None
+        return PROJECT / (card or 'memory/角色卡.md')
+
+    def get_persona(self) -> dict:
+        """人格卡（系统提示词）。直接读文件，主播程序没启动也能看改。"""
+        path = self._persona_path()
+        try:
+            text = path.read_text(encoding='utf-8-sig')
+        except (OSError, UnicodeDecodeError):
+            text = ''
+        return {'ok': True, 'path': str(path), 'text': text, 'exists': path.is_file()}
 
     def save_persona(self, text: str) -> dict:
         if not isinstance(text, str):
             return {'ok': False, 'message': '内容不对'}
+        if len(text) > 40000:
+            return {'ok': False, 'message': '内容太长（上限 4 万字符）'}
+        path = self._persona_path()
         try:
-            req = urllib.request.Request(
-                f'http://127.0.0.1:{HOST_PORT}/api/persona',
-                data=json.dumps({'text': text}).encode('utf-8'),
-                headers={'Content-Type': 'application/json',
-                         'Origin': f'http://127.0.0.1:{HOST_PORT}'},
-                method='POST')
-            with local_open(req, timeout=15) as r:
-                return json.loads(r.read().decode('utf-8'))
-        except Exception as exc:
-            return {'ok': False, 'message': f'保存失败：{type(exc).__name__}'}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file():
+                backup = path.with_suffix(path.suffix + '.bak')
+                backup.write_text(path.read_text(encoding='utf-8'), encoding='utf-8')
+            tmp = path.with_suffix(path.suffix + '.tmp')
+            tmp.write_text(text, encoding='utf-8')
+            os.replace(tmp, path)
+        except OSError as exc:
+            return {'ok': False, 'message': f'写入失败：{exc}'}
+        # 主播程序按 mtime 热重载人格卡：在跑就下一句生效，没跑就等启动。
+        return {'ok': True, 'message': '已保存，下一句就生效' if host_alive() else '已保存，启动主播程序后生效'}
 
     def test_endpoint(self, base_url: str, api_key: str, model: str) -> dict:
         """试打一个模型端点，返回能否连通和耗时。"""
@@ -1563,7 +1670,7 @@ class Api:
                                         timeout=30) as r:
                 return json.loads(r.read().decode('utf-8'))
         except Exception as exc:
-            return {'ok': False, 'message': f'请求失败：{type(exc).__name__}'}
+            return {'ok': False, 'message': _request_error_message(exc)}
 
     def get_status(self) -> dict:
         """读主播程序的状态快照，并补上「链路是否真的能用」的判断。

@@ -91,6 +91,8 @@
               <p>不用懂原理，从上到下点按钮；每一步的状态会自动更新。</p>
             </div>
             <div class="env-guide-tools">
+              <button class="link-btn" id="btnGuideBack" type="button">上一步</button>
+              <button class="link-btn" id="btnGuideSkip" type="button">跳过引导</button>
               <button class="btn btn-ghost" id="btnNetworkJump" type="button">网络与端口 <span class="jump-arrow" aria-hidden="true">↓</span></button>
               <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
             </div>
@@ -105,7 +107,7 @@
             <li class="stepper-sep" aria-hidden="true"></li>
             <li>
               <button class="stepper-item" type="button" data-guide-step="key">
-                <span class="stepper-num">2</span><span class="stepper-label">DeepSeek Key</span>
+                <span class="stepper-num">2</span><span class="stepper-label">模型接口</span>
               </button>
             </li>
             <li class="stepper-sep" aria-hidden="true"></li>
@@ -156,21 +158,31 @@
             <section class="guide-panel" data-guide-panel="key" aria-labelledby="guideKeyTitle">
               <div class="guide-panel-main">
                 <span class="guide-eyebrow">第 2 步 / 共 5 步</span>
-                <h3 id="guideKeyTitle">填写 DeepSeek Key</h3>
-                <p>直播回复由 DeepSeek 生成。登录开放平台创建一个 API Key，粘贴到下面；它只保存在本机，不会上传。</p>
+                <h3 id="guideKeyTitle">填写模型接口（OpenAI 兼容）</h3>
+                <p>直播回复由大模型生成。支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / Kimi / 自建网关等）：填接口地址、API Key 和模型名；只保存在本机，不会上传。</p>
                 <div class="guide-input-row">
-                  <input id="guideDeepseekKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
+                  <input id="guideLlmBaseUrl" type="text" placeholder="接口地址，如 https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-describedby="errLlmBaseUrl">
+                </div>
+                <p class="field-error" id="errLlmBaseUrl" role="alert" hidden></p>
+                <div class="guide-input-row">
+                  <input id="guideDeepseekKey" type="password" placeholder="API Key，如 sk-..." autocomplete="off" spellcheck="false" aria-describedby="errDeepseekKey">
                   <button class="ghost-btn" id="guideToggleKey" type="button">显示</button>
                 </div>
-                <button class="cfg-link" id="guideDeepseekLink" type="button">去 DeepSeek 获取 Key ↗</button>
+                <p class="field-error" id="errDeepseekKey" role="alert" hidden></p>
+                <div class="guide-input-row">
+                  <input id="guideLlmModel" type="text" placeholder="模型名，如 gpt-4o-mini / deepseek-chat" autocomplete="off" spellcheck="false" aria-describedby="errLlmModel">
+                </div>
+                <p class="field-error" id="errLlmModel" role="alert" hidden></p>
+                <button class="cfg-link" id="guideDeepseekLink" type="button">示例：去 OpenAI 获取 Key ↗</button>
                 <details class="guide-inline-help">
-                  <summary>第一次用 DeepSeek？看这里</summary>
-                  <p>打开链接 → 注册或登录 → 在 API Keys 页面创建 Key → 复制以 sk- 开头的字符串 → 粘贴到上面。Key 只保存在本机。</p>
+                  <summary>不知道填什么？看这里</summary>
+                  <p>接口地址填服务商给的 Base URL（通常以 /v1 结尾）；Key 在服务商控制台创建；模型名填服务商提供的名字。留空接口地址则沿用 .env 里已有的配置。Key 只保存在本机。</p>
                 </details>
                 <p class="guide-detail" data-guide-status="key">还没有填写</p>
               </div>
               <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideSaveKey" type="button">保存 Key</button>
+                <button class="btn btn-primary" id="btnGuideSaveKey" type="button">保存接口</button>
+                <button class="ghost-btn" id="btnGuideKeyBack" type="button">上一步</button>
                 <button class="ghost-btn" id="btnEditEnv" type="button">高级：编辑 .env</button>
               </div>
             </section>
@@ -180,7 +192,8 @@
                 <span class="guide-eyebrow">第 3 步 / 共 5 步</span>
                 <h3 id="guideRoomTitle">填写直播间号</h3>
                 <p>抖音直播间地址是 <code>live.douyin.com/数字</code>，只填最后那串数字；不是抖音号，也不要填昵称。</p>
-                <input id="guideDouyinRoom" type="text" placeholder="例如 123456789" autocomplete="off" spellcheck="false">
+                <input id="guideDouyinRoom" type="text" placeholder="例如 123456789" autocomplete="off" spellcheck="false" aria-describedby="errDouyinRoom">
+                <p class="field-error" id="errDouyinRoom" role="alert" hidden></p>
                 <details class="guide-inline-help">
                   <summary>直播间号在哪里看？</summary>
                   <p>开播后打开抖音直播伴侣，或从浏览器进入你的直播间；地址栏最后那串数字就是。用 B站直播的话，先点下面扫码登录，再到「高级：编辑 .env」填 BILI_ROOM_ID。</p>
@@ -210,7 +223,7 @@
               <div class="guide-panel-main">
                 <span class="guide-eyebrow">第 5 步 / 共 5 步</span>
                 <h3 id="guideHostTitle">启动主播程序</h3>
-                <p>前四步完成后点启动。程序就绪后，控制台会自动加载直播状态；没配置好时会回到对应步骤。</p>
+                <p>配置完成后即可启动。没填直播间号时按钮是「本地预览」：不连直播间、零付费，用于先检查 OBS 画面与语音；开播前在第 3 步填入房间号，按钮会变为「启动直播」。</p>
                 <p class="guide-detail" data-guide-status="host">未启动</p>
               </div>
               <div class="guide-panel-actions">
@@ -223,7 +236,7 @@
         </section>
 
         <div class="env-lower">
-          <div class="env-lower-main">
+          <div class="env-lower-main" id="envLowerMain">
             <h2 class="block-title">外部程序</h2>
             <div class="paths" id="pathList">
               <div class="path" data-kind="obs">
@@ -317,74 +330,124 @@
 
           <div class="actions">
             <button class="btn btn-primary" id="btnLive" type="button">开播</button>
-            <button class="btn btn-ghost" id="btnOpenControl" type="button">浏览器控制台</button>
             <button class="btn btn-ghost" id="btnRestartHost" type="button">重启主播程序</button>
             <button class="btn btn-ghost" id="btnStopHost" type="button">停止主播程序</button>
           </div>
 
-          <h2 class="block-title">形象</h2>
-          <div class="avatar-row">
-            <select id="avatarPack" class="avatar-select"></select>
-            <button class="ghost-btn" id="btnReloadAvatars" type="button">刷新</button>
-            <div class="avatar-actions" id="avatarActions"></div>
-          </div>
-          <p class="test-tip" id="avatarTip">换形象后 OBS 里的形象页会自动重载。</p>
+          <div class="console-grid">
+            <div class="console-col">
+              <section class="console-block">
+                <h2 class="block-title">形象</h2>
+                <div class="avatar-row">
+                  <select id="avatarPack" class="avatar-select"></select>
+                  <button class="ghost-btn" id="btnReloadAvatars" type="button">刷新</button>
+                  <div class="avatar-actions" id="avatarActions"></div>
+                </div>
+                <p class="test-tip" id="avatarTip">换形象后 OBS 里的形象页会自动重载。</p>
+              </section>
 
-          <h2 class="block-title">AI 生成</h2>
-          <div class="media-gen">
-            <input id="mediaPrompt" type="text" placeholder="想让她画什么？比如「深海里的鲸鱼娘，柔光，电影感」" autocomplete="off">
-            <div class="media-gen-actions">
-              <button class="btn btn-ghost" id="btnGenImage" type="button">画一张图</button>
-              <button class="btn btn-ghost" id="btnGenVideo" type="button">出视频</button>
-              <button class="btn btn-ghost" id="btnHideMedia" type="button">收起</button>
+              <section class="console-block">
+                <h2 class="block-title">AI 生成</h2>
+                <div class="media-gen">
+                  <input id="mediaPrompt" type="text" placeholder="想让她画什么？比如「深海里的鲸鱼娘，柔光，电影感」" autocomplete="off">
+                  <div class="media-gen-actions">
+                    <button class="btn btn-ghost" id="btnGenImage" type="button">画一张图</button>
+                    <button class="btn btn-ghost" id="btnGenVideo" type="button">出视频</button>
+                    <button class="btn btn-ghost" id="btnHideMedia" type="button">收起</button>
+                  </div>
+                </div>
+                <div class="media-place">
+                  <span class="media-place-label">贴在画面</span>
+                  <label>左<input id="mpX" type="number" value="70" min="0" max="100" step="1">%</label>
+                  <label>上<input id="mpY" type="number" value="14" min="0" max="100" step="1">%</label>
+                  <label>宽<input id="mpW" type="number" value="26" min="5" max="100" step="1">%</label>
+                  <label>高<input id="mpH" type="number" value="30" min="5" max="100" step="1">%</label>
+                </div>
+                <p class="test-tip">生成后贴在 OBS 画面对应位置，25 秒后自动收起。视频要等一两分钟。</p>
+              </section>
+
+              <section class="console-block">
+                <h2 class="block-title">生成历史<span class="block-sub" id="mediaCount"></span></h2>
+                <div class="media-history" id="mediaHistory">
+                  <p class="test-tip">还没有生成过素材。</p>
+                </div>
+              </section>
+
+              <section class="console-block">
+                <h2 class="block-title">测试互动</h2>
+                <div class="test-chat">
+                  <input id="testName" type="text" placeholder="观众昵称" value="测试观众" autocomplete="off">
+                  <input id="testText" type="text" placeholder="写一条弹幕，看她会不会回" autocomplete="off">
+                </div>
+                <div class="media-gen-actions">
+                  <button class="btn btn-ghost" id="btnTestChat" type="button">发弹幕</button>
+                  <button class="btn btn-ghost" id="btnTestEnter" type="button">进场</button>
+                  <button class="btn btn-ghost" id="btnTestGift" type="button">送礼</button>
+                  <button class="btn btn-ghost" id="btnTestLike" type="button">点赞</button>
+                </div>
+                <ol class="chat-log" id="chatLog" aria-live="polite"></ol>
+                <p class="test-tip">和真实弹幕走完全一样的链路。注意：OBS 里的形象页未连接时，她只会处理到「准备说话」这一步，不会真的出声。</p>
+              </section>
             </div>
-          </div>
-          <div class="media-place">
-            <span class="media-place-label">贴在画面</span>
-            <label>左<input id="mpX" type="number" value="70" min="0" max="100" step="1">%</label>
-            <label>上<input id="mpY" type="number" value="14" min="0" max="100" step="1">%</label>
-            <label>宽<input id="mpW" type="number" value="26" min="5" max="100" step="1">%</label>
-            <label>高<input id="mpH" type="number" value="30" min="5" max="100" step="1">%</label>
-          </div>
-          <p class="test-tip">生成后贴在 OBS 画面对应位置，25 秒后自动收起。视频要等一两分钟。</p>
 
-          <h2 class="block-title">测试弹幕</h2>
-          <div class="test-chat">
-            <input id="testName" type="text" placeholder="观众昵称" value="测试观众" autocomplete="off">
-            <input id="testText" type="text" placeholder="写一条弹幕，看她会不会回" autocomplete="off">
-            <button class="btn btn-ghost" id="btnTestChat" type="button">发送</button>
-          </div>
-          <p class="test-tip">和真实弹幕走完全一样的链路。注意：OBS 里的形象页未连接时，她只会处理到「准备说话」这一步，不会真的出声。</p>
+            <div class="console-col">
+              <section class="console-block">
+                <h2 class="block-title">观众建议板</h2>
+                <div class="paths" id="guidanceList">
+                  <div class="path">
+                    <span class="card-dot"></span>
+                    <div class="path-body">
+                      <span class="path-value">暂时还没有观众建议</span>
+                    </div>
+                  </div>
+                </div>
+                <p class="test-tip">她回弹幕时听出的打法建议会摆在这里，打牌的 AI 每次决策前会看一眼，自己决定听不听。</p>
+              </section>
 
-          <h2 class="block-title">观众建议板</h2>
-          <div class="paths" id="guidanceList">
-            <div class="path">
-              <span class="card-dot"></span>
-              <div class="path-body">
-                <span class="path-value">暂时还没有观众建议</span>
-              </div>
-            </div>
-          </div>
-          <p class="test-tip">她回弹幕时听出的打法建议会摆在这里，打牌的 AI 每次决策前会看一眼，自己决定听不听。</p>
+              <section class="console-block">
+                <h2 class="block-title">最近动态</h2>
+                <ol class="feed" id="activityFeed" aria-live="polite"></ol>
+              </section>
 
-          <h2 class="block-title">最近动态</h2>
-          <ol class="feed" id="activityFeed" aria-live="polite"></ol>
+              <section class="console-block">
+                <h2 class="block-title">记录</h2>
+                <div class="paths">
+                  <div class="path">
+                    <span class="card-dot"></span>
+                    <div class="path-body">
+                      <span class="path-name">上一篇日记</span>
+                      <span class="path-value" id="mDiary">—</span>
+                    </div>
+                  </div>
+                  <div class="path">
+                    <span class="card-dot"></span>
+                    <div class="path-body">
+                      <span class="path-name">动态</span>
+                      <span class="path-value" id="mDynamic">—</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
 
-          <h2 class="block-title">记录</h2>
-          <div class="paths">
-            <div class="path">
-              <span class="card-dot"></span>
-              <div class="path-body">
-                <span class="path-name">上一篇日记</span>
-                <span class="path-value" id="mDiary">—</span>
-              </div>
-            </div>
-            <div class="path">
-              <span class="card-dot"></span>
-              <div class="path-body">
-                <span class="path-name">动态</span>
-                <span class="path-value" id="mDynamic">—</span>
-              </div>
+              <section class="console-block">
+                <h2 class="block-title">点歌台<span class="block-sub" id="musicBadge">读取中…</span></h2>
+                <div class="music-now" id="musicNow"><p class="test-tip">还没有点歌。</p></div>
+                <div class="music-queue" id="musicQueue"></div>
+                <div class="media-gen-actions">
+                  <button class="btn btn-ghost" id="musicNext" type="button">下一首</button>
+                  <button class="btn btn-ghost" id="musicPause" type="button">暂停</button>
+                  <button class="btn btn-ghost" id="musicClear" type="button">清空队列</button>
+                  <button class="btn btn-ghost" id="musicRescan" type="button">刷新曲库</button>
+                </div>
+                <div class="test-chat">
+                  <input id="musicQuery" type="text" maxlength="40" placeholder="点歌：歌名或关键词" autocomplete="off">
+                  <button class="btn btn-ghost" id="musicAdd" type="button">点歌</button>
+                </div>
+                <label class="music-volume">音量
+                  <input id="musicVolume" type="range" min="0" max="100" step="5">
+                </label>
+                <p class="test-tip" id="musicHint">弹幕发「点歌 歌名」也行；歌曲放在 dafeiyu-vtuber/music/。</p>
+              </section>
             </div>
           </div>
         </div>
@@ -407,7 +470,7 @@
             <select id="gameActiveSelect"><option value="">读取中…</option></select>
           </label>
           <div class="game-hero-actions">
-            <button class="btn btn-primary" id="btnGameEnv" type="button">配置运行环境</button>
+            <button class="ghost-btn" id="btnGameEnv" type="button">配置运行环境</button>
             <button class="ghost-btn" id="btnGamePluginDetail" type="button">插件详情</button>
             <button class="ghost-btn" id="btnGameMarket" type="button">更多插件</button>
           </div>
@@ -514,7 +577,7 @@
         <h2 class="block-title">布局预览</h2>
         <div class="obs-preview-head">
           <span class="obs-preview-dims" id="obsPreviewDims">1920×1080</span>
-          <span class="obs-preview-tip">拖动色块移动，拖右下角的小方块缩放；虚线表示该画面源未启用</span>
+          <span class="obs-preview-tip" id="obsPreviewTip">拖动色块移动，拖右下角的小方块缩放；虚线表示该画面源未启用</span>
         </div>
         <div class="obs-preview" id="obsPreview">
           <div class="obs-preview-canvas" id="obsPreviewCanvas">
@@ -524,6 +587,10 @@
             <div class="obs-preview-part" data-part="subtitle"><span>字幕</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
             <div class="obs-preview-part" data-part="avatar"><span>形象</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
             <div class="obs-preview-part" data-part="music"><span>点歌台</span><i class="obs-preview-handle" aria-hidden="true"></i></div>
+          </div>
+          <div class="obs-preview-empty" id="obsPreviewEmpty" hidden>
+            <span class="obs-preview-empty-title">还没读到 OBS 布局</span>
+            <span class="obs-preview-empty-note">点「重新检测」；没装 OBS 就先下载。选一套预设也能直接看到布局。</span>
           </div>
         </div>
 
@@ -624,15 +691,21 @@
         </header>
 
         <div class="plugin-toolbar">
-          <input id="pluginSearch" type="text" placeholder="搜索插件…" autocomplete="off">
-          <label class="plugin-only-installed"><input id="pluginInstalledOnly" type="checkbox"> 只看已安装</label>
-          <select id="pluginType">
+          <label class="plugin-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>
+            </svg>
+            <input id="pluginSearch" type="text" placeholder="搜索插件、作者或标签" autocomplete="off" aria-label="搜索插件">
+          </label>
+          <select id="pluginType" aria-label="按类型筛选">
             <option value="">全部类型</option>
             <option value="python">运行时</option>
             <option value="persona">人设</option>
             <option value="game">游戏</option>
           </select>
+          <label class="plugin-only-installed"><input id="pluginInstalledOnly" type="checkbox"> 只看已安装</label>
           <button class="btn btn-ghost" id="btnPluginRefresh" type="button">刷新列表</button>
+          <span class="plugin-count" id="pluginCount"></span>
         </div>
 
         <div class="plugin-grid" id="pluginGrid">
@@ -731,7 +804,7 @@
         <button class="pd-close" id="envEditorClose" type="button" aria-label="关闭">×</button>
       </header>
       <div class="pd-body env-editor-body">
-        <p class="env-editor-tip" id="envEditorHint">填写 DeepSeek Key 和直播间号后保存；修改会先备份为 .env.bak。</p>
+        <p class="env-editor-tip" id="envEditorHint">填写模型接口（OpenAI 兼容）和直播间号后保存；修改会先备份为 .env.bak。</p>
         <textarea id="envEditorText" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label=".env 内容"></textarea>
         <p class="env-editor-status" id="envEditorStatus"></p>
       </div>

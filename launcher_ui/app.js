@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 let state = {
   hostAlive: false,
+  hostMode: null,   // 'preview' | 'live'：最后一次成功启动用的模式
   primary: 'start',
   envReady: false,
   configOk: false,
@@ -109,8 +110,17 @@ function activateGuideStep(key, manual = true) {
   document.querySelectorAll('.guide-panel[data-guide-panel]').forEach((panel) => {
     panel.classList.toggle('is-active', panel.dataset.guidePanel === key);
   });
+  // 外部程序 / 网络与端口属于「准备环境」这一步；其余步骤不重复显示，只留运行日志。
+  const lowerMain = $('envLowerMain');
+  const envLower = document.querySelector('.env-lower');
+  const showLower = key === 'env';
+  if (lowerMain) lowerMain.hidden = !showLower;
+  if (envLower) envLower.classList.toggle('is-log-only', !showLower);
   if (key === 'key' || key === 'room') loadEnvForm();
   if (manual) {
+    // 只在用户主动切步时滚回引导顶部；后台自动检查(rerenderGuide)不抢滚动条。
+    const guide = $('envGuide');
+    if (guide) guide.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const input = key === 'key' ? $('guideDeepseekKey')
       : key === 'room' ? $('guideDouyinRoom') : null;
     if (input) input.focus({ preventScroll: true });
@@ -151,19 +161,22 @@ function renderGuide(d) {
       : `未完成：${items.python?.ok ? '依赖未装齐' : '缺少虚拟环境'}；点「一键配齐 / 修复」即可`);
   setGuideStepState('key', hasDeepseek,
     hasDeepseek
-      ? '已填写：DeepSeek Key 已保存'
+      ? '已填写：模型 API Key 已保存'
       : '未填写：点下面的链接获取 Key，再粘贴到输入框');
   let roomText = '未填写：填 live.douyin.com/ 后面的数字';
   if (hasDouyinRoom) roomText = '已填写：抖音直播间号已保存';
   else if (hasBiliRoom) roomText = '已填写：B站直播间号已保存（用 B站直播才需要）';
   setGuideStepState('room', hasRoom, roomText);
-  let obsText;
-  if (!obsOk) obsText = '未找到：先下载 OBS；装过但没识别到就点「选择目录」';
+  let obsText;  if (!obsOk) obsText = '未找到：先下载 OBS；装过但没识别到就点「选择目录」';
   else if (!sceneOk) obsText = `已找到 OBS：${items.obs.text}；还没生成场景，先关掉 OBS 再点「生成 OBS 场景」`;
   else obsText = '已完成：OBS 场景已生成，可以打开 OBS 检查画面';
   setGuideStepState('obs', obsReady, obsText);
   setGuideStepState('host', hostAlive,
-    hostAlive ? '运行中：可以点「打开控制台」' : '未启动：前四步完成后点「启动直播」');
+    hostAlive
+      ? (state.hostMode === 'preview'
+          ? '本地预览运行中：未连接直播间，正式开播前在第 3 步填房间号'
+          : '运行中：可以点「打开控制台」')
+      : (hasRoom ? '未启动：点「启动直播」开播' : '未启动：可先点「本地预览」检查画面，开播前再填房间号'));
 
   const obsAction = $('btnGuideObsAction');
   const obsSecondary = $('btnGuideObsSecondary');
@@ -174,7 +187,7 @@ function renderGuide(d) {
 
   if (guideAuto) {
     const next = !envReady ? 'env' : !hasDeepseek ? 'key'
-      : !hasRoom ? 'room' : !obsReady ? 'obs' : 'host';
+      : !obsReady ? 'obs' : 'host';   // 房间号不再拦路：空着也能进预览
     activateGuideStep(next, false);
   } else if (guideActive && GUIDE_KEYS.includes(guideActive)) {
     activateGuideStep(guideActive, false);
@@ -226,12 +239,13 @@ function renderCheck(d) {
   }
 
   state.primary = state.hostAlive ? 'running' : 'start';
-  $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : '启动直播';
+  // 按钮 = 当前状态 + 是否可正式开播：没填房间号时是「本地预览」，填了才是「启动直播」。
+  const preview = !state.hostAlive && !state.hasRoom;
+  $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : (preview ? '本地预览' : '启动直播');
   $('btnPrimary').disabled = false;
 
   setStatus(state.hostAlive ? 'ok' : 'idle', state.hostAlive ? '主播程序运行中' : '未启动');
   setBusy(false);
-  appendLog('环境检查完成', 'ok');
   loadPaths();
   if (document.getElementById("panel-console").classList.contains("is-active")) startPolling();
 }
@@ -313,6 +327,7 @@ let avatarLoading = false;
 let avatarRetryAt = 0;
 let lastActivitySig = null;
 let previewAudio = null;
+let musicSyncAt = 0;
 
 function mini(id, text, tone) {
   const el = $(id);
@@ -365,15 +380,29 @@ async function pollStatus() {
     $('liveState').textContent = '未开播';
   }
 
+  // 状态、时长、在线、模式合成一行，别在卡片里堆三行小灰字
+  const bits = [];
+  const viewers = Number(d.viewers);
+  // 只在真的在播时显示人数：下播后 status 里的数字是上一次的残留
+  if (liveNow && Number.isFinite(viewers) && viewers > 0) bits.push(`在线 ${viewers}`);
+  const modeName = { live: '正式直播', 'dry-run': '彩排', offline: '离线测试' }[d.mode];
+  if (modeName) bits.push(modeName);
+  // 在播时用「·」连成状态行；没开播时模式放进括号，读起来才像一句话
+  const withBits = (text, wrap = false) => {
+    if (!bits.length) return text;
+    return wrap ? `${text}（${bits.join(' · ')}）` : `${text} · ${bits.join(' · ')}`;
+  };
+
   if (liveNow && s.since) {
     const mins = Math.max(0, Math.floor((Date.now() - new Date(s.since).getTime()) / 60000));
-    $('liveTime').textContent = mins < 1 ? '刚刚开播' : `已经播了 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分`;
+    $('liveTime').textContent = withBits(
+      mins < 1 ? '刚开播' : `已播 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分`);
   } else if (sessionLive) {
     $('liveTime').textContent = '直播链路中断，检查 OBS、平台和形象页';
   } else if (!d.linkReady) {
-    $('liveTime').textContent = 'OBS、平台、形象都就绪后才能开播';
+    $('liveTime').textContent = withBits('OBS、平台、形象都就绪后才能开播', true);
   } else {
-    $('liveTime').textContent = '准备就绪，点「开播」';
+    $('liveTime').textContent = withBits('准备就绪，点「开播」', true);
   }
 
   const st = d.bilibili || 'disabled';
@@ -401,14 +430,18 @@ async function pollStatus() {
 
   const btn = $('btnLive');
   if (liveNow) {
+    // 下播是收尾动作，别用实心蓝去和「开播」抢主操作的语义
     btn.textContent = '下播';
     btn.disabled = false;
+    btn.dataset.mode = 'live';
   } else if (d.linkReady) {
     btn.textContent = '开播';
     btn.disabled = false;
+    btn.dataset.mode = 'start';
   } else {
     btn.textContent = '链路未就绪';
     btn.disabled = true;
+    btn.dataset.mode = 'idle';
   }
 
   $('mDiary').textContent = s.diary ? `memory\\${s.diary.replace('/', '\\')}` : '—';
@@ -422,9 +455,15 @@ async function pollStatus() {
 
   renderActivity(d.activity || []);
   renderGuidance(d.guidance || {});
+
+  // 弹幕点歌会改队列，隔几秒对一次，别让面板停在旧状态
+  if (Date.now() - musicSyncAt > 8000) {
+    musicSyncAt = Date.now();
+    loadMusic();
+  }
 }
 
-const ACTIVITY_LABEL = { stream: '直播', speech: '她说', danmaku: '弹幕', media: '素材', avatar: '形象' };
+const ACTIVITY_LABEL = { stream: '直播', speech: '她说', danmaku: '弹幕', media: '素材', avatar: '形象', game: '游戏' };
 
 function renderActivity(items) {
   const box = $('activityFeed');
@@ -562,6 +601,10 @@ async function loadAvatarPacks() {
   }
 }
 
+const AVATAR_ACTION_LABEL = {
+  wave: '挥手', nod: '点头', dance: '跳舞', idle: '待机', think: '思考', shy: '害羞',
+};
+
 function renderAvatarActions() {
   const sel = $('avatarPack');
   const box = $('avatarActions');
@@ -573,7 +616,7 @@ function renderAvatarActions() {
     return;
   }
   box.innerHTML = names
-    .map((n) => `<button type="button" class="ghost-btn" data-avatar-action="${esc(n)}">${n === 'dance' ? '跳舞' : esc(n)}</button>`)
+    .map((n) => `<button type="button" class="ghost-btn" data-avatar-action="${esc(n)}">${AVATAR_ACTION_LABEL[n] || esc(n)}</button>`)
     .join('');
   box.querySelectorAll('[data-avatar-action]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -687,12 +730,13 @@ function renderGameEnvironment(env) {
   grid.appendChild(pluginCard);
 
   if (active.kind === 'sts2') {
-    const pathCard = gameEnvCard('游戏目录', env.gamePath || '没找到', env.gamePath ? 'ok' : 'warn');
+    // 路径本身不是状态，别标绿；只有「没找到」才提醒
+    const pathCard = gameEnvCard('游戏目录', env.gamePath || '没找到', env.gamePath ? '' : 'warn');
     const pick = document.createElement('button');
     pick.type = 'button';
     pick.className = 'ghost-btn';
     pick.textContent = '选择目录';
-    pick.addEventListener('click', chooseGameDir);
+    pick.addEventListener('click', (e) => withBusy(e.currentTarget, chooseGameDir));
     pathCard.appendChild(pick);
     grid.appendChild(pathCard);
     const mod = env.mod || {};
@@ -702,12 +746,12 @@ function renderGameEnvironment(env) {
       install.type = 'button';
       install.className = 'ghost-btn';
       install.textContent = '安装 / 更新';
-      install.addEventListener('click', installGameMod);
+      install.addEventListener('click', (e) => withBusy(e.currentTarget, installGameMod));
       modCard.appendChild(install);
     }
     grid.appendChild(modCard);
   } else {
-    grid.appendChild(gameEnvCard('数据地址', active.baseUrl || '未填写', active.baseUrl ? 'ok' : 'warn'));
+    grid.appendChild(gameEnvCard('数据地址', active.baseUrl || '未填写', active.baseUrl ? '' : 'warn'));
     grid.appendChild(gameEnvCard('游戏能力', (plugin.capabilities || []).join('、') || '基础状态', ''));
   }
 
@@ -734,9 +778,9 @@ async function loadGameEnvironment() {
   try {
     const env = await api.get_game_environment();
     if (env && env.ok) renderGameEnvironment(env);
-    else $('gameHeroMeta').textContent = '主播程序未启动，启动后可查看游戏运行环境';
+    else $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
   } catch (err) {
-    $('gameHeroMeta').textContent = '主播程序未启动，启动后可查看游戏运行环境';
+    $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
   }
 }
 
@@ -757,7 +801,7 @@ async function setupGameEnvironment() {
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnGameEnv');
-  if (button) button.classList.add('is-loading');
+  if (button) { button.classList.add('is-loading'); button.disabled = true; }
   appendLog(`增量配置游戏插件 ${pluginId} 的运行环境：基础 + 该插件声明的额外依赖…`, '');
   try {
     const result = await api.setup_plugin_environment(pluginId);
@@ -765,7 +809,7 @@ async function setupGameEnvironment() {
   } catch (err) {
     appendLog(`配插件环境失败：${err}`, 'bad');
   } finally {
-    if (button) button.classList.remove('is-loading');
+    if (button) { button.classList.remove('is-loading'); button.disabled = false; }
     toolBusy = false;
     setToolBusy(false);
     await loadGameEnvironment();
@@ -801,16 +845,17 @@ async function openActiveGamePluginDetail() {
 function gameCardHtml(g, kinds, isActive) {
   const entries = Object.entries(kinds || {});
   const installed = new Set(entries.map(([k]) => k));
+  const missing = Boolean(g.kind && !installed.has(g.kind));
   let opts = entries
     .map(([k, label]) => `<option value="${esc(k)}"${k === g.kind ? ' selected' : ''}>${esc(label)}</option>`)
     .join('');
-  if (g.kind && !installed.has(g.kind)) {
-    opts += `<option value="${esc(g.kind)}" selected>未安装游戏插件：${esc(g.kind)}（去插件市场安装）</option>`;
-  }
-  if (!entries.length && !g.kind) {
-    opts = '<option value="">未安装游戏插件（去插件市场安装）</option>';
-  }
+  // 下拉里只放短名字，长句提示挪到字段下面，别把选项撑成一句话
+  if (missing) opts += `<option value="${esc(g.kind)}" selected>未安装（${esc(g.kind)}）</option>`;
+  if (!entries.length && !g.kind) opts = '<option value="">未安装</option>';
   const disabled = entries.length ? '' : ' disabled';
+  const adapterNote = missing
+    ? `<p class="game-adapter-note">这个适配器的插件还没装：<button type="button" class="link-btn" data-g-market>去插件市场</button></p>`
+    : '';
   return `<div class="game-card${isActive ? ' is-active' : ''}" data-id="${esc(g.id)}">
     <div class="game-top">
       <span class="game-badge" data-kind="${esc(g.kind)}">${isActive ? '当前' : '备用'}</span>
@@ -823,6 +868,7 @@ function gameCardHtml(g, kinds, isActive) {
       <label>数据地址<input data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="http://127.0.0.1:8080"></label>
       <label class="game-note">备注<input data-g="note" value="${esc(g.note || '')}" placeholder="比如：需要先装对应 Mod"></label>
     </div>
+    ${adapterNote}
   </div>`;
 }
 
@@ -880,6 +926,10 @@ function bindGameCards() {
     });
   });
 
+  document.querySelectorAll('[data-g-market]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab('plugins'));
+  });
+
   document.querySelectorAll('[data-g-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = btn.closest('.game-card');
@@ -914,7 +964,7 @@ async function loadGames(force = false) {
     const r = await api.get_games().catch(() => null);
     if (loadId !== gamesLoadSeq) return;
     if (!r || !r.ok) {
-      body.innerHTML = '<p class="empty-note">主播程序未启动，启动后这里会显示游戏配置。</p>';
+      body.innerHTML = '<p class="empty-note">读不到游戏配置（games.json）；点「重新读取」重试。</p>';
       return;
     }
     gamesCache = r;
@@ -1020,6 +1070,7 @@ async function generateMedia(kind) {
   try {
     const r = await api.generate_media(kind, prompt, '', readMediaPlace());
     appendLog((r && r.message) || '', r && r.ok ? 'ok' : 'bad');
+    if (r && r.ok) loadMediaHistory();
   } catch (err) {
     appendLog(`生成失败：${err}`, 'bad');
   } finally {
@@ -1049,29 +1100,265 @@ function bindMediaGen() {
   });
 }
 
-async function sendTestChat() {
-  if (!api || $('btnTestChat').disabled) return;
+const CHAT_KIND = {
+  danmaku: { label: '弹幕', button: 'btnTestChat' },
+  enter: { label: '进场', button: 'btnTestEnter' },
+  gift: { label: '送礼', button: 'btnTestGift' },
+  like: { label: '点赞', button: 'btnTestLike' },
+};
+
+function appendChatLog(kind, name, text, ok = true) {
+  const box = $('chatLog');
+  if (!box) return;
+  const row = document.createElement('li');
+  row.dataset.tone = ok ? 'ok' : 'bad';
+  const time = document.createElement('time');
+  time.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const who = document.createElement('b');
+  who.textContent = name;
+  const what = document.createElement('span');
+  what.textContent = ok ? text : (text || '投递失败');
+  row.append(time, who, what);
+  box.prepend(row);
+  while (box.children.length > 20) box.lastElementChild.remove();
+}
+
+async function sendTestChat(kind = 'danmaku') {
+  const meta = CHAT_KIND[kind] || CHAT_KIND.danmaku;
+  const btn = $(meta.button);
+  if (!api || (btn && btn.disabled)) return;
   const name = $('testName').value.trim() || '测试观众';
   const text = $('testText').value.trim();
-  if (!text) {
+  if (kind === 'danmaku' && !text) {
     appendLog('先写一条弹幕内容', 'bad');
     $('testText').focus();
     return;
   }
-  const btn = $('btnTestChat');
-  btn.disabled = true;
+  if (btn) btn.disabled = true;
   try {
-    const r = await api.test_chat(name, text, 'danmaku');
+    const r = await api.test_chat(name, text, kind);
     if (r && r.ok) {
-      appendLog(`已投递测试弹幕：「${text}」`, 'ok');
-      $('testText').value = '';
+      appendChatLog(kind, name, kind === 'danmaku' ? text : `（${meta.label}）`);
+      appendLog(`已投递：${name} ${kind === 'danmaku' ? `「${text}」` : meta.label}`, 'ok');
+      if (kind === 'danmaku') $('testText').value = '';
     } else {
+      appendChatLog(kind, name, (r && r.message) || '投递失败', false);
       appendLog(`投递失败：${(r && r.message) || '未知原因'}`, 'bad');
     }
   } catch (err) {
+    appendChatLog(kind, name, String(err), false);
     appendLog(`投递失败：${err}`, 'bad');
   } finally {
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ---------- 点歌台 ---------- */
+
+let musicState = null;
+
+function renderMusic() {
+  const badge = $('musicBadge');
+  const now = $('musicNow');
+  const queue = $('musicQueue');
+  if (!badge || !now || !queue) return;
+  const music = musicState;
+  if (!music) {
+    badge.textContent = '未连接';
+    return;
+  }
+  if (music.enabled === false) {
+    badge.textContent = '未接入';
+    now.replaceChildren();
+    now.appendChild(Object.assign(document.createElement('p'), {
+      className: 'test-tip', textContent: '点歌台没有接入，检查主播程序是否开启音乐模块。',
+    }));
+    return;
+  }
+  const list = music.queue || [];
+  badge.textContent = `${list.length} 首排队`;
+  now.replaceChildren();
+  if (music.current) {
+    const title = document.createElement('p');
+    title.className = 'music-current';
+    title.textContent = music.current.title || music.current.name || '未知曲目';
+    const meta = document.createElement('p');
+    meta.className = 'test-tip';
+    meta.textContent = `${music.current.user || '控制台'} 点的${music.paused ? ' · 已暂停' : ''}`;
+    now.append(title, meta);
+  } else {
+    const idle = document.createElement('p');
+    idle.className = 'test-tip';
+    idle.textContent = music.library ? '还没有点歌。弹幕发「点歌 歌名」，或在下面直接点。' : '曲库是空的，先把歌放进 dafeiyu-vtuber/music/。';
+    now.appendChild(idle);
+  }
+  queue.replaceChildren();
+  list.slice(0, 6).forEach((item, index) => {
+    const row = document.createElement('div');
+    row.className = 'music-queue-row';
+    const num = document.createElement('i');
+    num.textContent = String(index + 1);
+    const name = document.createElement('span');
+    name.textContent = item.title || item.name || '未知曲目';
+    const user = document.createElement('em');
+    user.textContent = item.user || '';
+    row.append(num, name, user);
+    queue.appendChild(row);
+  });
+  const pause = $('musicPause');
+  if (pause) pause.textContent = music.paused ? '继续' : '暂停';
+  const volume = $('musicVolume');
+  if (volume && document.activeElement !== volume) {
+    volume.value = String(Math.round((Number(music.volume) || 0) * 100));
+  }
+}
+
+let musicSeq = 0;
+
+async function loadMusic() {
+  if (!api) return;
+  const seq = ++musicSeq;
+  const r = await api.music_state().catch(() => null);
+  // 轮询的旧响应不能盖掉刚点完「下一首」的新状态
+  if (seq !== musicSeq) return;
+  if (!r || !r.ok) {
+    const badge = $('musicBadge');
+    if (badge) badge.textContent = '未连接';
+    return;
+  }
+  musicState = r;
+  renderMusic();
+}
+
+async function musicAction(action, extra = {}) {
+  if (!api) return null;
+  musicSeq += 1;   // 作废在途的状态轮询，免得旧队列盖回来
+  const r = await api.music_action(action, extra.query || '', extra.volume).catch(() => null);
+  if (!r) {
+    appendLog('点歌台没响应', 'bad');
+    return null;
+  }
+  if (r.ok === false) {
+    appendLog(r.message || '点歌操作失败', 'bad');
+    return r;
+  }
+  const { ok, message, tracks, ...rest } = r;
+  musicState = { ...(musicState || {}), ...rest, ok: true };
+  renderMusic();
+  if (message) appendLog(message, 'ok');
+  return r;
+}
+
+function bindMusic() {
+  const map = {
+    musicNext: ['next'],
+    musicPause: null,
+    musicClear: ['clear'],
+    musicRescan: ['rescan'],
+  };
+  Object.entries(map).forEach(([id, args]) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (id === 'musicPause') await musicAction(musicState && musicState.paused ? 'resume' : 'pause');
+        else await musicAction(args[0]);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+  const add = $('musicAdd');
+  const query = $('musicQuery');
+  const submit = () => {
+    const value = (query && query.value || '').trim();
+    if (!value) { query && query.focus(); return; }
+    musicAction('add', { query: value }).then((r) => {
+      if (r && r.ok !== false && query) query.value = '';
+    });
+  };
+  if (add) add.addEventListener('click', submit);
+  if (query) query.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
+  const volume = $('musicVolume');
+  if (volume) {
+    volume.addEventListener('change', () => {
+      musicAction('volume', { volume: Number(volume.value) / 100 });
+    });
+  }
+}
+
+/* ---------- 生成历史 ---------- */
+
+let mediaSeq = 0;
+
+async function loadMediaHistory() {
+  if (!api) return;
+  const seq = ++mediaSeq;
+  const r = await api.media_list().catch(() => null);
+  if (seq !== mediaSeq) return;   // 旧响应不覆盖新的
+  const box = $('mediaHistory');
+  const count = $('mediaCount');
+  if (!box) return;
+  if (!r || r.ok === false) {
+    // 主播程序没起来时别显示成「还没生成过」，会让人以为自己删光了
+    if (count) count.textContent = '';
+    box.replaceChildren(Object.assign(document.createElement('p'), {
+      className: 'test-tip', textContent: (r && r.message) || '读不到生成历史，主播程序可能没在运行。',
+    }));
+    return;
+  }
+  const items = r.items || [];
+  if (count) count.textContent = items.length ? `${items.length} 个` : '';
+  box.replaceChildren();
+  if (!items.length) {
+    box.appendChild(Object.assign(document.createElement('p'), {
+      className: 'test-tip', textContent: '还没有生成过素材。上面画一张或出一段视频，会存在本机。',
+    }));
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement('div');
+    card.className = 'media-thumb-card';
+    card.dataset.kind = item.kind === 'video' ? 'video' : 'image';
+    let thumb;
+    if (item.kind === 'video') {
+      thumb = document.createElement('video');
+      thumb.src = item.absUrl || item.url;
+      thumb.muted = true;
+      thumb.loop = true;
+      thumb.playsInline = true;
+      thumb.preload = 'auto';
+    } else {
+      thumb = document.createElement('img');
+      thumb.src = item.absUrl || item.url;
+      thumb.alt = '';
+      thumb.loading = 'lazy';
+    }
+    const meta = document.createElement('div');
+    meta.className = 'media-thumb-meta';
+    const time = document.createElement('span');
+    time.textContent = item.mtime
+      ? new Date(item.mtime * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+      : '';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link-btn';
+    btn.textContent = '贴上';
+    btn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      btn.disabled = true;
+      try {
+        saveMediaPlace();
+        const res = await api.media_show(item.url, readMediaPlace()).catch(() => null);
+        appendLog((res && res.message) || (res && res.ok ? '已贴上画面' : '贴图失败'), res && res.ok ? 'ok' : 'bad');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    meta.append(time, btn);
+    card.append(thumb, meta);
+    box.appendChild(card);
   }
 }
 
@@ -1088,8 +1375,11 @@ function switchTab(name) {
   });
   const panel = document.querySelector('.panel.is-active');
   if (panel) panel.scrollTop = 0;
-  if (name === 'console') startPolling();
-  else stopPolling();
+  if (name === 'console') {
+    startPolling();
+    loadMusic();
+    loadMediaHistory();
+  } else stopPolling();
   if (name === 'games') loadGamePage();
   if (name === 'obs') {
     loadObs();
@@ -1101,12 +1391,13 @@ function switchTab(name) {
 
 /* ---------- 动作 ---------- */
 
-async function refresh() {
+async function refresh(manual = false) {
   if (!api || toolBusy) return;
   setBusy(true);
   setStatus('idle', '检查中');
   try {
     renderCheck(await api.check());
+    if (manual) appendLog('环境检查完成', 'ok');
   } catch (err) {
     setStatus('bad', '检查失败');
     appendLog(String(err), 'bad');
@@ -1147,31 +1438,32 @@ async function startHostFromEnv() {
   if (!state.hasDeepseek) {
     activateGuideStep('key');
     scrollGuideIntoView();
-    appendLog('先完成第 2 步：填写 DeepSeek Key', 'bad');
+    appendLog('先完成第 2 步：填写模型接口', 'bad');
     return;
   }
-  if (!state.hasRoom) {
-    activateGuideStep('room');
-    scrollGuideIntoView();
-    appendLog('先完成第 3 步：填写直播间号', 'bad');
-    return;
-  }
+  // 房间号为空 ≠ 不能启动：走「本地预览」（host --offline，不连直播间、零付费）。
+  // 正式开播前仍会回到第 3 步，由后端 live 校验兜底。
+  const preview = !state.hasRoom;
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnPrimary');
   const label = button.textContent;
-  button.textContent = '启动中…';
+  button.textContent = preview ? '预览启动中…' : '启动中…';
   let result = null;
   try {
-    result = await api.start_host();
+    result = await api.start_host(preview ? 'preview' : 'live');
     appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
+    if ((result && result.ok) && preview) {
+      appendLog('提示：这是本地预览，未连接直播间；正式开播前在第 3 步填入房间号。', 'warn');
+    }
     if (result && result.ok) {
+      state.hostMode = result.mode || (preview ? 'preview' : 'live');
       avatarLoaded = false;
       loadAvatarPacks();
     } else if (result) {
       if (result.detail) appendHostDetail(result.detail);
       if (result.needsConfig) {
-        if (state.configMissing.some((item) => item.includes('DeepSeek'))) {
+        if (state.configMissing.some((item) => item.includes('模型 API Key'))) {
           activateGuideStep('key');
           scrollGuideIntoView();
         } else if (state.configMissing.some((item) => item.includes('直播间'))) {
@@ -1196,15 +1488,17 @@ function scrollToEnvNetwork() {
   const panel = $('panel-env');
   const target = $('envNetwork');
   if (!panel || !target) return;
-  const top = panel.scrollTop
-    + target.getBoundingClientRect().top
-    - panel.getBoundingClientRect().top
-    - 18;
-  panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-  target.classList.remove('is-flash');
-  void target.offsetWidth;
-  target.classList.add('is-flash');
-  setTimeout(() => target.classList.remove('is-flash'), 1400);
+  const lower = $('envLowerMain');
+  if (lower) lower.hidden = false;
+  requestAnimationFrame(() => {
+    const top = panel.scrollTop + target.getBoundingClientRect().top
+      - panel.getBoundingClientRect().top - 18;
+    panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    target.classList.remove('is-flash');
+    void target.offsetWidth;
+    target.classList.add('is-flash');
+    setTimeout(() => target.classList.remove('is-flash'), 1400);
+  });
 }
 
 /* ---------- 设置页 ---------- */
@@ -1326,7 +1620,9 @@ async function savePersona() {
 
 
 function epRowHtml(ep, idx) {
-  const keyPh = ep.apiKeySet ? `已设置 ${esc(ep.apiKeyTail || '')}，留空不改` : '粘贴 Key';
+  // 「已设置」是状态，不该只在 placeholder 里活一次：提成 label 里的小字，输入后也还在
+  const keyPh = ep.apiKeySet ? '留空则不修改' : '粘贴 Key';
+  const keyBadge = ep.apiKeySet ? `<em class="hint">已设置 ${esc(ep.apiKeyTail || '')}</em>` : '';
   return `<div class="ep-row" data-idx="${idx}">
     <div class="ep-head">
       <span class="ep-index">${idx + 1}</span>
@@ -1334,9 +1630,9 @@ function epRowHtml(ep, idx) {
       <button type="button" class="ghost-btn" data-ep-del>删除</button>
     </div>
     <div class="ep-fields">
-      <label>接口地址<input data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.deepseek.com/v1"></label>
-      <label>API Key<input data-ep="apiKey" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
-      <label>模型<input data-ep="model" value="${esc(ep.model || '')}" placeholder="deepseek-chat"></label>
+      <label><span>接口地址</span><input data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.openai.com/v1"></label>
+      <label><span>API Key${keyBadge}</span><input data-ep="apiKey" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
+      <label><span>模型</span><input data-ep="model" value="${esc(ep.model || '')}" placeholder="gpt-4o-mini"></label>
     </div>
     <div class="ep-actions">
       <button type="button" class="ghost-btn" data-ep-test>测试连通</button>
@@ -1529,18 +1825,18 @@ async function loadSettings(force = false) {
     // 用户点了「重新读取」或又触发一次加载时，旧结果不能再覆盖新结果。
     if (loadId !== settingsLoadSeq) return;
     if (!env || !env.ok) {
-      // 配置由主播程序提供；未启动时只保留一个明确出口，不再渲染空的编辑区。
+      // 配置现在直接读文件，不依赖主播程序；走到这里说明 .env 真的读不出来。
       setSettingsEditorVisible(false);
       body.innerHTML = `<div class="empty">
-          <p class="empty-title">主播程序未启动</p>
-          <p class="empty-note">设置由主播程序提供。先在环境页完成配置并启动，启动后这里会自动读取模型、语音和人格卡。</p>
-          <button class="btn btn-primary" type="button" id="btnStartHere">去环境页启动</button>
-          <button class="ghost-btn" type="button" id="btnSettingsRetry">重新读取设置</button>
+          <p class="empty-title">读不到配置</p>
+          <p class="empty-note">配置直接来自本地 .env / 人格卡文件，无需启动主播程序。当前读不出来，点重新读取重试；仍失败请检查 dafeiyu-vtuber 目录是否可读。</p>
+          <button class="btn btn-primary" type="button" id="btnSettingsRetry">重新读取设置</button>
+          <button class="ghost-btn" type="button" id="btnStartHere">去环境页</button>
         </div>`;
       $('btnStartHere').addEventListener('click', () => switchTab('env'));
       $('btnSettingsRetry').addEventListener('click', () => loadSettings(true));
       const saveBtn = $('btnSaveSettings');
-      if (saveBtn) { saveBtn.disabled = true; saveBtn.title = '主播程序未启动'; }
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.title = '配置读不出来'; }
       settingsCache = null;
       return;
     }
@@ -1557,6 +1853,40 @@ async function loadSettings(force = false) {
   }
 }
 
+/* 语音组：Edge 和 ElevenLabs 的字段分开，选了哪个引擎才显示哪组 */
+function ttsGroupHtml(fields) {
+  const list = fields || [];
+  const provider = list.find((f) => f.key === 'TTS_PROVIDER');
+  const current = String((provider && provider.value) || 'edge').toLowerCase();
+  const edge = list.filter((f) => f.key.startsWith('EDGE_'));
+  const eleven = list.filter((f) => f.key.startsWith('ELEVENLABS_'));
+  const common = list.filter((f) => f !== provider && !f.key.startsWith('EDGE_') && !f.key.startsWith('ELEVENLABS_'));
+  const group = (engine, title, items, hint) => (items.length ? `<div class="tts-sub" data-engine="${engine}"${current === engine ? '' : ' hidden'}>
+      <span class="tts-sub-title">${title}<em>${hint}</em></span>
+      <div class="tts-sub-fields">${items.map((f) => fieldHtml(f, 'env')).join('')}</div>
+    </div>` : '');
+  return [
+    provider ? fieldHtml(provider, 'env') : '',
+    ...common.map((f) => fieldHtml(f, 'env')),
+    group('edge', 'Edge TTS', edge, '免费，系统语音'),
+    group('elevenlabs', 'ElevenLabs', eleven, '音色更自然，按字符计费'),
+    ttsPreviewHtml(),
+  ].join('');
+}
+
+function bindTtsProvider() {
+  const select = document.querySelector('#settingsBody [data-key="TTS_PROVIDER"]');
+  if (!select) return;
+  const sync = () => {
+    const value = String(select.value || '').toLowerCase();
+    document.querySelectorAll('#settingsBody .tts-sub').forEach((node) => {
+      node.hidden = node.dataset.engine !== value;
+    });
+  };
+  select.addEventListener('change', sync);
+  sync();
+}
+
 function renderSettingsBody(env, mod) {
   const body = $('settingsBody');
   if (!body || !env) return;
@@ -1566,11 +1896,11 @@ function renderSettingsBody(env, mod) {
 
   let html = '';
   for (const g of env.groups || []) {
-    // 「主播 AI」整组换成可增删的模型列表；「语音」组底部多一个试听；
+    // 「主播 AI」整组换成可增删的模型列表；「语音」按引擎分块；其余照字段排
     const inner = g.id === 'ai'
       ? renderEndpointList(env.endpoints)
       : g.id === 'tts'
-        ? (g.fields || []).map((f) => fieldHtml(f, 'env')).join('') + ttsPreviewHtml()
+        ? ttsGroupHtml(g.fields)
         : (g.fields || []).map((f) => fieldHtml(f, 'env')).join('');
     html += `<div class="set-group">
       <div class="set-head"><h3>${esc(g.label)}</h3><p>${esc(g.hint || '')}</p></div>
@@ -1593,6 +1923,7 @@ function renderSettingsBody(env, mod) {
   body.innerHTML = html;
   bindEndpoints();
   bindTtsPreview();
+  bindTtsProvider();
   bindDouyinCheck();
 
   // 只提交用户改过的非密钥字段：打开设置页再点保存，
@@ -1672,22 +2003,18 @@ async function saveSettings() {
 
   document.querySelectorAll('#settingsBody [data-key]').forEach((el) => {
     const v = el.value.trim();
-    if (!v) return;  // 空值一律不提交
+    const key = el.dataset.key;
+    const secret = el.type === 'password';
     if (el.dataset.scope === 'mod') {
-      if (el.type === 'password') {
-        if (v) mod[el.dataset.key] = v;   // 空 = 不修改
-        return;
-      }
-      if (Object.prototype.hasOwnProperty.call(modOriginal, el.dataset.key) && modOriginal[el.dataset.key] === v) return;
-      mod[el.dataset.key] = v;
+      if (!v) return;                       // Mod 配置空值不提交
+      if (secret) { mod[key] = v; return; }
+      if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
+      mod[key] = v;
       return;
     }
-    if (el.type === 'password') {
-      env[el.dataset.key] = v;   // 密钥框留空 = 不修改，填了就是新值
-      return;
-    }
-    if (Object.prototype.hasOwnProperty.call(envOriginal, el.dataset.key) && envOriginal[el.dataset.key] === v) return;
-    env[el.dataset.key] = v;
+    if (secret) { if (v) env[key] = v; return; }   // 密钥留空 = 不修改
+    if (Object.prototype.hasOwnProperty.call(envOriginal, key) && envOriginal[key] === v) return;
+    env[key] = v;                           // 非密钥空串 = 清除写错的值
   });
 
   // 模型端点列表：每一行单独校验。不能只看「整张表里有没有一个 key」——
@@ -1835,10 +2162,41 @@ function setToolBusy(busy) {
                     'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
                     'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
-                    'btnStopHost']) {
+                    'btnStopHost', 'btnGuideBack', 'btnGuideSkip']) {
     const button = $(id);
     if (button) button.disabled = busy;
   }
+}
+
+// 异步按钮统一加载态：禁用 + 转圈，结束还原，避免连点重复提交。
+async function withBusy(button, fn) {
+  if (!button || button.disabled) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.classList.add('is-loading');
+  try {
+    return await fn();
+  } finally {
+    button.disabled = false;
+    button.classList.remove('is-loading');
+    button.textContent = label;
+  }
+}
+
+// 字段旁就地报错（供导步骤/设置保存复用）。
+function setFieldError(input, errorId, message) {
+  const slot = $(errorId);
+  const field = $(input);
+  if (!slot) return;
+  if (!message) {
+    slot.textContent = '';
+    slot.hidden = true;
+    if (field) field.removeAttribute('aria-invalid');
+    return;
+  }
+  slot.textContent = message;
+  slot.hidden = false;
+  if (field) field.setAttribute('aria-invalid', 'true');
 }
 
 async function saveNetwork() {
@@ -1891,13 +2249,13 @@ async function testNetwork() {
     const result = await api.test_network({ network: payload.network });
     if (result && result.ok) {
       for (const item of result.results || []) {
-        appendLog(`${item.name === 'deepseek' ? 'DeepSeek' : 'ElevenLabs'}：${item.message}`,
+        appendLog(`${item.label || item.name}：${item.message}`,
                   item.ok ? 'ok' : 'bad');
       }
       const hint = $('netHint');
       if (hint) hint.textContent = (result.results || []).every((item) => item.ok)
-        ? '公网连通正常'
-        : '有目标连不上，看日志';
+        ? '连通与鉴权正常'
+        : '有目标失败（连不上 / Key 无效 / 地址不对），看日志';
     } else {
       appendLog((result && result.message) || '测试失败', 'bad');
     }
@@ -1969,7 +2327,7 @@ async function openEnvEditor(notice = '') {
   const seq = ++envEditorSeq;
   modal.hidden = false;
   $('envEditorHint').textContent = notice
-    || '填写 DeepSeek Key 和直播间号后保存；修改会先备份为 .env.bak。';
+    || '填写模型接口（OpenAI 兼容）和直播间号后保存；修改会先备份为 .env.bak。';
   textarea.value = '';
   textarea.disabled = true;
   $('envEditorSave').disabled = true;
@@ -2043,12 +2401,62 @@ async function loadEnvForm(force = false) {
     if (!data || !data.ok) return;
     const key = $('guideDeepseekKey');
     const room = $('guideDouyinRoom');
+    const baseUrl = $('guideLlmBaseUrl');
+    const model = $('guideLlmModel');
     if (key) key.value = data.deepseekKey || '';
     if (room) room.value = data.douyinRoom || '';
+    if (baseUrl) baseUrl.value = data.llmBaseUrl || '';
+    if (model) model.value = data.llmModel || '';
     envFormLoaded = true;
   } catch {
     // 读不到就保留用户已经输入的内容
   }
+}
+
+async function saveGuideLlm() {
+  if (!api || toolBusy) return;
+  const baseInput = $('guideLlmBaseUrl'), keyInput = $('guideDeepseekKey'), modelInput = $('guideLlmModel');
+  const payload = {
+    llmBaseUrl: baseInput ? baseInput.value.trim() : '',
+    deepseekKey: keyInput ? keyInput.value.trim() : '',
+    llmModel: modelInput ? modelInput.value.trim() : '',
+  };
+  setFieldError('guideLlmBaseUrl', 'errLlmBaseUrl', '');
+  setFieldError('guideDeepseekKey', 'errDeepseekKey', '');
+  setFieldError('guideLlmModel', 'errLlmModel', '');
+  if (!payload.deepseekKey && !payload.llmBaseUrl && !payload.llmModel) {
+    setFieldError('guideDeepseekKey', 'errDeepseekKey', '先填 API Key（接口地址 / 模型名可选）');
+    return;
+  }
+  toolBusy = true;
+  setToolBusy(true);
+  const button = $('btnGuideSaveKey');
+  const label = button.textContent;
+  button.textContent = '保存中…';
+  let result = null;
+  try {
+    result = await api.save_env_form(payload);
+    appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
+    if (result && result.ok) {
+      envFormLoaded = true;
+      if (payload.deepseekKey) state.hasDeepseek = true;
+      setGuideStatus('key', '已保存');
+      activateGuideStep('room');
+      scrollGuideIntoView();
+    } else {
+      setGuideStatus('key', (result && result.message) || '保存失败');
+      setFieldError('guideDeepseekKey', 'errDeepseekKey', (result && result.message) || '保存失败');
+    }
+  } catch (err) {
+    appendLog(`保存配置失败：${err}`, 'bad');
+    setGuideStatus('key', `保存失败：${err}`);
+    setFieldError('guideDeepseekKey', 'errDeepseekKey', `保存失败：${err}`);
+  } finally {
+    button.textContent = label;
+    toolBusy = false;
+    setToolBusy(false);
+  }
+  if (result && result.ok) refresh();
 }
 
 async function saveGuideValue(field, inputId, buttonId, nextStep) {
@@ -2077,6 +2485,7 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
       envFormLoaded = true;
       if (field === 'deepseekKey') state.hasDeepseek = Boolean(value);
       if (field === 'douyinRoom') state.hasRoom = Boolean(value);
+      setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', '');
       if (value) {
         activateGuideStep(nextStep);
         scrollGuideIntoView();
@@ -2084,12 +2493,14 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
         setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', '已清空，请重新填写');
       }
     } else {
-      setGuideStatus(field === 'deepseekKey' ? 'key' : 'room',
-        (result && result.message) || '保存失败');
+      const msg = (result && result.message) || '保存失败';
+      setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', msg);
+      setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', msg);
     }
   } catch (err) {
     appendLog(`保存配置失败：${err}`, 'bad');
     setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', `保存失败：${err}`);
+    setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', `保存失败：${err}`);
   } finally {
     button.textContent = label;
     toolBusy = false;
@@ -2408,6 +2819,8 @@ let obsDirty = false;
 let obsLoadSeq = 0;
 let obsApplying = false;
 let obsCanvasState = { width: 1920, height: 1080 };
+// 没有真实布局、用户也还没选预设时，预览区显示空状态而不是一块黑画布
+let obsPreviewReady = false;
 
 function obsInt(node, fallback) {
   const value = Number(node && node.value);
@@ -2521,7 +2934,10 @@ function selectObsPreset(name) {
   const preset = OBS_PRESETS[name];
   if (!preset) return;
   obsDirty = true;
+  // 选了预设就有布局可看，空状态该让位
+  obsPreviewReady = true;
   setObsFields({ ...preset, preset });
+  renderObsPreview();
   const hint = $('obsPresetHint');
   if (hint) hint.textContent = `已选择「${preset.name}」，点「应用并生成场景」写入 OBS。`;
 }
@@ -2583,6 +2999,20 @@ function renderObsPreview() {
   const stage = $('obsPreview');
   const canvasEl = $('obsPreviewCanvas');
   if (!stage || !canvasEl) return;
+  const empty = $('obsPreviewEmpty');
+  const tip = $('obsPreviewTip');
+  if (!obsPreviewReady) {
+    canvasEl.hidden = true;
+    if (empty) empty.hidden = false;
+    if (tip) tip.hidden = true;   // 还没布局可拖，提示先收起来
+    stage.style.height = 'auto';
+    const dims = $('obsPreviewDims');
+    if (dims) dims.textContent = '未检测';
+    return;
+  }
+  canvasEl.hidden = false;
+  if (empty) empty.hidden = true;
+  if (tip) tip.hidden = false;
   const obs = readObsForm();
   const { width, height } = obs.canvas;
   const padding = 20;   // .obs-preview 左右/上下各 10px，别让画布被裁掉
@@ -2732,6 +3162,11 @@ async function loadObs(force = false) {
       $('obsSummaryState').textContent = '读取 OBS 配置失败';
       $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
       $('obsSummaryDot').dataset.tone = 'warn';
+      if (!obsPreviewReady) {
+        const presetHint = $('obsPresetHint');
+        if (presetHint) presetHint.textContent = '没读到 OBS 的当前布局；先选一套预设，或点「重新检测」。';
+        renderObsPreview();
+      }
       return;
     }
     const running = Boolean(data.obsRunning);
@@ -2749,6 +3184,8 @@ async function loadObs(force = false) {
     $('obsSummaryDot').dataset.tone = running ? 'ok' : 'warn';
     fillObsForm(data.obs || {});
     obsDirty = false;
+    obsPreviewReady = true;
+    renderObsPreview();
     const hint = $('obsHint');
     if (hint) {
       hint.textContent = data.hostRunning
@@ -2919,10 +3356,10 @@ function markdown(text) {
   return out.join('');
 }
 
+// 插件图标用名字首字做字标：比通用符号更容易在列表里被认出来
 function pluginIcon(item) {
-  if (item.type === 'game') return '◆';
-  if (item.type === 'persona') return '✎';
-  return '✦';
+  const name = String(item.name || item.id || '').trim();
+  return name ? name.slice(0, 1) : '·';
 }
 
 function pluginFact(box, label, value) {
@@ -2942,6 +3379,8 @@ function pluginFact(box, label, value) {
 function pluginPermissionLabel(perm) {
   return { speak: '发言', memory: '记忆', status: '读取状态' }[perm] || perm;
 }
+
+let pluginDetailReturnFocus = null;
 
 function openPluginDetail(item) {
   if (!item) return;
@@ -3003,6 +3442,7 @@ function openPluginDetail(item) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = primary ? 'btn btn-primary' : 'ghost-btn';
+    if (action === 'uninstall') button.dataset.danger = '1';
     button.textContent = label;
     button.disabled = pluginBusy;
     button.addEventListener('click', () => {
@@ -3019,8 +3459,11 @@ function openPluginDetail(item) {
     if ((item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
+  pluginDetailReturnFocus = document.activeElement;
   modal.hidden = false;
   document.body.classList.add('modal-open');
+  const closeBtn = $('pdClose');
+  if (closeBtn) closeBtn.focus();
 }
 
 function closePluginDetail() {
@@ -3028,6 +3471,8 @@ function closePluginDetail() {
   const modal = $('pluginDetail');
   if (modal) modal.hidden = true;
   document.body.classList.remove('modal-open');
+  if (pluginDetailReturnFocus && document.contains(pluginDetailReturnFocus)) pluginDetailReturnFocus.focus();
+  pluginDetailReturnFocus = null;
 }
 
 function renderPlugins() {
@@ -3044,10 +3489,15 @@ function renderPlugins() {
     const haystack = [item.name, item.description, item.author, ...(item.tags || [])].join(' ').toLowerCase();
     return haystack.includes(search);
   });
+  const count = $('pluginCount');
+  if (count) {
+    const installed = items.filter((item) => item.installed).length;
+    count.textContent = items.length ? `${items.length} 个插件 · ${installed} 个已安装` : '';
+  }
   if (!items.length) {
     grid.appendChild(Object.assign(document.createElement('p'), {
       className: 'empty-note',
-      textContent: pluginItems.length ? '没有匹配的插件' : '当前插件源里还没有插件',
+      textContent: pluginItems.length ? '没有匹配的插件；换个关键词或类型试试' : '当前插件源里还没有插件',
     }));
     return;
   }
@@ -3061,21 +3511,42 @@ function renderPlugins() {
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openPluginDetail(item); }
     });
 
+    // 卡片头：类型图标 + 名称/元信息 + 状态徽章，一眼看出「这是什么、装没装」
     const top = document.createElement('div');
     top.className = 'plugin-top';
+
+    const icon = document.createElement('span');
+    icon.className = 'plugin-icon';
+    icon.textContent = pluginIcon(item);
+    icon.setAttribute('aria-hidden', 'true');
+
+    const title = document.createElement('div');
+    title.className = 'plugin-title';
     const name = document.createElement('span');
     name.className = 'plugin-name';
     name.textContent = item.name;
-    const version = document.createElement('span');
-    version.className = 'plugin-version';
-    version.textContent = `v${item.version}`;
-    top.append(name, version);
-    card.appendChild(top);
-
-    const meta = document.createElement('div');
+    const meta = document.createElement('span');
     meta.className = 'plugin-meta';
-    meta.textContent = `${item.author || '未知作者'} · ${pluginTypeName(item.type)} · ${pluginSourceName(item)}`;
-    card.appendChild(meta);
+    // 内置插件不必反复标「内置」，只有社区源才值得提示
+    meta.textContent = [item.author || '未知作者', pluginTypeName(item.type),
+      item.builtin ? '' : pluginSourceName(item), `v${item.version || '0.0.0'}`]
+      .filter(Boolean).join(' · ');
+    meta.title = meta.textContent;
+    title.append(name, meta);
+
+    const status = document.createElement('span');
+    status.className = 'plugin-status';
+    if (!item.installed) {
+      status.textContent = '未安装';
+    } else if (item.enabled) {
+      status.textContent = item.updateAvailable ? `可更新 v${item.version}` : '已启用';
+      status.dataset.tone = item.updateAvailable ? 'warn' : 'ok';
+    } else {
+      status.textContent = '已停用';
+    }
+
+    top.append(icon, title, status);
+    card.appendChild(top);
 
     const desc = document.createElement('p');
     desc.className = 'plugin-desc';
@@ -3101,24 +3572,17 @@ function renderPlugins() {
       card.appendChild(perms);
     }
 
-    const status = document.createElement('div');
-    status.className = 'plugin-status';
-    if (!item.installed) {
-      status.textContent = '未安装';
-    } else if (item.enabled) {
-      status.textContent = item.updateAvailable ? `已启用 · 可更新到 v${item.version}` : '已启用';
-      status.dataset.tone = item.updateAvailable ? 'warn' : 'ok';
-    } else {
-      status.textContent = '已安装 · 已停用';
-    }
-    card.appendChild(status);
-
+    // 卡片上只留一个主操作 + 一个安静的「详情」；GitHub / 卸载 放进详情抽屉，
+    // 免得每张卡都排一墙同权重的按钮
     const actions = document.createElement('div');
     actions.className = 'plugin-actions';
     const addAction = (label, action, kind = 'ghost') => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = kind === 'primary' ? 'btn btn-primary' : 'ghost-btn';
+      // 列表里不放实心按钮：一屏五张卡五个蓝块，页面就没有主操作了。
+      // 该显眼的那一个用强调色文字区分，hover 再填充。
+      button.className = kind === 'quiet' ? 'link-btn' : 'ghost-btn';
+      if (kind === 'primary') button.dataset.accent = '1';
       button.textContent = label;
       button.disabled = pluginBusy;
       button.addEventListener('click', (event) => {
@@ -3128,27 +3592,14 @@ function renderPlugins() {
       });
       actions.appendChild(button);
     };
-    addAction('查看详情', 'detail');
-    if (item.repository) {
-      const github = document.createElement('button');
-      github.type = 'button';
-      github.className = 'ghost-btn';
-      github.textContent = 'GitHub ↗';
-      github.disabled = pluginBusy;
-      github.addEventListener('click', (event) => {
-        event.stopPropagation();
-        api.open_url(item.repository).catch(() => {});
-      });
-      actions.appendChild(github);
-    }
     if (!item.installed) {
       addAction('安装', 'install', 'primary');
     } else {
-      addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.updateAvailable) addAction('更新', 'update', 'primary');
+      addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
-      addAction('卸载', 'uninstall');
     }
+    addAction('详情', 'detail', 'quiet');
     card.appendChild(actions);
     grid.appendChild(card);
   }
@@ -3157,10 +3608,12 @@ function renderPlugins() {
 async function loadPlugins() {
   if (!api) return;
   const grid = $('pluginGrid');
+  const count = $('pluginCount');
   try {
     const data = await api.list_plugins();
     if (!data || !data.ok) {
       if (grid) grid.innerHTML = '<p class="empty-note">读不到插件列表</p>';
+      if (count) count.textContent = '';
       return;
     }
     pluginItems = data.items || [];
@@ -3175,6 +3628,7 @@ async function loadPlugins() {
     syncGameNav();
   } catch (err) {
     if (grid) grid.innerHTML = '<p class="empty-note">读取插件列表失败</p>';
+    if (count) count.textContent = '';
     appendLog(`读取插件列表失败：${err}`, 'bad');
   }
 }
@@ -3261,15 +3715,10 @@ function bind() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
   $('btnPrimary').addEventListener('click', onPrimary);
-  $('btnRefresh').addEventListener('click', refresh);
-  $('btnNetworkJump').addEventListener('click', scrollToEnvNetwork);
+  $('btnRefresh').addEventListener('click', () => refresh(true));
+  $('btnNetworkJump').addEventListener('click', () => { activateGuideStep('env'); scrollToEnvNetwork(); });
   $('btnBack').addEventListener('click', () => switchTab('env'));
   $('btnLive').addEventListener('click', toggleLive);
-  $('btnOpenControl').addEventListener('click', async () => {
-    if (!api) return;
-    const r = await api.open_control().catch(() => null);
-    if (r && !r.ok) appendLog(r.message || '打不开控制台', 'bad');
-  });
   $('btnSaveNetwork').addEventListener('click', saveNetwork);
   $('btnTestNetwork').addEventListener('click', testNetwork);
   $('btnObsApply').addEventListener('click', () => saveObs(true));
@@ -3277,7 +3726,7 @@ function bind() {
   $('btnObsOpen').addEventListener('click', openObsFromPage);
   $('btnObsPreview').addEventListener('click', previewObs);
   $('btnObsRestart').addEventListener('click', restartHostAction);
-  $('btnObsRefresh').addEventListener('click', () => loadObs(true));
+  $('btnObsRefresh').addEventListener('click', (e) => withBusy(e.currentTarget, () => loadObs(true)));
   $('btnGameEnv').addEventListener('click', setupGameEnvironment);
   $('btnGameMarket').addEventListener('click', () => switchTab('plugins'));
   $('btnGamePluginDetail').addEventListener('click', openActiveGamePluginDetail);
@@ -3293,9 +3742,9 @@ function bind() {
       appendLog((result && result.message) || '切换游戏失败', 'bad');
     }
   });
-  $('btnLoadPluginSource').addEventListener('click', loadPluginSource);
-  $('btnClearPluginSource').addEventListener('click', clearPluginSource);
-  $('btnPluginRefresh').addEventListener('click', loadPlugins);
+  $('btnLoadPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, loadPluginSource));
+  $('btnClearPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, clearPluginSource));
+  $('btnPluginRefresh').addEventListener('click', (e) => withBusy(e.currentTarget, loadPlugins));
   $('btnPluginOpenDir').addEventListener('click', openPluginDir);
   $('btnPluginRestart').addEventListener('click', restartHostAction);
   $('pluginSearch').addEventListener('input', renderPlugins);
@@ -3345,14 +3794,14 @@ function bind() {
   $('btnGuideSetup').addEventListener('click', setupAll);
   $('btnChooseVenv').addEventListener('click', chooseVenvFolder);
   $('btnResetVenv').addEventListener('click', resetVenvFolder);
-  $('btnGuideSaveKey').addEventListener('click', () =>
-    saveGuideValue('deepseekKey', 'guideDeepseekKey', 'btnGuideSaveKey', 'room'));
+  $('btnGuideSaveKey').addEventListener('click', saveGuideLlm);
+  $('btnGuideKeyBack').addEventListener('click', () => activateGuideStep('env'));
   $('btnGuideSaveRoom').addEventListener('click', () =>
     saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs'));
   $('guideToggleKey').addEventListener('click', toggleGuideKey);
   $('guideDeepseekLink').addEventListener('click', async () => {
-    const result = await api.open_url('https://platform.deepseek.com/api_keys').catch(() => null);
-    if (result && !result.ok) appendLog(result.message || '打不开 DeepSeek 开放平台', 'bad');
+    const result = await api.open_url('https://platform.openai.com/api-keys').catch(() => null);
+    if (result && !result.ok) appendLog(result.message || '打不开 OpenAI 平台（可用任意兼容服务商）', 'bad');
   });
   $('btnInstallDeps').addEventListener('click', installDependencies);
   $('btnGuideObsAction').addEventListener('click', guideObsAction);
@@ -3360,9 +3809,27 @@ function bind() {
   document.querySelectorAll('.stepper-item[data-guide-step]').forEach((item) => {
     item.addEventListener('click', () => activateGuideStep(item.dataset.guideStep));
   });
+  const GUIDE_ORDER = ['env', 'key', 'room', 'obs', 'host'];
+  $('btnGuideBack').addEventListener('click', () => {
+    const cur = GUIDE_ORDER.includes(guideActive) ? guideActive : 'env';
+    const i = GUIDE_ORDER.indexOf(cur);
+    if (i > 0) activateGuideStep(GUIDE_ORDER[i - 1]);
+  });
+  $('btnGuideSkip').addEventListener('click', () => {
+    guideAuto = false;
+    activateGuideStep('host');
+    appendLog('已跳过引导；点步骤条可随时回看。', '');
+  });
+  ['guideLlmBaseUrl', 'guideDeepseekKey', 'guideLlmModel', 'guideDouyinRoom'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('input', () => setFieldError(id, {
+      guideLlmBaseUrl: 'errLlmBaseUrl', guideDeepseekKey: 'errDeepseekKey',
+      guideLlmModel: 'errLlmModel', guideDouyinRoom: 'errDouyinRoom',
+    }[id], ''));
+  });
   $('guideDeepseekKey').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) {
-      saveGuideValue('deepseekKey', 'guideDeepseekKey', 'btnGuideSaveKey', 'room');
+      saveGuideLlm();
     }
   });
   $('guideDouyinRoom').addEventListener('keydown', (event) => {
@@ -3374,27 +3841,31 @@ function bind() {
   $('btnEditEnv').addEventListener('click', () => openEnvEditor());
   $('btnRestartHost').addEventListener('click', restartHostAction);
   $('btnStopHost').addEventListener('click', stopHostAction);
-  $('btnReloadAvatars').addEventListener('click', () => {
+  $('btnReloadAvatars').addEventListener('click', (e) => withBusy(e.currentTarget, () => {
     avatarLoaded = false;
     avatarRetryAt = 0;
-    loadAvatarPacks();
-  });
-  $('btnTestChat').addEventListener('click', sendTestChat);
+    return loadAvatarPacks();
+  }));
+  $('btnTestChat').addEventListener('click', () => sendTestChat('danmaku'));
+  $('btnTestEnter').addEventListener('click', () => sendTestChat('enter'));
+  $('btnTestGift').addEventListener('click', () => sendTestChat('gift'));
+  $('btnTestLike').addEventListener('click', () => sendTestChat('like'));
   $('testText').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) sendTestChat();
+    if (e.key === 'Enter' && !e.isComposing) sendTestChat('danmaku');
   });
   bindGames();
   bindAvatarPicker();
   bindMediaGen();
+  bindMusic();
   loadAvatarPacks();
   loadEnvForm();
   // 回车直接发，少点一次
   $('btnSaveSettings').addEventListener('click', saveSettings);
-  $('btnReloadSettings').addEventListener('click', () => {
+  $('btnReloadSettings').addEventListener('click', (e) => withBusy(e.currentTarget, () => {
     settingsCache = null;
     personaCache = null;
-    loadSettings(true);
-  });
+    return loadSettings(true);
+  }));
 
   // 启动就预取配置：等用户点开设置页时缓存已经就绪，连第一次都不会闪。
   // 放在 setTimeout 里避免和首屏渲染抢时间。
