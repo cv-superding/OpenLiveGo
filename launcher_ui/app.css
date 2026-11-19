@@ -727,6 +727,11 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   overflow-wrap: anywhere;
 }
 
+/* 连通测试的结果要一眼看出成败，不只靠读文字 */
+.guide-detail[data-tone="ok"] { color: var(--ok) !important; }
+.guide-detail[data-tone="bad"] { color: var(--bad) !important; }
+.guide-detail[data-tone="idle"] { color: var(--text-3) !important; }
+
 .guide-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .guide-panel-actions .btn,
 .guide-panel-actions .ghost-btn { height: 30px; font-size: 12px; }

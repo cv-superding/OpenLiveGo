@@ -179,9 +179,11 @@
                   <p>接口地址填服务商给的 Base URL（通常以 /v1 结尾）；Key 在服务商控制台创建；模型名填服务商提供的名字。留空接口地址则沿用 .env 里已有的配置。Key 只保存在本机。</p>
                 </details>
                 <p class="guide-detail" data-guide-status="key">还没有填写</p>
+                <p class="guide-detail" id="guideKeyTest" role="status" hidden></p>
               </div>
               <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideSaveKey" type="button">保存接口</button>
+                <button class="btn btn-primary" id="btnGuideTestKey" type="button">测试连通</button>
+                <button class="ghost-btn" id="btnGuideSaveKey" type="button">保存接口</button>
                 <button class="ghost-btn" id="btnGuideKeyBack" type="button">上一步</button>
                 <button class="ghost-btn" id="btnEditEnv" type="button">高级：编辑 .env</button>
               </div>

@@ -1727,7 +1727,8 @@ function bindEndpointActions() {
       out.dataset.tone = 'idle';
       out.textContent = '正在请求…';
       try {
-        const r = await api.test_endpoint(base, key, model);
+        // 直接打模型端点：不用先启动主播程序，改完模型名就能验
+        const r = await api.test_llm(base, key, model);
         if (r && r.ok) {
           out.dataset.tone = 'ok';
           out.textContent = `${r.message}${r.reply ? '　回复：' + r.reply : ''}`;
@@ -2158,7 +2159,7 @@ function validateNetworkForm(payload) {
 }
 
 function setToolBusy(busy) {
-  for (const id of ['btnGuideSetup', 'btnGuideSaveKey', 'btnChooseVenv', 'btnResetVenv',
+  for (const id of ['btnGuideSetup', 'btnGuideSaveKey', 'btnGuideTestKey', 'btnChooseVenv', 'btnResetVenv',
                     'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
                     'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
@@ -2410,6 +2411,46 @@ async function loadEnvForm(force = false) {
     envFormLoaded = true;
   } catch {
     // 读不到就保留用户已经输入的内容
+  }
+}
+
+/* 第 2 步的「测试连通」：直接打模型端点，不用先把主播程序跑起来 */
+async function testGuideLlm() {
+  if (!api || toolBusy) return;
+  const base = ($('guideLlmBaseUrl') && $('guideLlmBaseUrl').value.trim()) || '';
+  const key = ($('guideDeepseekKey') && $('guideDeepseekKey').value.trim()) || '';
+  const model = ($('guideLlmModel') && $('guideLlmModel').value.trim()) || '';
+  const out = $('guideKeyTest');
+  const btn = $('btnGuideTestKey');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  if (out) {
+    out.hidden = false;
+    out.dataset.tone = 'idle';
+    out.textContent = '正在请求模型端点…';
+  }
+  try {
+    const r = await api.test_llm(base, key, model);
+    if (r && r.ok) {
+      if (out) {
+        out.dataset.tone = 'ok';
+        out.textContent = `${r.message}${r.reply ? ` · 回复：${r.reply}` : ''}`;
+      }
+      appendLog(`模型端点连通（${r.model || '默认模型'}）`, 'ok');
+      // 状态行讲下一步（还没写进 .env），结果行讲测试细节，别两处说同一句
+      setGuideStatus('key', '接口已连通，点「保存接口」写入配置');
+    } else {
+      const message = (r && r.message) || '测试失败';
+      if (out) { out.dataset.tone = 'bad'; out.textContent = message; }
+      appendLog(`模型端点测试失败：${message}`, 'bad');
+    }
+  } catch (err) {
+    if (out) { out.dataset.tone = 'bad'; out.textContent = String(err); }
+    appendLog(`模型端点测试失败：${err}`, 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
   }
 }
 
@@ -3794,6 +3835,7 @@ function bind() {
   $('btnGuideSetup').addEventListener('click', setupAll);
   $('btnChooseVenv').addEventListener('click', chooseVenvFolder);
   $('btnResetVenv').addEventListener('click', resetVenvFolder);
+  $('btnGuideTestKey').addEventListener('click', testGuideLlm);
   $('btnGuideSaveKey').addEventListener('click', saveGuideLlm);
   $('btnGuideKeyBack').addEventListener('click', () => activateGuideStep('env'));
   $('btnGuideSaveRoom').addEventListener('click', () =>

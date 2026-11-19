@@ -1641,6 +1641,56 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': f'测试失败：{type(exc).__name__}'}
 
+    def test_llm(self, base_url: str = '', api_key: str = '', model: str = '') -> dict:
+        """直接试打模型端点，不经过主播程序——配完就能验，不用先把它跑起来。
+
+        参数留空时回退到已保存的 .env：界面上「Key 留空 = 沿用已保存」的习惯
+        在这里同样成立，否则改完模型名想测一下还得重新粘一遍 Key。
+        """
+        values = self._read_env_values()
+        base = (base_url or values.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com/v1').strip()
+        key = (api_key or values.get('DEEPSEEK_HOST_API_KEY') or '').strip()
+        name = (model or values.get('DEEPSEEK_HOST_MODEL') or 'deepseek-chat').strip()
+        if not key:
+            return {'ok': False, 'message': '还没有 API Key：填一个再测，或先保存'}
+        base = base.rstrip('/')
+        if not base.endswith('/chat/completions'):
+            base = f'{base}/chat/completions'
+        payload = {
+            'model': name,
+            'messages': [{'role': 'user', 'content': '只回复两个字：可以'}],
+            'max_tokens': 16,
+            'temperature': 0,
+            'stream': False,
+        }
+        req = urllib.request.Request(
+            base,
+            data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'},
+            method='POST')
+        start = time.perf_counter()
+        try:
+            with self._network_opener().open(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                return {'ok': False, 'message': 'Key 无效或没有权限（401/403）'}
+            detail = ''
+            try:
+                detail = exc.read().decode('utf-8', 'ignore')[:160]
+            except Exception:
+                pass
+            return {'ok': False, 'message': f'服务端返回 {exc.code}：{detail}'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'连不上：{type(exc).__name__}'}
+        latency = time.perf_counter() - start
+        try:
+            reply = str(data['choices'][0]['message']['content'] or '').strip()
+        except (KeyError, IndexError, TypeError):
+            return {'ok': False, 'message': '返回格式不对，确认地址是 OpenAI 兼容接口（结尾 /v1）'}
+        return {'ok': True, 'message': f'连通 · {latency:.1f}s', 'reply': reply[:60],
+                'latency': round(latency, 2), 'model': name}
+
     def tts_preview(self, text: str) -> dict:
         """用当前语音配置合成一句，返回音频地址。"""
         try:
