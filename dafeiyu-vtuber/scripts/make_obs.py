@@ -55,8 +55,14 @@ def scene(name, sources):
 
 # OBS 先开、主播程序后开时，浏览器源第一次加载失败就再也不重试。所以每个源先打开一个本地等待页：
 # 每 2 秒探一下主播程序，连上了再跳到真正的页面。页面加载以后主播程序重启，页面自己会重连。
+# 等待时显示一行提示而不是全透明，避免 OBS 看起来像"黑屏坏了"。
 WAIT_PAGE = """<!doctype html><meta charset="utf-8"><title>等主播程序</title>
-<body style="margin:0;background:transparent"><script>
+<body style="margin:0;background:transparent;color:#8a93a3;font:14px/1.6 system-ui,'Microsoft YaHei',sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">
+<div style="text-align:center">
+  <div style="font-size:16px;font-weight:600;color:#aeb6c4">等待主播程序启动…</div>
+  <div>启动后自动显示画面 · http://127.0.0.1:{port}</div>
+</div>
+<script>
 const host = 'http://127.0.0.1:{port}';
 async function go() {{
   try {{ await fetch(host + '/health', {{mode: 'no-cors', cache: 'no-store'}}); location.replace(host + '/overlay/{page}/'); }}

@@ -612,6 +612,19 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(saved[0]['model'], 'deepseek-reasoner')
                 self.assertEqual(saved[0]['apiKey'], 'sk-old-key-1234')
 
+    async def test_envconfig_clears_non_secret_but_keeps_secret_on_empty(self):
+        from host import envconfig
+        from dotenv import dotenv_values
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            target = Path(tmp) / '.env'
+            target.write_text('EDGE_TTS_VOICE=old-voice\nDEEPSEEK_HOST_API_KEY=sk-keep\n', encoding='utf-8')
+            with patch.object(envconfig, 'ENV_PATH', target):
+                result = envconfig.write({'EDGE_TTS_VOICE': '', 'DEEPSEEK_HOST_API_KEY': ''})
+                self.assertTrue(result['ok'], result)
+                values = dotenv_values(target, interpolate=False)
+                self.assertEqual(values.get('EDGE_TTS_VOICE'), '')          # 非密钥空串 = 清除
+                self.assertEqual(values.get('DEEPSEEK_HOST_API_KEY'), 'sk-keep')  # 密钥空 = 不修改
+
     async def test_portrait_obs_canvas_components_and_scene(self):
         """竖屏预设要同时改画布、组件坐标、OBS 浏览器源尺寸和配置文件。"""
         from host import runtime_settings
@@ -802,6 +815,31 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ObsLayoutBoundsTests(unittest.TestCase):
+    def test_default_landscape_layout_fits_canvas(self):
+        from host import runtime_settings as rs
+        obs = rs.DEFAULT_OBS
+        w, h = obs['canvas']['width'], obs['canvas']['height']
+        rects = {'game': obs['game'], 'danmaku': obs['danmaku'], **obs['components']}
+        for name, r in rects.items():
+            self.assertGreaterEqual(r['left'], 0, name)
+            self.assertGreaterEqual(r['top'], 0, name)
+            self.assertLessEqual(r['left'] + r['width'], w, name)
+            self.assertLessEqual(r['top'] + r['height'], h, name)
+
+    def test_auto_components_fit_any_landscape_canvas(self):
+        from host import runtime_settings as rs
+        for w, h in ((1920, 1080), (1280, 720), (2560, 1440)):
+            game = {'left': 0, 'top': 0, 'width': w, 'height': h}
+            danmaku = {'left': 24, 'top': 300, 'width': 408, 'height': 756}
+            comps = rs.auto_components({'width': w, 'height': h}, game, danmaku)
+            for name, r in comps.items():
+                self.assertGreaterEqual(r['left'], 0, (w, h, name))
+                self.assertGreaterEqual(r['top'], 0, (w, h, name))
+                self.assertLessEqual(r['left'] + r['width'], w, (w, h, name))
+                self.assertLessEqual(r['top'] + r['height'], h, (w, h, name))
 
 
 class WorkerScreenTests(unittest.IsolatedAsyncioTestCase):

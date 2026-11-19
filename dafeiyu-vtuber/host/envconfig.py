@@ -159,7 +159,16 @@ def write(payload: dict) -> dict:
             return {'ok': False, 'message': f'{key} 只能是 {"/".join(allowed)}'}
 
     known = {f[0] for f in FIELDS} | {'DEEPSEEK_ENDPOINTS'}
-    updates = {k: str(v).strip() for k, v in payload.items() if k in known and str(v).strip()}
+    secret_keys = {f[0] for f in FIELDS if f[3]}
+    updates = {}
+    for k, v in payload.items():
+        if k not in known:
+            continue
+        val = str(v).strip()
+        # 密钥留空 = 不修改；非密钥留空 = 清除（让用户能改错后清空）。
+        if not val and k in secret_keys:
+            continue
+        updates[k] = val
     if not updates:
         return {'ok': False, 'message': '没有有效改动'}
 

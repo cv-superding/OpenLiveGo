@@ -47,7 +47,7 @@ PRESET_LAYOUTS = {
 DEFAULT_COMPONENTS = {
     'status': {'left': 24, 'top': 24, 'width': 408, 'height': 258},
     'subtitle': {'left': 456, 'top': 856, 'width': 1040, 'height': 200},
-    'avatar': {'left': 1390, 'top': 370, 'width': 600, 'height': 720},
+    'avatar': {'left': 1320, 'top': 360, 'width': 600, 'height': 720},
     'music': {'left': 660, 'top': 24, 'width': 600, 'height': 220},
 }
 DEFAULT_OBS = {
@@ -155,11 +155,11 @@ def auto_components(canvas: dict, game: dict, danmaku: dict) -> dict:
             'width': max(480, game['width'] - 400),
             'height': max(110, height - 24 - subtitle_top),
         }
-        scale = width / 1920
-        avatar = {
-            'left': round(1390 * scale), 'top': round(370 * scale),
-            'width': round(600 * scale), 'height': round(720 * scale),
-        }
+        # 形象锚在右下角并按画布比例取尺寸，保证任何横屏画布都不越界。
+        avatar_width = round(width * 600 / 1920)
+        avatar_height = round(height * 720 / 1080)
+        avatar = {'left': width - avatar_width, 'top': height - avatar_height,
+                  'width': avatar_width, 'height': avatar_height}
         music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}
         return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}
 
