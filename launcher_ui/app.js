@@ -3903,6 +3903,8 @@ function bind() {
   loadEnvForm();
   // 回车直接发，少点一次
   $('btnSaveSettings').addEventListener('click', saveSettings);
+  // 人格卡单独存：改完一大段角色卡，不该翻到页底去找「保存设置」
+  $('btnSavePersona').addEventListener('click', (e) => withBusy(e.currentTarget, savePersona));
   $('btnReloadSettings').addEventListener('click', (e) => withBusy(e.currentTarget, () => {
     settingsCache = null;
     personaCache = null;

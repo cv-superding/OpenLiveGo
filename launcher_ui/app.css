@@ -499,7 +499,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 /* 高度跟内容走：只有一行时不撑成一块空盒子，多了再长到上限后滚动 */
 .log {
   flex: none;
-  min-height: 84px;
+  min-height: 64px;
   max-height: 280px;
   padding: 10px 12px;
   border: 1px solid var(--line);
@@ -759,8 +759,8 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   flex-direction: column;
 }
 
-.env-side .log { height: auto; min-height: 84px; max-height: min(52vh, 440px); }
-.env-lower.is-log-only .log { height: auto; min-height: 84px; max-height: 168px; }
+.env-side .log { height: auto; min-height: 64px; max-height: min(52vh, 440px); }
+.env-lower.is-log-only .log { height: auto; min-height: 64px; max-height: 168px; }
 
 /* 宽窗口下面板够宽，动作收到右下角，别让正文右侧空掉半屏 */
 @media (min-width: 1200px) {
@@ -944,18 +944,28 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .persona-meta {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   margin-top: 8px;
   font-size: 11px;
   color: var(--text-3);
 }
 
-.persona-meta span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.persona-meta span:last-child[data-tone="ok"] { color: var(--ok); }
-.persona-meta span:last-child[data-tone="bad"] { color: var(--bad); }
+.persona-meta span:first-child { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#personaMsg[data-tone="ok"] { color: var(--ok); }
+#personaMsg[data-tone="bad"] { color: var(--bad); }
+#btnSavePersona { flex: none; margin-left: auto; height: var(--h-sm); }
 
-#panel-settings .actions { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+/* 页面很长（五组配置 + 人格卡），保存按钮跟着滚，别让人翻到底才找到 */
+#panel-settings .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: 20px;
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--line);
+  background: linear-gradient(to bottom, rgba(244, 245, 247, .82), var(--bg) 34%);
+}
 
 /* ============ 控制台 ============ */
 
@@ -1342,7 +1352,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 }
 
 .obs-preset:hover { border-color: var(--line-strong); }
-.obs-preset input { grid-row: span 2; margin: 2px 0 0; }
+.obs-preset input { grid-row: span 2; align-self: start; margin: 2px 0 0; }
 .obs-preset-name { font-size: 13px; font-weight: 600; }
 .obs-preset-desc { font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 .obs-preset:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
