@@ -32,6 +32,8 @@
   /* 唯一强调色 */
   --accent: #2b5cd9;
   --accent-hover: #2249b8;
+  --on-accent: #ffffff;
+  --on-ok: #ffffff;
   --accent-soft: #edf1fd;
   --accent-line: #c9d6f8;
 
@@ -231,7 +233,7 @@ summary:focus-visible,
 .ghost-btn:focus-visible,
 .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
 .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--text-2); }
 
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
@@ -613,12 +615,12 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .stepper-item.is-done { color: var(--text-2); }
 /* 完成态用实心绿 + 勾，别只靠浅色圆点（浅绿在白底上几乎看不出来） */
-.stepper-item.is-done .stepper-num { background: var(--ok); color: #fff; }
+.stepper-item.is-done .stepper-num { background: var(--ok); color: var(--on-ok); }
 .stepper-item.is-done:not(.is-active) .stepper-num { font-size: 0; }
 .stepper-item.is-done:not(.is-active) .stepper-num::after { content: '✓'; font-size: 11px; line-height: 1; }
 
 .stepper-item.is-active { background: var(--accent-soft); color: var(--accent); }
-.stepper-item.is-active .stepper-num { background: var(--accent); color: #fff; font-size: 10.5px; }
+.stepper-item.is-active .stepper-num { background: var(--accent); color: var(--on-accent); font-size: 10.5px; }
 
 /* 窄窗口：五步排成两行，别把连线压成 30px 还把最后一步顶到边上 */
 @media (max-width: 980px) {
@@ -784,6 +786,18 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   background: var(--surface);
   overflow: hidden;
 }
+
+.launcher-appearance {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+}
+.launcher-appearance .block-title { margin: 0 0 5px; }
+.launcher-appearance .field-row { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.launcher-appearance select { max-width: 100%; min-width: 160px; }
+.launcher-appearance .test-tip { margin-bottom: 0; }
 
 .settings-nav {
   position: sticky;

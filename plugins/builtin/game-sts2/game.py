@@ -19,10 +19,12 @@ def normalize_keys(value):
     return value
 
 
-async def sse_frames(content):
+async def sse_frames(content, on_activity=None):
     """Multi-line data, CRLF, comments; bounded frame. Bytes from aiohttp stream."""
     event, data, size = '', [], 0
     async for raw in content:
+        if on_activity is not None:
+            await on_activity()
         line = raw.decode('utf-8-sig', errors='replace').rstrip('\r\n')
         if not line:
             if data:
@@ -42,8 +44,34 @@ async def sse_frames(content):
             data.append(line[5:].lstrip(' '))
 
 
+def state_payload(value):
+    """Normalize optional containers; unknown fields stay available to existing topics."""
+    if not isinstance(value, dict) or not isinstance(value.get('screen'), str) or not value['screen']:
+        raise ValueError('Invalid state payload')
+    state = dict(value)
+    for key in ('run', 'combat', 'map', 'reward', 'game_over', 'event', 'agent_view'):
+        state[key] = dict(state[key]) if isinstance(state.get(key), dict) else {}
+    for parent in (state, state['agent_view']):
+        for key in ('run', 'combat'):
+            parent[key] = dict(parent[key]) if isinstance(parent.get(key), dict) else {}
+    blocks = [state['run'], state['combat'], state['map'], state['reward'],
+              state['agent_view']['run'], state['agent_view']['combat']]
+    for block in blocks:
+        for key in ('players', 'enemies', 'hand', 'relics', 'potions', 'powers', 'nodes', 'card_options', 'deck'):
+            if key in block:
+                block[key] = [dict(x) for x in block[key] if isinstance(x, dict)] if isinstance(block[key], list) else []
+        for key in ('player', 'current_node', 'piles'):
+            if key in block:
+                block[key] = dict(block[key]) if isinstance(block[key], dict) else {}
+    for player in [state['combat'].get('player', {}), *state['combat'].get('enemies', [])]:
+        for key in ('powers', 'intents'):
+            if key in player:
+                player[key] = [x for x in player[key] if isinstance(x, dict)] if isinstance(player[key], list) else []
+    return state
+
+
 def project_state(state, health=None):
-    state = normalize_keys(state)
+    state = state_payload(normalize_keys(state))
     run, combat = state.get('run') or {}, state.get('combat') or {}
     players = run.get('players') or combat.get('players') or []
     local = next((p for p in players if p.get('is_local')), {})
@@ -116,6 +144,10 @@ class GameTopics:
         self.previous = {}
         self.last_decision = float('-inf')
         self.decision_ids = set()
+        self.event_ids = set()
+        self.process_id = None
+        self.received_at = None
+        self.stale_seconds = None
         self.last_map = {}
         self.current_state = {}
         self.monsters = {}
@@ -135,7 +167,8 @@ class GameTopics:
                                  screen=str(self.current_state.get('screen') or '') or None)
 
     def update(self, state):
-        state = normalize_keys(state)
+        state = state_payload(normalize_keys(state))
+        self.received_at = self.clock()
         old = self.previous
         current = project_state(state)
         run_id = current['run_id']
@@ -207,6 +240,8 @@ class GameTopics:
         state = self.current_state
         if not state:
             return {'画面': '还没连上游戏'}
+        if self.expired():
+            return {'画面': '游戏状态已过期，等待新快照'}
         view = state.get('agent_view') or {}
         run, vrun = state.get('run') or {}, view.get('run') or {}
         combat, vcombat = state.get('combat') or {}, view.get('combat') or {}
@@ -259,7 +294,7 @@ class GameTopics:
         """保底解说的话题：在一局里才有，按画面轮换角度；不在局里返回 None。"""
         state = self.current_state or {}
         screen = str(state.get('screen') or '')
-        if not state.get('run') or screen in NO_RUN:
+        if not state.get('run') or screen in NO_RUN or self.expired():
             return None
         if screen == 'COMBAT' and self.clock() - self.last_gate < GATE_FRESH:
             return None  # 先说后打在工作时，战斗里每回合开头已经会说打算，不再硬凑
@@ -297,13 +332,43 @@ class GameTopics:
         self.hook('combat', room=room_type if special else '', floor=run.get('floor'), enemies='、'.join(enemies[:4]))
 
     def event(self, kind, envelope):
+        if not isinstance(envelope, dict):
+            return
         data = normalize_keys(envelope.get('data') or {})
+        if not isinstance(data, dict):
+            return
+        # Keep the existing accepted-decision ID dedupe, shared with /decisions.
         if kind == 'decision_made':
             self.decision(data)
-        elif kind == 'event_state_changed' and self.clock() - self.last_gate >= GATE_FRESH:
+            return
+        event_id = envelope.get('event_id')
+        if event_id is None:
+            event_id = envelope.get('id')
+        if event_id is not None:
+            event_id = str(event_id)
+            if event_id in self.event_ids:
+                return
+            self.event_ids.add(event_id)
+            if len(self.event_ids) > 512:
+                self.event_ids = {event_id}
+        if kind == 'event_state_changed' and self.clock() - self.last_gate >= GATE_FRESH:
             # 先说后打在工作时，事件里每个选择出手前已经说过了，不再补一句“有新进展”。
             self.offer('事件出现了新的进展，等待当前画面确认具体结果，不编造。', 35,
                        f'event-change:{self.current_state.get("run_id")}:{(self.current_state.get("run") or {}).get("floor")}')
+
+    def expired(self):
+        return (self.stale_seconds is not None and self.received_at is not None
+                and self.clock() - self.received_at > self.stale_seconds)
+
+    def reset_state(self):
+        """Invalidate display data, preserving same-process/run dedupe on reconnect."""
+        import heapq
+        self.current_state = {}
+        self.last_map = {}
+        self.received_at = None
+        # Do not cancel narration gates or change the real agent's action policy.
+        self.scheduler.queue = [t for t in self.scheduler.queue if t.kind != 'game' or t.gate]
+        heapq.heapify(self.scheduler.queue)
 
     def turn_key(self):
         state = self.current_state or {}
@@ -345,7 +410,11 @@ class GameTopics:
 
     def decision(self, data):
         """事后解说（Mod 没开先说后打时的退路）：从 /decisions 读到已经执行的操作。"""
+        if not isinstance(data, dict):
+            return
         key = data.get('id')
+        if not isinstance(key, (str, int)) or isinstance(key, bool):
+            return
         if key in self.decision_ids:
             return
         self.decision_ids.add(key)
@@ -357,7 +426,7 @@ class GameTopics:
         worth = self.worth(action, reason)
         if worth:
             self.offer(f'你刚刚执行了 {action}，你当时记下的思路是：{reason[:450]}。用第一人称一句话讲这一步的想法，只基于这段思路，不补充没出现的卡名。',
-                       22 if worth == 'key' else 38, f'decision:{key}')
+                       22 if worth == 'key' else 38, f'decision:{self.process_id}:{self.current_state.get("run_id")}:{key}')
 
     def move(self, action, card_index=None, target_index=None):
         """把 Mod 发来的动作翻成人话；出牌时从当前快照里找牌名和目标。"""
@@ -423,81 +492,195 @@ class GameTopics:
         return True
 
 
+READER_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError, RecursionError)
+
+
 class GameReader:
     def __init__(self, session, base_url, topics, hub, config):
         self.session, self.url, self.topics, self.hub, self.c = session, base_url.rstrip('/'), topics, hub, config
         self.refresh = asyncio.Event()
         self.last_process = None
+        self.identity_verified = False
         self.first_decisions = True
-        self.last_decision_poll = 0
+        self.last_decision_poll = float('-inf')
+        self.last_state_at = None
+        self.projection = project_state({'screen': 'UNKNOWN'})
+        self.http_diagnostic = {'status': 'pending', 'health': 'pending', 'state': 'pending',
+                                'decisions': 'pending', 'monsters': 'pending',
+                                'updated_at': None, 'last_error': None}
+        self.sse_diagnostic = {'status': 'never_connected', 'updated_at': None,
+                               'last_event_at': None, 'last_error': None}
+        # /state has no source capture timestamp. This is local RECEIVE age only.
+        self.stale_seconds = max(15.0, float(config.get('snapshot_seconds', 8)) * 2)
+        if self.topics is not None:
+            self.topics.stale_seconds = self.stale_seconds
 
     async def get(self, path, params=None):
         if path not in ALLOWED_PATHS or path == '/events/stream':
             raise ValueError('Read-only game allowlist violation')
         async with self.session.get(self.url + path, params=params, timeout=aiohttp.ClientTimeout(total=5), allow_redirects=False) as r:
             r.raise_for_status()
+            if r.status != 200:
+                raise ValueError('Unexpected HTTP status')
             body = await r.json()
-            if not body.get('ok'):
+            if not isinstance(body, dict) or body.get('ok') is not True or 'data' not in body:
                 raise ValueError('Game API not ready')
             return normalize_keys(body['data'])
 
+    async def _health(self):
+        health = await self.get('/health')
+        if not isinstance(health, dict) or health.get('service') != 'sts2-ai-agent':
+            raise ValueError('Wrong local game service')
+        process = health.get('process_id')
+        if self.last_process != process:
+            self.first_decisions = True
+            self.last_decision_poll = float('-inf')
+            self.topics.decision_ids.clear()
+            self.topics.event_ids.clear()
+            self.topics.monsters = {}
+            self.http_diagnostic['monsters'] = 'pending'
+            if self.last_process is not None:
+                self.topics.reset_state()
+                self.topics.previous = {}
+                self.http_diagnostic.update(status='pending', state='pending')
+                self.last_state_at = None
+                self.projection = project_state({'screen': 'UNKNOWN'})
+        self.last_process = process
+        self.topics.process_id = process
+        self.identity_verified = True
+        return health
+
+    async def _publish(self):
+        age = None if self.last_state_at is None else max(0, time.monotonic() - self.last_state_at)
+        fresh = (self.http_diagnostic['status'] == 'ok' and age is not None and age <= self.stale_seconds)
+        await self.hub.status_update(
+            game_online=fresh, game_stream=self.sse_diagnostic['status'] == 'connected',
+            game=self.projection if fresh else project_state({'screen': 'UNKNOWN'}),
+            sts2_diagnostics={'http': dict(self.http_diagnostic), 'sse': dict(self.sse_diagnostic),
+                              'fresh': fresh, 'age_seconds': None if age is None else round(age, 3),
+                              'freshness_basis': 'local_receive_time'})
+
+    async def poll_once(self):
+        phase = 'health'
+        try:
+            health = await self._health()
+            self.http_diagnostic['health'] = 'ok'
+            # Load classification metadata before topics sees a new encounter,
+            # preserving the existing monster-based combat classification.
+            if self.http_diagnostic['monsters'] == 'pending':
+                try:
+                    monsters = await self.get('/data/monsters')
+                    if not isinstance(monsters, list):
+                        raise ValueError('Invalid monster metadata')
+                    self.topics.monsters = {m['id']: m.get('type', '') for m in monsters
+                                            if isinstance(m, dict) and isinstance(m.get('id'), str)
+                                            and isinstance(m.get('type', ''), str)}
+                    self.http_diagnostic['monsters'] = 'ok'
+                except READER_ERRORS:
+                    self.topics.monsters = {}
+                    self.http_diagnostic['monsters'] = 'error'
+            phase = 'state'
+            process = self.last_process
+            state = state_payload(await self.get('/state'))
+            if process != self.last_process:
+                raise ValueError('Service changed during snapshot')
+            self.topics.update(state)
+            self.projection = project_state(state, health)
+            for key, value in self.projection.items():
+                if isinstance(value, str):
+                    self.projection[key] = self.topics.safety.public_text(value, 80, '未知')
+            self.last_state_at = time.monotonic()
+            self.http_diagnostic.update(status='ok', state='ok', updated_at=time.time(), last_error=None)
+            await self._publish()
+        except READER_ERRORS as exc:
+            self.http_diagnostic.update(status='error', last_error=type(exc).__name__)
+            self.http_diagnostic[phase] = 'error'
+            if phase == 'health':
+                self.identity_verified = False
+                self.http_diagnostic['state'] = 'unavailable'
+            self.topics.reset_state()
+            self.projection = project_state({'screen': 'UNKNOWN'})
+            await self._publish()
+            log.warning('Game snapshot unavailable (%s); reconnecting', type(exc).__name__)
+            return None
+        # Optional metadata/log endpoints cannot invalidate a good /state.
+        if time.monotonic() - self.last_decision_poll > 20:
+            try:
+                rows = await self.get('/decisions', {'limit': 10})
+                if not isinstance(rows, list):
+                    raise ValueError('Invalid decisions payload')
+                rows = [row for row in rows if isinstance(row, dict)
+                        and type(row.get('id')) in (str, int)]
+                if self.first_decisions:
+                    self.topics.decision_ids.update(row['id'] for row in rows)
+                    self.first_decisions = False
+                else:
+                    for row in rows:
+                        if row.get('run_id') == state.get('run_id'):
+                            self.topics.decision(row)
+                self.http_diagnostic['decisions'] = 'ok'
+            except READER_ERRORS:
+                self.http_diagnostic['decisions'] = 'error'
+            self.last_decision_poll = time.monotonic()
+        await self._publish()
+        return state
+
     async def snapshots(self):
         while True:
-            try:
-                health = await self.get('/health')
-                if health.get('service') != 'sts2-ai-agent':
-                    raise ValueError('Wrong local game service')
-                if health.get('process_id') != self.last_process:
-                    self.last_process = health.get('process_id')
-                    self.first_decisions = True
-                    self.topics.decision_ids.clear()
-                    try:
-                        monsters = await self.get('/data/monsters')
-                        self.topics.monsters = {m['id']: m.get('type', '') for m in monsters}
-                    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError):
-                        self.topics.monsters = {}
-                state = await self.get('/state')
-                self.topics.update(state)
-                projection = project_state(state, health)
-                # Treat all displayable game strings as untrusted metadata too.
-                for k, v in projection.items():
-                    if isinstance(v, str):
-                        projection[k] = self.topics.safety.public_text(v, 80, '未知')
-                await self.hub.status_update(game_online=True, game=projection)
-                if time.monotonic() - self.last_decision_poll > 20:
-                    rows = await self.get('/decisions', {'limit': 10})
-                    if self.first_decisions:
-                        self.topics.decision_ids.update(d.get('id') for d in rows)
-                        self.first_decisions = False
-                    else:
-                        for row in rows:
-                            if row.get('run_id') == state.get('run_id'):
-                                self.topics.decision(row)
-                    self.last_decision_poll = time.monotonic()
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as exc:
-                await self.hub.status_update(game_online=False, game={**self.hub.status['game'], 'teammate_online': False, 'play_running': False})
-                log.warning('Game snapshot unavailable (%s); reconnecting', type(exc).__name__)
+            # Clear BEFORE poll so an event arriving during HTTP is not lost.
             self.refresh.clear()
+            await self.poll_once()
             try:
                 await asyncio.wait_for(self.refresh.wait(), self.c['snapshot_seconds'])
-                await asyncio.sleep(0.6)  # coalesce rapid turns; never poll full state per card
+                await asyncio.sleep(0.6)  # retain existing coalescing, not one state per card
             except asyncio.TimeoutError:
                 pass
 
+    async def _stream_activity(self):
+        previous = self.sse_diagnostic.get('last_received_at')
+        self.sse_diagnostic['last_received_at'] = time.time()
+        # Comments count as liveness, never state freshness. Avoid a hub broadcast
+        # per data line in a multi-line envelope.
+        if previous is None or self.sse_diagnostic['last_received_at'] - previous > 1:
+            await self._publish()
+
+    async def stream_once(self):
+        try:
+            # Reuse the same service identity boundary, including on SSE-only starts.
+            await self._health()
+            process = self.last_process
+            async with self.session.get(self.url + '/events/stream', timeout=aiohttp.ClientTimeout(total=None, sock_read=40), allow_redirects=False) as response:
+                response.raise_for_status()
+                if response.status != 200 or 'text/event-stream' not in response.headers.get('Content-Type', ''):
+                    raise ValueError('Expected SSE')
+                self.sse_diagnostic.update(status='connected', updated_at=time.time(), last_error=None)
+                await self._publish()
+                self.refresh.set()
+                async for kind, envelope in sse_frames(response.content, self._stream_activity):
+                    self.sse_diagnostic['last_event_at'] = time.time()
+                    data = envelope.get('data')
+                    # Events without a current HTTP snapshot are only refresh hints.
+                    # decision_made lacks run_id upstream; never invent one across a reconnect.
+                    if (process == self.last_process and self.topics.current_state and not self.topics.expired()
+                            and isinstance(data, dict)
+                            and (data.get('run_id') is None or data.get('run_id') == self.topics.current_state.get('run_id'))):
+                        self.topics.event(kind, envelope)
+                    if kind in ('stream_ready', 'session_started', 'combat_started', 'combat_ended', 'screen_changed', 'reward_decision_required'):
+                        self.refresh.set()
+                    await self._publish()
+                self.sse_diagnostic.update(status='disconnected', last_error='eof')
+        except READER_ERRORS as exc:
+            self.sse_diagnostic.update(status='error', last_error=type(exc).__name__)
+            log.warning('Game SSE disconnected (%s)', type(exc).__name__)
+        except asyncio.CancelledError:
+            self.sse_diagnostic.update(status='cancelled', last_error=None)
+            raise
+        finally:
+            if self.sse_diagnostic['status'] == 'connected':
+                self.sse_diagnostic['status'] = 'disconnected'
+            await self._publish()
+
     async def stream(self):
         while True:
-            try:
-                async with self.session.get(self.url + '/events/stream', timeout=aiohttp.ClientTimeout(total=None, sock_read=40), allow_redirects=False) as response:
-                    response.raise_for_status()
-                    if 'text/event-stream' not in response.headers.get('Content-Type', ''):
-                        raise ValueError('Expected SSE')
-                    await self.hub.status_update(game_stream=True)
-                    self.refresh.set()
-                    async for kind, envelope in sse_frames(response.content):
-                        self.topics.event(kind, envelope)
-                        if kind in ('stream_ready', 'session_started', 'combat_started', 'combat_ended', 'screen_changed', 'reward_decision_required'):
-                            self.refresh.set()
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError) as exc:
-                log.warning('Game SSE disconnected (%s)', type(exc).__name__)
-            await self.hub.status_update(game_stream=False)
+            await self.stream_once()
             await asyncio.sleep(self.c['reconnect_seconds'])

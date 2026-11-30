@@ -1,0 +1,15 @@
+{
+  "id": "theme-default",
+  "name": "默认浅色",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "DaFeiYu-Live",
+  "description": "明亮的默认蓝色主题，完整24色令牌，保持文字和状态信息可读。",
+  "type": "theme",
+  "file": "theme.json",
+  "tags": [
+    "数据插件",
+    "主题"
+  ],
+  "license": "MIT"
+}

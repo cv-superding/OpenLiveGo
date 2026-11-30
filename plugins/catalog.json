@@ -2,6 +2,34 @@
   "schema": 1,
   "plugins": [
     {
+      "id": "break-reminder",
+      "builtin": true
+    },
+    {
+      "id": "chat-milestones",
+      "builtin": true
+    },
+    {
+      "id": "game-ats",
+      "builtin": true
+    },
+    {
+      "id": "game-ets2",
+      "builtin": true
+    },
+    {
+      "id": "game-minecraft",
+      "builtin": true
+    },
+    {
+      "id": "game-sdv",
+      "builtin": true
+    },
+    {
+      "id": "game-sts2",
+      "builtin": true
+    },
+    {
       "id": "hourly-chime",
       "builtin": true
     },
@@ -18,11 +46,35 @@
       "builtin": true
     },
     {
-      "id": "game-sts2",
+      "id": "startup-live-preview",
       "builtin": true
     },
     {
-      "id": "game-sdv",
+      "id": "startup-preview",
+      "builtin": true
+    },
+    {
+      "id": "startup-radio",
+      "builtin": true
+    },
+    {
+      "id": "stream-welcome",
+      "builtin": true
+    },
+    {
+      "id": "theme-dark",
+      "builtin": true
+    },
+    {
+      "id": "theme-default",
+      "builtin": true
+    },
+    {
+      "id": "theme-forest",
+      "builtin": true
+    },
+    {
+      "id": "theme-high-contrast",
       "builtin": true
     }
   ]

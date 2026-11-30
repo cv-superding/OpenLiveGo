@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -806,6 +807,11 @@ class Api:
                 diagnostic = diagnostics.get(item.get('id'), {})
                 if not item.get('installed'):
                     state = 'not-installed'
+                elif item.get('installedBroken'):
+                    state = 'failed'
+                    diagnostic = {'error': item.get('installedError') or '插件文件缺失或清单损坏'}
+                elif item.get('consumer') == 'launcher':
+                    state = 'launcher' if item.get('enabled') else 'disabled'
                 elif not running:
                     state = 'stopped'
                 elif not known:
@@ -842,6 +848,133 @@ class Api:
             return {'ok': False, 'message': f'插件操作失败：{type(exc).__name__}'}
         finally:
             _state['busy'] = False
+
+    def _launcher_plugin(self, plugin_id: str, kind: str):
+        if plugin_market is None:
+            raise ValueError('项目里的插件模块不可用')
+        item = next((row for row in plugin_market.installed_plugins()
+                     if row['id'] == plugin_id), None)
+        if not item or not item.get('enabled'):
+            raise ValueError('请先安装并启用该插件')
+        manifest = item['manifest']
+        if manifest.get('type') != kind or plugin_market.compatibility_reason(manifest):
+            raise ValueError('插件类型不匹配或 API 不兼容')
+        from host.plugin_data import read_payload
+        return manifest, read_payload(Path(item['path']), manifest)
+
+    def get_launcher_theme(self) -> dict:
+        from host.plugin_data import DEFAULT_TOKENS
+        config = launcher_paths.load_config()
+        appearance = config.get('appearance')
+        plugin_id = appearance.get('theme', '') if isinstance(appearance, dict) else ''
+        if plugin_id:
+            try:
+                manifest, payload = self._launcher_plugin(plugin_id, 'theme')
+                return {'ok': True, 'pluginId': plugin_id, 'name': manifest['name'],
+                        'tokens': payload['tokens']}
+            except (ValueError, OSError):
+                return {'ok': True, 'pluginId': '', 'name': '默认主题', 'tokens': dict(DEFAULT_TOKENS),
+                        'fallback': True, 'message': '所选主题不可用，已回退默认主题'}
+        return {'ok': True, 'pluginId': '', 'name': '默认主题', 'tokens': dict(DEFAULT_TOKENS)}
+
+    def preview_launcher_theme(self, plugin_id: str = '') -> dict:
+        from host.plugin_data import DEFAULT_TOKENS
+        if not plugin_id:
+            return {'ok': True, 'pluginId': '', 'name': '默认主题', 'tokens': dict(DEFAULT_TOKENS)}
+        try:
+            manifest, payload = self._launcher_plugin(plugin_id, 'theme')
+            return {'ok': True, 'pluginId': plugin_id, 'name': manifest['name'], 'tokens': payload['tokens']}
+        except (ValueError, OSError):
+            return {'ok': False, 'message': '主题未安装、已停用、损坏或不兼容'}
+
+    def set_launcher_theme(self, plugin_id: str = '') -> dict:
+        def apply():
+            if not isinstance(plugin_id, str):
+                return {'ok': False, 'message': '主题 ID 不合法'}
+            try:
+                if plugin_id:
+                    self._launcher_plugin(plugin_id, 'theme')
+                config = launcher_paths.load_config()
+                appearance = config.get('appearance')
+                config['appearance'] = {**(appearance if isinstance(appearance, dict) else {}),
+                                        'theme': plugin_id}
+                if not launcher_paths.save_config(config):
+                    return {'ok': False, 'message': '主题设置保存失败'}
+                return {**self.get_launcher_theme(), 'message': '主题已保存', 'restartRequired': False}
+            except (ValueError, OSError):
+                return {'ok': False, 'message': '主题未安装、已停用、损坏或不兼容'}
+        return self._host_action(apply)
+
+    def _startup_plan(self, plugin_id: str) -> dict:
+        manifest, payload = self._launcher_plugin(plugin_id, 'startup')
+        mode = payload['hostMode']
+        running = host_alive()
+        if running and mode != 'none' and self._current_host_mode() != mode:
+            raise ValueError('当前主播运行模式与预设不同；请先手动停止，再选择所需模式，不会自动替换')
+        steps = []
+        if mode != 'none':
+            steps.append({'id': 'host', 'label': '启动本地预览（不连接直播间）' if mode == 'preview'
+                          else '启动正式主播（使用已配置的模型与直播间）'})
+        if payload['openObs']:
+            steps.append({'id': 'obs', 'label': '检查并准备 OBS 场景，然后打开 OBS'})
+        if payload['openPreview']:
+            if mode == 'none' and not running:
+                raise ValueError('本地画面预览需要已运行的主播程序，或在预设中指定启动模式')
+            steps.append({'id': 'preview', 'label': '打开本机画面预览'})
+        # Settings affect OBS paths/layout and server ports; changes require another preview.
+        fingerprint = {'manifest': manifest, 'payload': payload, 'settings': launcher_paths.load_config()}
+        revision = hashlib.sha256(json.dumps(fingerprint, sort_keys=True, ensure_ascii=False,
+                                            separators=(',', ':')).encode('utf-8')).hexdigest()
+        return {'ok': True, 'pluginId': plugin_id, 'name': manifest['name'], 'revision': revision,
+                'steps': steps, 'hostMode': mode, 'payload': payload,
+                'message': '仅预览操作计划，确认后才执行；失败时停止后续步骤，不关闭已启动程序'}
+
+    def prepare_startup_plugin(self, plugin_id: str) -> dict:
+        try:
+            plan = self._startup_plan(plugin_id)
+            token = uuid.uuid4().hex
+            self._startup_confirmation = {'pluginId': plugin_id, 'revision': token,
+                                          'fingerprint': plan['revision'], 'expires': time.monotonic() + 300}
+            return {**{key: value for key, value in plan.items() if key != 'payload'},
+                    'revision': token, 'restartRequired': False}
+        except (ValueError, OSError):
+            self._startup_confirmation = None
+            return {'ok': False, 'message': '启动预设不可用，或当前主播模式与预设冲突；请检查启用状态和运行模式'}
+
+    def run_startup_plugin(self, plugin_id: str, revision: str, confirmed: bool = False) -> dict:
+        if confirmed is not True:
+            self._startup_confirmation = None
+            return {'ok': False, 'cancelled': True, 'message': '已取消，未执行任何启动动作'}
+        def run():
+            completed = []
+            step_id = ''
+            try:
+                prepared = getattr(self, '_startup_confirmation', None)
+                self._startup_confirmation = None  # One confirmation cannot be replayed.
+                plan = self._startup_plan(plugin_id)
+                if (not prepared or prepared['pluginId'] != plugin_id or prepared['revision'] != revision
+                        or prepared['fingerprint'] != plan['revision'] or time.monotonic() > prepared['expires']):
+                    return {'ok': False, 'needsConfirmation': True, 'message': '预设或设置已变化，请重新预览并确认'}
+                for step in plan['steps']:
+                    step_id = step['id']
+                    if step_id == 'host':
+                        result = self._start_host(plan['hostMode'])
+                        if result.get('ok') and result.get('mode') != plan['hostMode']:
+                            result = {'ok': False, 'message': '主播实际模式与预设不同，已停止后续步骤'}
+                    elif step_id == 'obs':
+                        result = self._open_obs()
+                    else:
+                        result = self.open_preview()
+                    if not isinstance(result, dict) or not result.get('ok'):
+                        return {'ok': False, 'partial': bool(completed), 'completed': completed,
+                                'failedStep': step_id, 'message': result.get('message', '启动步骤失败')
+                                if isinstance(result, dict) else '启动步骤返回无效结果'}
+                    completed.append({'id': step_id, 'message': result.get('message', '已完成')})
+                return {'ok': True, 'completed': completed, 'message': '启动预设已执行完成'}
+            except Exception as exc:
+                return {'ok': False, 'partial': bool(completed), 'completed': completed,
+                        'failedStep': step_id, 'message': f'启动预设未完成：{type(exc).__name__}'}
+        return {**self._host_action(run), 'restartRequired': False}
 
     def install_plugin(self, plugin_id: str) -> dict:
         return self._plugin_action('install', plugin_id, force=False, network=True)
@@ -881,6 +1014,9 @@ class Api:
             compatibility = plugin_market.compatibility(installed['manifest'])
             if not compatibility['compatible']:
                 return {'ok': False, 'message': compatibility['compatibilityReason']}
+            if installed['manifest'].get('type') in ('theme', 'startup'):
+                return {'ok': True, 'message': '数据插件无需 Python 环境或额外依赖',
+                        'restartRequired': False}
             reqs = plugin_market.plugin_requirements(plugin_id)
             base = self._install_dependencies(start=5, end=60)
             if not base.get('ok'):
@@ -1768,6 +1904,38 @@ class Api:
         data['active'] = game_id
         return self.save_games(data)
 
+    def _game_diagnostics(self, kind: str) -> dict:
+        try:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/api/status', timeout=3) as response:
+                raw = response.read(1_000_001)
+            if len(raw) > 1_000_000:
+                return {}
+            status = json.loads(raw.decode('utf-8'))
+            data = status.get('game_diagnostics') if isinstance(status, dict) and status.get('ok') else None
+            if not isinstance(data, dict) or not kind or data.get('kind') != kind:
+                return {}
+            clean = {'kind': kind}
+            enums = {
+                'adapter_status': ('ready', 'disabled', 'not-installed', 'create-failed'),
+                'reader_status': ('not-started', 'running', 'failed', 'stopped'),
+                'status': ('ready', 'online', 'connected', 'offline', 'disconnected', 'paused',
+                           'stale', 'config_error', 'error', 'demo', 'waiting', 'unavailable'),
+            }
+            for key, values in enums.items():
+                if data.get(key) in values:
+                    clean[key] = data[key]
+            for key in ('installed', 'enabled', 'online', 'demo', 'stale'):
+                if type(data.get(key)) is bool:
+                    clean[key] = data[key]
+            tasks = data.get('reader_tasks')
+            clean['reader_tasks'] = [task for task in ('snapshots', 'stream')
+                                     if isinstance(tasks, list) and task in tasks]
+            if data.get('error'):
+                clean['error'] = '游戏数据任务异常，请检查插件依赖和连接状态'
+            return clean
+        except (OSError, ValueError, TypeError, UnicodeError):
+            return {}
+
     def get_game_environment(self) -> dict:
         """游戏页顶部的环境摘要：当前插件、游戏目录、Mod、主播程序。"""
         data = self.get_games()
@@ -1788,9 +1956,14 @@ class Api:
                     version = json.loads(manifest.read_text(encoding='utf-8')).get('version', '?')
                 except (OSError, ValueError):
                     version = '?'
-            ok = dll.is_file() and BUILD_DLL.is_file() and sha256_of(dll) == sha256_of(BUILD_DLL)
-            mod = {'ok': ok, 'text': ('已是最新' if ok else ('未安装' if not dll.is_file() else '有更新')) +
+            missing = [name for name in STATIC_FILES if not (mods / name).is_file()]
+            ok = not missing and dll.is_file() and BUILD_DLL.is_file() and sha256_of(dll) == sha256_of(BUILD_DLL)
+            text = ('缺少资源：' + '、'.join(missing)) if missing else (
+                '已是最新' if ok else ('未安装' if not dll.is_file() else '待校验 / 有更新'))
+            mod = {'ok': ok, 'missing': missing, 'text': text +
                    (f' · {version}' if version != '?' else '')}
+        running = host_alive()
+        diagnostics = self._game_diagnostics(kind) if running else {}
         return {
             'ok': True,
             'active': data.get('active'),
@@ -1801,7 +1974,9 @@ class Api:
             'gameKinds': data.get('gameKinds') or {},
             'gamePath': str(game_dir) if game_dir else '',
             'mod': mod,
-            'hostRunning': host_alive(),
+            'hostRunning': running,
+            'diagnostics': diagnostics,
+            'runtimeKnown': bool(diagnostics),
         }
 
     def _persona_path(self) -> Path:

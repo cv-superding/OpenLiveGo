@@ -1,0 +1,16 @@
+{
+  "id": "break-reminder",
+  "name": "直播休息提醒",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "DaFeiYu-Live contributors",
+  "description": "每持续直播 45 分钟温和提醒喝水或活动，只处理当前时段，避免积压连播。",
+  "type": "python",
+  "entry": "plugin.py",
+  "permissions": ["speak"],
+  "tags": ["直播", "休息", "低频"],
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/general/break-reminder",
+  "license": "MIT",
+  "readmeFile": "README.md"
+}

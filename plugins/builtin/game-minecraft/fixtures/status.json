@@ -1,0 +1,10 @@
+{
+  "demo": true,
+  "note": "Synthetic offline fixture, not a measured live Minecraft server.",
+  "response": {
+    "version": {"name": "1.21.1", "protocol": 767},
+    "players": {"online": 3, "max": 20, "sample": [{"name": "Not-exported", "id": "00000000-0000-0000-0000-000000000000"}]},
+    "description": {"text": "Offline fixture ", "extra": [{"text": "server", "color": "green"}]},
+    "enforcesSecureChat": true
+  }
+}

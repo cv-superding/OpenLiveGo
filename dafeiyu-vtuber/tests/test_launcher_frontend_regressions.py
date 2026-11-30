@@ -623,6 +623,91 @@ tests.tts_preview_uses_rounded_control_style = async h => {
   const css = fs.readFileSync(root + '/launcher_ui/app.css', 'utf8');
   assert.match(css, /\.tts-preview-row\s+input\[type="text"\]\s*\{[^}]*border-radius:\s*var\(--r-m\)/);
 };
+tests.broken_plugin_keeps_recovery_actions_but_blocks_execution = async h => {
+  h.ctx.item={...samplePlugin,installedBroken:true,installedCompatible:false,runtimeStatus:'failed',runtimeError:'插件文件缺失'};
+  h.run('pluginItems=[item]; pluginListLoaded=true; renderPlugins(); openPluginDetail(item);');
+  assert.match(h.$('pdFacts').textContent,/插件文件缺失/);
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="enable"]').disabled,true);
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="uninstall"]').disabled,false);
+};
+tests.theme_uses_readable_button_foreground_for_light_and_dark_accents = async h => {
+  const colors={}; h.doc.documentElement=h.doc.querySelector('html');
+  h.doc.documentElement.style.setProperty=(key,value)=>{colors[key]=value;};
+  h.doc.documentElement.style.removeProperty=key=>{delete colors[key];};
+  h.run('applyLauncherTheme({tokens:{accent:"#ffffff",ok:"#000000"}})');
+  assert.equal(colors['--on-accent'],'#000000'); assert.equal(colors['--on-ok'],'#ffffff');
+  h.run('applyLauncherTheme({tokens:{accent:"#000000",ok:"#ffffff"}})');
+  assert.equal(colors['--on-accent'],'#ffffff'); assert.equal(colors['--on-ok'],'#000000');
+};
+tests.game_form_preserves_disabled_state_and_uses_adapter_address = async h => {
+  h.ctx.env={active:'mc',games:[{id:'mc',name:'MC',kind:'minecraft',baseUrl:'',enabled:false}],kinds:{minecraft:'Minecraft'},gameKinds:{minecraft:{defaultBaseUrl:'minecraft://127.0.0.1:25565'}}};
+  h.run('gamesCache=env; renderGames(env)');
+  const card=h.doc.querySelector('.game-card');
+  assert.equal(card.querySelector('[data-g="enabled"]').checked,false);
+  assert.equal(card.querySelector('[data-g="baseUrl"]').placeholder,'minecraft://127.0.0.1:25565');
+  assert.equal(h.run('readGamesFromDom().games[0].enabled'),false);
+};
+tests.game_diagnostics_distinguish_demo_stale_and_task_running = async h => {
+  h.ctx.env={game:{id:'mc',name:'MC',kind:'minecraft'},games:[],plugin:{name:'Minecraft',enabled:true},hostRunning:true,diagnostics:{kind:'minecraft',reader_status:'running',status:'stale',demo:false,online:false},runtimeKnown:true};
+  h.run('renderGameEnvironment(env)');
+  assert.match(h.$('gameRuntimeCard').textContent,/过期/);
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
+  h.run('updateGameDiagnostics({kind:"minecraft",demo:true,reader_status:"running"})');
+  assert.match(h.$('gameRuntimeCard').textContent,/演示/);
+  assert.match(h.$('gameEnvGrid').textContent,/服务端/);
+};
+tests.game_environment_newest_response_wins = async h => {
+  const first=deferred(), second=deferred(); let reads=0;
+  h.api.get_game_environment=()=>++reads===1?first.promise:second.promise;
+  const a=h.run('loadGameEnvironment()'), b=h.run('loadGameEnvironment()');
+  second.resolve({ok:true,game:{name:'new'},games:[],plugin:{}}); await b;
+  first.resolve({ok:true,game:{name:'old'},games:[],plugin:{}}); await a;
+  assert.equal(h.$('gameHeroTitle').textContent,'new');
+};
+tests.theme_application_only_sets_validated_colors_and_keeps_settings_drafts = async h => {
+  h.render(h.settings([], 'draft-room')); h.$('personaText').value = 'unsaved persona';
+  const fields = h.$('settingsBody').querySelectorAll('input'); if (fields[0]) fields[0].value = 'unsaved-model';
+  const sameBody = h.$('settingsBody').children[0]; const colors = {};
+  h.doc.documentElement = h.doc.querySelector('html');
+  h.doc.documentElement.style.setProperty = (key, value) => { colors[key] = value; };
+  h.doc.documentElement.style.removeProperty = key => { delete colors[key]; };
+  assert.equal(h.run('applyLauncherTheme({tokens:{accent:"#123456",surface:"#fafafa"}})'), true);
+  assert.equal(colors['--accent'], '#123456');
+  assert.equal(h.$('personaText').value, 'unsaved persona');
+  assert.equal(h.$('settingsBody').children[0], sameBody);
+  const before = JSON.stringify(colors);
+  assert.equal(h.run('applyLauncherTheme({tokens:{accent:"red",font:"url(x)"}})'), false);
+  assert.equal(JSON.stringify(colors), before);
+};
+tests.data_types_have_actions_without_python_dependencies = async h => {
+  const theme = {...samplePlugin, type:'theme', installedType:'theme', runtimeStatus:'launcher', requirements:['candidate-only']};
+  h.ctx.item = theme; h.run('pluginItems=[item]; pluginListLoaded=true; renderPlugins(); openPluginDetail(item);');
+  assert.ok(h.$('pdActions').querySelector('[data-plugin-action="apply"]'));
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="deps"]'), null);
+  assert.match(h.$('pluginGrid').textContent, /启动器可用/);
+  assert.ok(h.$('pluginType').options.some(x => x.value === 'theme'));
+  assert.ok(h.$('pluginType').options.some(x => x.value === 'startup'));
+};
+tests.startup_cancel_never_runs_and_busy_blocks_duplicate_clicks = async h => {
+  h.ctx.item = {...samplePlugin, type:'startup', installedType:'startup', enabled:true};
+  let runs=0, prepares=0;
+  const d=deferred(); h.api.prepare_startup_plugin=()=>{prepares++; return d.promise;};
+  h.api.run_startup_plugin=async(id,revision,confirmed)=>{if(confirmed) runs++; return {ok:true};};
+  h.ctx.window.confirm=()=>false;
+  const pending=h.run('runPluginAction(item,"startup")');
+  await h.run('runPluginAction(item,"startup")'); assert.equal(prepares,1);
+  d.resolve({ok:true,revision:'r1',steps:[{id:'host',label:'本地预览'}]}); await pending;
+  assert.equal(runs,0); assert.equal(h.run('pluginBusy || toolBusy'),false);
+};
+tests.startup_confirm_passes_exact_preview_revision_and_partial_failure = async h => {
+  h.ctx.item = {...samplePlugin, type:'startup', installedType:'startup', enabled:true};
+  h.api.prepare_startup_plugin=async()=>({ok:true,revision:'r-exact',steps:[{id:'host',label:'本地预览'},{id:'obs',label:'打开OBS'}]});
+  let args; h.api.run_startup_plugin=async(...values)=>{args=values; return {ok:false,partial:true,completed:[{id:'host'}],failedStep:'obs',message:'OBS失败，主播保留'};};
+  await h.run('runPluginAction(item,"startup")');
+  assert.deepEqual(args,[samplePlugin.id,'r-exact',true]);
+  assert.match(h.$('pluginHint').textContent,/OBS失败/);
+  assert.match(h.confirmations[0],/本地预览/); assert.equal(h.run('pluginBusy || toolBusy'),false);
+};
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -687,6 +772,15 @@ for _name in (
     'obs_header_read_completion_keeps_action_lock', 'obs_operations_wait_for_stale_read_then_refresh',
     'settings_navigation_targets_sections_without_reloading_drafts',
     'settings_navigation_only_lists_available_groups', 'tts_preview_uses_rounded_control_style',
+    'broken_plugin_keeps_recovery_actions_but_blocks_execution',
+    'theme_uses_readable_button_foreground_for_light_and_dark_accents',
+    'game_form_preserves_disabled_state_and_uses_adapter_address',
+    'game_diagnostics_distinguish_demo_stale_and_task_running',
+    'game_environment_newest_response_wins',
+    'theme_application_only_sets_validated_colors_and_keeps_settings_drafts',
+    'data_types_have_actions_without_python_dependencies',
+    'startup_cancel_never_runs_and_busy_blocks_duplicate_clicks',
+    'startup_confirm_passes_exact_preview_revision_and_partial_failure',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 

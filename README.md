@@ -1,197 +1,163 @@
 # DaFeiYu-Live · 大肥鱼直播助手
 
-一个可扩展的中文 AI 虚拟主播直播助手：核心负责弹幕、语音、形象、OBS 画面和插件运行时；具体游戏以插件安装。默认配置是《杀戮尖塔 2》，外加一只会动的桌面宠物。
-
-她自己打牌、自己解说、自己回弹幕 —— 对观众来说就是一个人。
+一个可扩展的中文 AI 虚拟主播直播助手：核心负责弹幕、语音、形象、OBS 画面和插件运行时；具体游戏、互动、人设、启动器主题及启动预设由插件提供，桌面宠物可以独立使用。
 
 <img src="assets/chibi/chibi_base.png" width="200" align="right" alt="大肥鱼形象">
 
-**她怎么运作**：游戏里装一个 Mod 负责出牌，Mod 每次出手前先问主播程序"这步值得说吗"。
-值得说，她说完 Mod 才出牌，声音和画面对得上；不值得，立刻放行。
-两边各用各的 DeepSeek key、各跑各的进程，靠本机 HTTP 接口（`127.0.0.1:8765`）配合。
+《杀戮尖塔 2》的自动打牌和“先说后打”由游戏内 Mod 完成，主播程序通过本机 HTTP 接口配合解说。其他游戏适配器读取状态或服务端信息，不能把它们理解成同样的自动游玩功能。打牌侧和主播侧的模型配置、费用与进程相互独立。
 
 <br clear="right">
-
----
 
 ## 仓库里有什么
 
 | 目录 | 是什么 | 语言 |
 |---|---|---|
-| [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | **主播程序本体** —— 想台词、合成语音、读弹幕、驱动 OBS 形象 | Python |
-| [`STS2-Agent-dafeiyu/`](STS2-Agent-dafeiyu/) | **游戏内 Mod 的补丁分支** —— 整回合规划、先说后打、观众引导 | C# / .NET |
-| `pet.py` + `pet.bat` | **桌面宠物** —— 透明窗口，15 个 AI 视频动作 + 15 个程序动作 | Python / PyQt6 |
-| `launcher.py` + `launcher_ui/` | **图形启动器** —— 环境自检、插件市场、OBS 预览、一键起播 | Python / pywebview |
-| `plugins/` | **插件** —— 游戏适配器、互动插件、人设扩展包 | Python |
-| `assets/` | 形象定稿、提示词、动作素材说明 | — |
-| `tools/` | 素材处理脚本 | Python |
+| [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | 主播程序：想台词、合成语音、读弹幕、驱动 OBS 形象 | Python |
+| [`STS2-Agent-dafeiyu/`](STS2-Agent-dafeiyu/) | 游戏内 Mod 补丁分支：整回合规划、先说后打、观众引导 | C# / .NET |
+| `pet.py` + `pet.bat` | 桌面宠物：透明窗口、素材与程序动作 | Python / PyQt6 |
+| `launcher.py` + `launcher_ui/` | 图形启动器：环境自检、插件市场、设置、OBS 与预览 | Python / pywebview |
+| [`plugins/`](plugins/) | 内置插件源码和 catalog；安装副本与启用状态另行保存 | Python / JSON / Markdown |
+| `assets/`、`tools/` | 形象、动作素材说明与处理脚本 | — / Python |
 
-三块可以分开用：只想看直播效果就跑 `dafeiyu-vtuber`，只想桌面上有个小人就双击 `pet.bat`，
-嫌命令行麻烦就用 `launcher.py`。
-
----
+只播聊天不需要启用游戏适配器；桌面宠物也不依赖主播或游戏进程。
 
 ## 快速开始
 
 ### 前置条件
 
-- Windows 10 / 11，**Python 3.12**
-- **OBS Studio 30+**
-- 想直播的游戏（默认示例是 Steam 版《杀戮尖塔 2》，需安装对应游戏插件）
-- 两把 **DeepSeek** key（打牌一把、说话一把；用同一把也能跑，但费用和限额会算在一起）
-- **ElevenLabs** key + 一个中文音色 voice ID
-- 一个 B 站小号，用来读弹幕（扫码登录，Cookie 只存本机）
+- Windows 10 / 11；后端使用 Python 3.12，源码启动器脚本会优先寻找能加载 pywebview 的 Python 3.13。
+- 真实画面链路需要 OBS Studio；真实游戏读取还需要对应游戏及下文列出的外部桥接/服务端。
+- 在线主播按实际选择配置兼容模型端点、语音引擎和直播平台；Edge TTS 与 ElevenLabs 的配置要求不同。
+- STS2 自动打牌侧单独配置模型；不是所有游戏都要求两套模型凭据。
 
 ### 方式一：图形启动器
 
-双击根目录最新打包的 `DaFeiYu-Live.exe`。
-
-源码运行时双击 `启动大肥鱼直播助手.bat`（会优先选择能正常加载 pywebview 的 Python 3.13）；也可以手动运行：
+使用与你取得的项目版本相配套的 `DaFeiYu-Live.exe`。源码模式可双击 `启动大肥鱼直播助手.bat`，或在已配置 pywebview 的解释器中运行：
 
 ```bat
 py -3.13 launcher.py
 ```
 
-> 不要用 Anaconda 的 `python launcher.py`：它的 `pythonnet/clr_loader` 可能损坏，会报 `module 'clr_loader' has no attribute 'Runtime'`。
+环境页「一键配齐环境」负责创建/修复后端 `.venv` 和基础/当前平台依赖；插件安装在「插件市场」进行，插件额外依赖及游戏工具按对应入口单独配置。**主播进程启动时不自动安装或启用缺失游戏插件**。
 
-首次打开环境页点 **「一键配齐环境」**：会创建/修复 `.venv`、安装依赖，并按需安装当前选中的游戏插件，显示每一步的状态和实时进度；不播游戏可以取消勾选游戏插件。OBS 场景仍需在「OBS 预设」页单独生成（生成前先退出 OBS）。
+OBS 预设页提供横屏、弹幕在右、全屏、极简、竖屏等布局和可视化编辑。保存、生成场景、打开 OBS、打开预览分别有对应动作及检查；生成场景前应先退出 OBS。网络、端口、模型、语音和人格卡在各自设置页维护。
 
-左边环境自检（Python / 依赖 / 游戏目录 / Mod 版本 / 主播程序），右边内嵌控制台。
-环境页可以安装/修复依赖（带进度条和实时日志）、设置代理模式与端口、生成 OBS 场景、
-打开 OBS、B站扫码登录；控制台可以停止/重启主播程序。侧边栏「OBS 预设」提供标准横屏、
-弹幕在右、游戏全屏、极简和 **竖屏直播 9:16（1080×1920）** 五套布局，带可视化预览：
-拖动色块调整位置、拖右下角缩放，常用组件（状态卡/弹幕/字幕/形象/点歌台）都能单独摆，
-也可以自定义画布尺寸；应用后重启主播程序即可生效。
-观众弹幕可以点图、点视频（「帮我画 …」「生成视频：…」，视频可在描述前加「竖屏/横屏」），
-也可以「点歌 歌名」；把音频放进 `dafeiyu-vtuber/music/`，OBS 点歌台源负责播放。
-侧边栏「插件市场」可以安装/启停/卸载插件（游戏插件、整点报时、打卡回应、人设扩展包）；游戏插件单独维护在 [DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)，
-也支持加载远程插件源；插件以本机权限运行，安装前请确认来源，启停后重启主播程序生效。
-插件格式和远程源写法见 [plugins/README.md](plugins/README.md)。缺什么点一下装，Mod 有更新会提示。
+插件市场支持搜索、类型筛选、已安装/可更新筛选、README 和安装版本/候选版本兼容性展示。Python、游戏、人设的运行变更通常在重启主播程序后生效；主题和启动预设由启动器消费，不要求主播重启。
 
-> 启动器**刻意不打包项目代码**：运行时按 exe 所在目录找同级的 `dafeiyu-vtuber`，
-> 所以改完 Python 代码不用重新打包。要自己出 exe 用 `DaFeiYu-Live.spec`（PyInstaller）：
-`py -3.13 -m PyInstaller DaFeiYu-Live.spec`。
+### 私有市场的本地安装入口
+
+[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market) 可保持私有。取得有访问权限的市场 checkout 或本地构建产物后，在启动器「插件市场 → 高级 → 选择本地市场」选择 **`catalog.json` 所在目录**，再在列表中安装、启用/停用或更新。
+
+本地源读取 catalog 中的 `package` 相对 ZIP 路径和 `sha256`，安装时校验包；无需公开仓库，不使用手工复制到 `plugins/installed/` 的方式。源码中新出现的包不代表已有对应发布 ZIP；以实际 catalog 和包文件为准。维护者可按市场说明显式构建到新的临时目录，再选那个目录联调。
+
+`plugins/catalog.json` 只索引实际存在的 builtin 源码目录；**可发现不等于已安装，已启用不等于运行中已加载**。本机安装副本、state、settings 和旧 ZIP 不由文档或源码 catalog 迁移。
+
+### 打包与源码更新
+
+`DaFeiYu-Live.spec` 以 `launcher.py` 为入口，并把 `launcher_ui/` 打进 exe。修改启动器 Python、导入的启动器模块或 UI 后，已有打包 exe 不会自动读取这些源码改动，需要重新构建并替换对应 exe：
+
+```bat
+py -3.13 -m PyInstaller DaFeiYu-Live.spec
+```
+
+外置 `dafeiyu-vtuber/` 和插件运行文件需另行配套更新。源码运行与打包运行的资源加载位置不同，不能笼统说“改 UI/Python 无需重新打包”。
 
 ### 方式二：命令行
 
+先按启动器配置后端环境，并通过插件市场安装需要的插件。以下是用户手动操作示例，本轮未执行真实启动、扫码登录或 OBS 操作：
+
 ```bat
 cd dafeiyu-vtuber
-copy .env.example .env          rem 填 DeepSeek / ElevenLabs key 和 BILI_ROOM_ID
-login_bilibili.bat              rem 扫码登录 B 站小号
-python scripts\make_obs.py      rem 生成 OBS 场景配置（先关掉 OBS）
-start.bat                       rem 第一次会自动建 .venv 装依赖
-obs.bat                         rem 开 OBS，然后去 B 站开播
+copy .env.example .env          rem 只在尚未配置时创建，按选定模型/语音/平台填写
+login_bilibili.bat              rem 使用 B 站时按需扫码登录
+python scripts\make_obs.py      rem 按需生成场景，先退出 OBS
+start.bat --offline            rem 固定文本/测试音，不调用付费模型或真实游戏 reader
 ```
 
-Mod 那侧：开游戏，在 Mod 面板打开自动游玩。要启用**先说后打**和**观众引导**，
-在 `%APPDATA%\STS2AIAgent\narrator.txt` 里写一行：
+`start.bat` 依赖已存在的 `.venv`；缺失时先配置环境，不把启动过程当作插件安装器。`--dry-run` 会使用合成聊天/游戏但仍可调用真实付费模型，**不是** `--offline` 的同义词；`--live-game` 是显式真实游戏读取，不属于离线 demo。`--offline` 优先禁止真实 reader，即使还传了 `--live-game`。
 
-```
-http://127.0.0.1:8765/api/narrate
-```
+STS2 需要“先说后打/观众引导”时，按该游戏插件说明配置 Mod 与主播地址。其他适配器按各自 README 配置数据源，不共用 STS2 Mod 工具。
 
-### 不花钱试运行
-
-```bat
-start.bat --offline                    rem 纯离线，不调 API
-start.bat --manual-chat --live-game    rem 真游戏 + 启动器里手动发测试弹幕
-```
-
-控制台：桌面启动器内的「控制台」页（开播就绪判断、在线人数、最近动态、观众建议板、
-测试弹幕/进场/送礼/点赞、形象切换、AI 素材与生成历史、点歌台）；模型端点、语音试听、
-直播间、网络、人格卡在「设置」页。网页控制台已取消，主播程序只提供 OBS 用的 overlay 页面。
-
-### 桌面宠物
+### 桌面宠物与素材
 
 ```bat
 pet.bat
 ```
 
-透明无边框，按住拖动，右键出菜单。形象和动作的生成流水线见 [PET-README.md](PET-README.md)。
+透明窗口、动作素材生成和处理见 [PET-README.md](PET-README.md)。游戏本体、SDK、虚拟环境和生成视频不随源码提供；静态形象 `assets/chibi/chibi_base.png` 在库中，动作视频需自行准备。素材归一化脚本是 `tools/normalize_actions.py`，不应把缺少素材误认为插件安装失败。
 
----
+## 当前插件
 
-## 未纳入版本控制的资产
+内置目录共 **19 包**：5 游戏、3 新直播互动、4 主题、3 启动预设，另有整点报时、打卡回应和 2 个人设扩展。主 catalog 按真实目录索引，不为不存在的包创建空条目。
 
-仓库只有 48MB，因为大头都排除了。`git clone` 下来**能跑主播程序，但宠物的动作视频需要自己生成**。
+### 5 个游戏适配器
 
-| 内容 | 本地体积 | 说明 |
+| ID | 范围 | 数据源/限制 |
 |---|---|---|
-| `Slay the Spire 2/` | 2.9 GB | 游戏本体，版权原因不入库 |
-| `.dotnet/` | 695 MB | 手工装的 .NET SDK，编译 Mod 用 |
-| `assets/frames2/` | 430 MB | 动作帧序列，可由下方脚本重新生成 |
-| `assets/raw_videos/` | 49 MB | VideoGen 原始输出（绿幕） |
-| `assets/actions/` | 53 MB | 抠像后的动作素材 |
-| `assets/webm_pet/` | 1.3 MB | 宠物用的 VP9 alpha 视频 |
-| `.venv/`、`_preview/`、`outputs/`、`dist-launcher/` | — | 环境与构建产物 |
+| `game-sts2` | 杀戮尖塔 2 状态、SSE、解说与 Mod 工具 | 对应 STS2 Mod；自动游玩由 Mod 负责 |
+| `game-sdv` | 星露谷时间、地点、明确天气标志与简报 | NagiBridge-Remix 本机 HTTP；HHMM 时间不当分钟；数字天气枚举不猜测 |
+| `game-ets2` | 欧卡 2 遥测状态与变化话题 | 外置 Funbit telemetry；校验 `gameName=ETS2` |
+| `game-ats` | 美卡遥测状态与变化话题 | 同一 Funbit `/api/ets2/telemetry` 端点；校验 `gameName=ATS` |
+| `game-minecraft` | Java 服务端可达性、延迟、版本和人数 | TCP SLP；UDP basic Query 默认关闭，不读取玩家名单 |
 
-重新生成动作素材：
+三层门禁：`config['game']['enabled']`、当前游戏配置的 `enabled`、已安装插件的 enabled。安装有效、适配器能创建和 reader 连通是不同状态；游戏页显示安装/启用、适配器/reader、数据年龄、离线/超时/过期/配置错误等受限诊断。任务存在不能作为真实连接成功的证据。
 
-```bat
-python tools\normalize_actions.py
-```
+离线游戏 demo 使用合成 fixture/内存数据，标记演示而非在线状态，不创建真实游戏 reader、不连接真实服务。不是每个状态字段都在所有桥接版本存在，缺失时退化，不编造状态。
 
-形象定稿 `assets/chibi/chibi_base.png` **在库里**，它是某个动作视频的首帧 —— 这样静态图和动画切换时不会跳色跳比例，
-原因写在 [PET-README.md](PET-README.md) 里。
+### 3 个直播互动包
 
----
+| ID | 行为 |
+|---|---|
+| `stream-welcome` | 收到开播事件后延后轻问候 |
+| `chat-milestones` | 对有效弹幕消息 ID 限时去重，达到条数阈值后提出话题，不统计为人数 |
+| `break-reminder` | 从开播事件起按单调时钟提出休息提醒，不把宿主运行时长当直播时长 |
 
-## 插件与游戏
+三包仅声明 `speak` 权限、无额外依赖，复用宿主调度/TTL/去重/节流，不新建 scheduler。成功入队不等于已播放；真实直播事件和语音播放验收未执行。
 
-- 核心仓库不包含具体游戏读取逻辑；游戏插件通过 `plugin.json` 的 `game` 段声明 `kind`、默认地址和能力，入口暴露 `create_game(ctx)`。
-- 内置游戏插件在 `plugins/builtin/`，可在启动器「插件市场」安装；启动时如果当前 `games.json` 选中的是内置游戏，会自动补装一次以兼容旧配置。
-- 官方插件源码/更新源：[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market)（目前 Private）。
-- 内置整点报时、打卡回应、人设扩展包仍是通用插件；游戏插件与普通插件使用同一套安装/启停/卸载流程。
-- 安装并启用游戏插件后，启动器侧边栏才会出现「游戏」页；里面可以选择当前游戏、查看插件状态、配置数据地址/游戏目录/Mod，并直接进入运行环境配置。
-- 插件市场支持搜索、类型筛选、只看已安装，以及插件详情：README、版本、作者、来源、GitHub/主页跳转和安装/更新操作。
+### 4 主题、3 启动预设
 
-## 已知限制
+- 主题：`theme-default`（默认浅色）、`theme-dark`（深色）、`theme-forest`（森林绿）、`theme-high-contrast`（高对比度）。仅受限颜色 token；主题预览/应用不重建 Settings、模型/语音和人格草稿，已选主题不可用时回退默认。
+- `startup-preview`：离线主播 + 本机画面预览，不打开 OBS。
+- `startup-live-preview`：正式主播 + OBS + 本机画面预览；不是自动推流确认。
+- `startup-radio`：正式主播模式，不打开 OBS/画面预览；实际模型、平台与游戏开关仍按用户现有配置，不会由预设改写。
 
-- **弹幕平台**：B 站稳定可用；抖音走的是 vendored `DouyinLiveWebFetcher`，会被风控，需要直连不能走代理。
-- **宠物动作**：15 个"程序动作"是几何变换（旋转、缩放、透明度），手臂不会真的抬起来。
-  真肢体动作得用 AI 生成绿幕视频再抠像，需要额外的视频生成额度。
-- **形象渲染**：VP9 alpha 视频用 headless 浏览器抓不到（出空白），只能在 OBS 里看。
-- **Mod 首次加载**：游戏内会弹一次 Mod 警告，必须**人工点确认**，没有持久化字段可以绕过。
-- **Mod 补丁会被覆盖**：创意工坊更新 `STS2AIAgent.dll` 时补丁丢失，需要重新编译替换（替换前关游戏）。
+7 个数据包由启动器读取，**不进入主播 PluginManager，不 import 包内 Python，不触发 pip**。安装/构建不执行预设；用户执行前必须预览固定步骤并明确确认。确认 token 一次性消费、有效期 5 分钟；取消、到期、payload/设置变化或模式冲突需重新确认。JSON 不允许命令、shell、脚本、任意参数或 URL，失败后停止后续步骤，已启动程序保留。
 
----
+## 外部依赖与许可证
 
-## 测试
+| 部分 | 边界 |
+|---|---|
+| 主播 `dafeiyu-vtuber/` | MIT，以目录许可为准 |
+| `STS2-Agent-dafeiyu/` | AGPL-3.0，沿用上游 |
+| ETS2/ATS 外部 [Funbit server](https://github.com/Funbit/ets2-telemetry-server/blob/master/LICENSE) | GNU GPL v3；用户自行取得/配置，客户端不下载、捆绑或安装服务端/遥测 DLL |
+| SDV 外部 [NagiBridge-Remix](https://github.com/pendel001/NagiBridge-Remix/blob/master/LICENSE) | **PolyForm Noncommercial 1.0.0，不可默认商业使用**；商业直播、收费或再分发 Mod 的用途须另行取得相符上游许可 |
+| Minecraft 参考 [mcstatus](https://github.com/py-mine/mcstatus/blob/main/LICENSE) | Apache-2.0 是外部参考库许可；当前客户端为标准库协议实现，不隐式安装或分发该库 |
+| 新直播/主题/启动包 | 各自附 MIT LICENSE；不改变外部依赖许可 |
+| 启动器、桌面宠物 | 沿用项目原许可说明，未在本轮重新授权 |
+
+Minecraft 适配器面向 Java 当前 SLP/basic Query，不支持 Bedrock、1.7 前 legacy ping、TLS、代理和 SRV 自动发现。Query 还需服务端已手动启用并开放 UDP；客户端不写服务端配置。MOTD/人数是服务端自报数据，MOTD 不作为指令执行。
+
+## 测试与未验证边界
+
+在已配置的后端环境中运行定向测试：
 
 ```bat
 cd dafeiyu-vtuber
-.venv\Scripts\python.exe -m unittest discover -s tests
+.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_builtin_catalog_integrity.py -v
+.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_game_core_integration.py -v
+.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_launcher_data_plugins.py -v
 ```
 
-基线 174 条全过。离线冒烟：
+配对检查可用 `DAFEIYU_MARKET_ROOT` 指定市场 checkout。测试在临时目录安装/启停数据包，验证全部内置可发现、catalog 不等于安装启用、数据包不进主播/pip，以及本轮新集成包的主/市场资产字节一致；不读取或修改实际 installed/state/settings。
 
-```bat
-.venv\Scripts\python.exe -m host.app --offline
-curl --noproxy "*" http://127.0.0.1:8765/health
-```
+fixture、mock HTTP、固定时钟、回环 TCP/UDP 和离线 DOM 验证不能代替真实游戏或直播验收。真实 Funbit/ETS2/ATS、NagiBridge/SDV、外部 Minecraft/Query、OBS GUI、主播进程、直播平台及语音播放端到端验收：**本轮未执行**。文档和 catalog 更新不代表新包已经发布或上述环境实测成功。平台网络、素材播放和 Mod 兼容性还取决于目标环境。
 
-> 本机若设了 `http_proxy`，测本机端口必须加 `--noproxy "*"`，否则 502。
-
----
-
-## 文档
+## 更多文档
 
 | 文档 | 内容 |
 |---|---|
-| [dafeiyu-vtuber/README.md](dafeiyu-vtuber/README.md) | 主播程序完整说明：架构、特点、演示 |
-| [dafeiyu-vtuber/docs/详细说明.md](dafeiyu-vtuber/docs/详细说明.md) | 配置项、OBS 来源、费用控制、调试方法 |
-| [dafeiyu-vtuber/docs/双API架构核查-2026-10-26.md](dafeiyu-vtuber/docs/双API架构核查-2026-10-26.md) | 打牌/说话双 key 的调用链核对 |
-| [PET-README.md](PET-README.md) | 宠物形象定稿过程、抠图参数、动作清单 |
-| [STS2-Agent-dafeiyu/README.md](STS2-Agent-dafeiyu/README.md) | Mod 本体的说明（上游） |
-
----
-
-## 许可
-
-| 部分 | 许可 |
-|---|---|
-| `dafeiyu-vtuber/` | **MIT** © FAYER-0610 |
-| `STS2-Agent-dafeiyu/` | **AGPL-3.0**（沿用上游） |
-| 启动器、桌面宠物 | 仅供参考学习 |
-
-Mod 补丁在上游仓库的 `dafeiyu-live` 分支：<https://github.com/FAYER-0610/STS2-Agent/tree/dafeiyu-live>
+| [plugins/README.md](plugins/README.md) | 插件类型、安装、内置目录与开发契约 |
+| [市场 PLUGINS.md](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/blob/main/PLUGINS.md) | 市场清单、包格式、数据 schema 和版本规则 |
+| [dafeiyu-vtuber/README.md](dafeiyu-vtuber/README.md) | 主播程序说明 |
+| [PET-README.md](PET-README.md) | 宠物素材和动作 |
+| [STS2-Agent-dafeiyu/README.md](STS2-Agent-dafeiyu/README.md) | Mod 上游说明 |

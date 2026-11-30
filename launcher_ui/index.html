@@ -709,6 +709,8 @@
             <option value="python">运行时</option>
             <option value="persona">人设</option>
             <option value="game">游戏</option>
+            <option value="theme">主题</option>
+            <option value="startup">启动预设</option>
           </select>
           <label class="plugin-only-installed"><input id="pluginInstalledOnly" type="checkbox"> 只看已安装</label>
           <label class="plugin-only-installed"><input id="pluginUpdatesOnly" type="checkbox"> 只看可更新</label>
@@ -752,6 +754,19 @@
         </header>
 
         <nav class="settings-nav" id="settingsNav" aria-label="设置分区" hidden></nav>
+
+        <section class="launcher-appearance" aria-labelledby="themeTitle">
+          <div><h2 class="block-title" id="themeTitle">启动器主题</h2>
+            <p class="note">只改变启动器配色，不影响 OBS 画面或未保存的模型、语音与人格草稿。</p></div>
+          <div class="field-row">
+            <select id="launcherTheme" aria-label="选择已安装主题"><option value="">默认主题</option></select>
+            <button class="ghost-btn" id="btnPreviewTheme" type="button">预览</button>
+            <button class="ghost-btn" id="btnApplyTheme" type="button">应用</button>
+            <button class="ghost-btn" id="btnResetTheme" type="button">恢复默认</button>
+            <button class="link-btn" id="btnFindThemes" type="button">获取更多主题</button>
+          </div>
+          <p class="test-tip" id="themeStatus" role="status" aria-live="polite">主题正在读取…</p>
+        </section>
 
         <div id="settingsBody">
           <p class="empty-note" id="settingsHint">正在读取配置…</p>

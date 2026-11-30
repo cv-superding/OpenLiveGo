@@ -63,12 +63,17 @@ class MarketCatalogContractTests(unittest.TestCase):
     def item(self, plugin_id):
         return next(row for row in plugin_market.catalog()['items'] if row['id'] == plugin_id)
 
-    def test_catalog_packages_install_all_three_types_without_network(self):
+    def test_catalog_packages_install_all_supported_types_without_network(self):
         result = plugin_market.refresh_local(str(self.release))
         self.assertTrue(result['ok'], result)
         catalog = plugin_market.catalog()
         self.assertEqual(catalog['sourceKind'], 'local')
-        self.assertEqual(len(catalog['items']), 6)
+        required = {'game-sts2', 'game-sdv', 'game-ets2', 'game-ats', 'game-minecraft',
+                    'hourly-chime', 'keyword-checkin', 'persona-deepsea', 'persona-tsundere',
+                    'stream-welcome', 'break-reminder', 'chat-milestones',
+                    'theme-default', 'theme-dark', 'theme-forest', 'theme-high-contrast',
+                    'startup-preview', 'startup-live-preview', 'startup-radio'}
+        self.assertTrue(required <= {item['id'] for item in catalog['items']})
         installed_types = set()
         for candidate in catalog['items']:
             with self.subTest(plugin=candidate['id']):
@@ -78,8 +83,8 @@ class MarketCatalogContractTests(unittest.TestCase):
                 self.assertEqual(row['installedVersion'], candidate['version'])
                 self.assertTrue(row['installedCompatible'])
                 installed_types.add(row['installedType'])
-        self.assertEqual(installed_types, {'game', 'python', 'persona'})
-        self.assertEqual(len(plugin_market.installed_plugins()), 6)
+        self.assertEqual(installed_types, {'game', 'python', 'persona', 'theme', 'startup'})
+        self.assertEqual(len(plugin_market.installed_plugins()), len(catalog['items']))
         self.download.assert_not_called()
 
     def test_local_update_preserves_disabled_then_rolls_back_and_uninstalls(self):

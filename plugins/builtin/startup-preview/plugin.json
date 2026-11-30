@@ -1,0 +1,15 @@
+{
+  "id": "startup-preview",
+  "name": "离线预览",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "DaFeiYu-Live",
+  "description": "启动离线预览主播并打开预览页，不打开OBS。",
+  "type": "startup",
+  "file": "startup.json",
+  "tags": [
+    "数据插件",
+    "启动预设"
+  ],
+  "license": "MIT"
+}

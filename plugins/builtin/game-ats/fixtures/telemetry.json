@@ -1,0 +1,34 @@
+{
+  "game": {
+    "connected": true,
+    "gameName": "ATS",
+    "paused": false,
+    "time": "0001-01-08T21:09:00Z"
+  },
+  "truck": {
+    "make": "Demo",
+    "model": "Synthetic Truck",
+    "speed": 64.0,
+    "engineRpm": 1200.0,
+    "fuel": 350.0,
+    "fuelCapacity": 700.0,
+    "fuelWarningOn": false,
+    "wearEngine": 0.02,
+    "wearTransmission": 0.01,
+    "wearCabin": 0.03,
+    "wearChassis": 0.04,
+    "wearWheels": 0.01
+  },
+  "trailer": {
+    "attached": true,
+    "name": "Synthetic Cargo"
+  },
+  "job": {
+    "sourceCity": "Demo Origin",
+    "destinationCity": "Demo Destination"
+  },
+  "navigation": {
+    "estimatedDistance": 132500,
+    "speedLimit": 80
+  }
+}

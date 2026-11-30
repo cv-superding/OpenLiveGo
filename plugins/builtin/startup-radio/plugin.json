@@ -1,0 +1,15 @@
+{
+  "id": "startup-radio",
+  "name": "电台模式",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "DaFeiYu-Live",
+  "description": "启动正式主播，不打开OBS或画面预览。",
+  "type": "startup",
+  "file": "startup.json",
+  "tags": [
+    "数据插件",
+    "启动预设"
+  ],
+  "license": "MIT"
+}

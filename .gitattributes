@@ -1,0 +1,2 @@
+# Keep builtin package bytes identical to the immutable market archives.
+plugins/builtin/** -text

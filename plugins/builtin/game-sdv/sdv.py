@@ -1,66 +1,28 @@
-"""星露谷物语适配器（NagiBridge-Remix 模组）。
+"""Read-only NagiBridge polling and SDV-specific, sanitized commentary.
 
-两条硬约束，踩过就知道：
-  1. 地址必须是 http://localhost:7842，**不能用 127.0.0.1**。
-     mod 的 HttpListener 只注册了 localhost 前缀，127.0.0.1 会被系统直接 400 拒掉。
-  2. 没有 SSE，只能轮询 /state。
-
-定位：只读不写。这里不解说"该不该种这块地"，也不操作角色——那是 Junimo-MCP
-那类工具的事。我们只把游戏里正在发生的变化变成可以顺口说的一句。
+Only /state and /status are requested. No SSE, actions or event-consuming query.
+The upstream bridge carries Game1.timeOfDay (HHMM, not elapsed minutes).
+Numeric weather codes are intentionally not translated across bridge versions.
 """
-
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import re
 import time
+import unicodedata
+from urllib.parse import urlsplit
 
 import aiohttp
 
 log = logging.getLogger('host.sdv')
-
 DEFAULT_URL = 'http://localhost:7842'
 POLL_SECONDS = 4.0
-
-
-def _text_of(value) -> str:
-    """把任意值压成一行短文本，用于比较和播报。"""
-    if isinstance(value, str):
-        return value.strip()
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, dict):
-        for key in ('name', 'displayName', 'display_name', 'id', 'text', 'label'):
-            if key in value:
-                inner = _text_of(value[key])
-                if inner:
-                    return inner
-    return ''
-
-
-def _dig(state: dict, *paths) -> str:
-    """按候选路径逐个找，返回第一个非空文本。"""
-    for path in paths:
-        cur = state
-        ok = True
-        for part in path.split('.'):
-            if isinstance(cur, dict) and part in cur:
-                cur = cur[part]
-            else:
-                ok = False
-                break
-        if ok:
-            got = _text_of(cur)
-            if got:
-                return got
-    return ''
-
-
+MAX_STATE_BYTES = 1024 * 1024
+ALLOWED_PATHS = frozenset(('/state', '/status'))
 SEASONS = {'spring': '春', 'summer': '夏', 'fall': '秋', 'winter': '冬'}
-# SDV 的天气是数字枚举
-WEATHERS = {0: '晴', 1: '雨', 2: '暴风雨', 3: '雪', 4: '小雨', 5: '绿雨', 6: '节日'}
-# 常见地点中文化，没收录的原样保留
 PLACES = {
     'FarmHouse': '农舍', 'Farm': '农场', 'Town': '镇上', 'Beach': '海滩',
     'Forest': '森林', 'Mountain': '山区', 'Mine': '矿洞', 'UndergroundMine': '矿洞',
@@ -68,175 +30,309 @@ PLACES = {
     'BusStop': '巴士站', 'Backwoods': '后山', 'Desert': '沙漠', 'Greenhouse': '温室',
     'AnimalShop': '牧场', 'ScienceHouse': '山木屋', 'FishShop': '鱼店',
 }
-# 常用工具中文化
 TOOLS = {'Axe': '斧头', 'Hoe': '锄头', 'Pickaxe': '镐子', 'Watering Can': '喷壶',
          'Fishing Rod': '钓竿', 'Scythe': '镰刀'}
 
 
-def _clock(value: str) -> str:
-    """650 → 6:50。SDV 的 timeOfDay 是「当天第几分钟」，不是时间戳。"""
+def _seconds(config, key, default, minimum=0.01, maximum=3600.0):
+    value = config.get(key, default)
+    if isinstance(value, bool):
+        return default
     try:
-        total = int(float(value))
-    except (TypeError, ValueError):
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if math.isfinite(value) and minimum <= value <= maximum else default
+
+
+def _value(state, path):
+    for part in path.split('.'):
+        if not isinstance(state, dict):
+            return None
+        state = state.get(part)
+    return state
+
+
+def _text_of(value, safety=None, limit=80, depth=0):
+    """Check the entire normalized value before shortening; fail closed without policy."""
+    if isinstance(value, dict) and depth < 3:
+        for key in ('name', 'displayName', 'display_name', 'id', 'text', 'label'):
+            result = _text_of(value.get(key), safety, limit, depth + 1)
+            if result:
+                return result
         return ''
-    if total < 0 or total >= 1440:
+    if not isinstance(value, str) or len(value) > 4096 or safety is None:
         return ''
-    return f'{total // 60}:{total % 60:02d}'
+    text = unicodedata.normalize('NFKC', value)
+    text = ''.join(' ' if c.isspace() else c for c in text)
+    text = ''.join(c for c in text if unicodedata.category(c) not in ('Cc', 'Cf', 'Cs'))
+    if safety.classify(text) != 'safe':
+        return ''
+    text = re.sub(r'<[^>]*>|\[/?[a-zA-Z][^\]]*\]', '', text)
+    text = ''.join(' ' if unicodedata.category(c) == 'So' or c in '·•※' else c for c in text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:limit] if safety.classify(text) == 'safe' else ''
 
 
-def summarize(state: dict) -> dict:
-    """从 /state 的返回里抽出用于解说的关键点。
+def _number(value, maximum=None, integer=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return ''
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return ''
+    if not math.isfinite(number) or number < 0 or (maximum is not None and number > maximum):
+        return ''
+    if integer and not number.is_integer():
+        return ''
+    return str(int(number)) if number.is_integer() else f'{number:g}'
 
-    字段路径按 NagiBridge 1.0.13 实测校准（2026-11-03）：
-      player.money / location.name / time.timeOfDay /
-      time.dayOfMonth / time.season / time.weather / activeMenu
-    注意 timeOfDay 是「当天第几分钟」的整数（650 = 6:50），季节和天气都是枚举。
-    """
+
+def _clock(value):
+    """Game1.timeOfDay: 650 -> 6:50; preserve after-midnight 2400..2600."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ''
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return ''
+        value = int(value)
+    text = str(value)
+    if not re.fullmatch(r'[0-9]{1,4}', text):
+        return ''
+    hour, minute = divmod(int(text), 100)
+    if minute >= 60 or hour > 26 or (hour == 26 and minute != 0):
+        return ''
+    return f'{hour}:{minute:02d}'
+
+
+def summarize(state, safety=None):
+    """Project only known paths; missing fields are unknown, not guessed defaults."""
     if not isinstance(state, dict):
         return {}
-    time_of_day = _dig(state, 'time.timeOfDay')
-    season = _dig(state, 'time.season').lower()
-    weather = _dig(state, 'time.weather')
-    player = state.get('player') if isinstance(state.get('player'), dict) else {}
+    info = dict.fromkeys(('time', 'day', 'season', 'weather', 'location', 'money',
+                          'menu', 'farm', 'tool', 'stamina', 'recent'), '')
+    info['ready'] = state.get('worldReady') is True
+    if not info['ready']:
+        return info
+    clean = lambda path, limit=80: _text_of(_value(state, path), safety, limit)
+    season, place, tool = clean('time.season'), clean('location.name'), clean('player.currentTool')
+    day = _number(_value(state, 'time.dayOfMonth'), maximum=28, integer=True)
+    info.update(time=_clock(_value(state, 'time.timeOfDay')), day='' if day == '0' else day,
+                season=SEASONS.get(season.lower(), season), location=PLACES.get(place, place),
+                money=_number(_value(state, 'player.money'), integer=True),
+                menu=clean('activeMenu'), farm=clean('farmTypeName'),
+                tool=TOOLS.get(tool, tool), stamina=_number(_value(state, 'player.stamina')))
+    # These flags are explicit in upstream HandleState. Never infer clear weather
+    # from absent/false flags, nor reuse an unpinned numeric weather enum.
+    for flag, label in (('isGreenRain', '绿雨'), ('isLightning', '雷雨'),
+                        ('isSnowing', '雪'), ('isRaining', '雨')):
+        if _value(state, 'time.' + flag) is True:
+            info['weather'] = label
+            break
+    events = state.get('recent_events')
+    if isinstance(events, list) and events and isinstance(events[-1], dict):
+        info['recent'] = _text_of(events[-1].get('content'), safety, 50)
+    return info
 
-    try:
-        weather_text = WEATHERS.get(int(float(weather)), f'天气{weather}')
-    except (TypeError, ValueError):
-        weather_text = ''
 
-    place = _dig(state, 'location.name')
-    tool = _dig(player, 'currentTool') if player else ''
+def _line(info):
+    parts = []
+    if info.get('time'):
+        parts.append(info['time'])
+    season, day = info.get('season'), info.get('day')
+    if season or day:
+        parts.append((f'{season}季' if season else '') + (f'第{day}天' if day else ''))
+    if info.get('location'):
+        parts.append('在' + info['location'])
+    if info.get('weather'):
+        parts.append(info['weather'])
+    if info.get('menu'):
+        parts.append('开着' + info['menu'])
+    line = '，'.join(parts)
+    if info.get('recent'):
+        line = line + '。' + info['recent'] if line else info['recent']
+    return line
+
+
+def project_state(info, *, online=True, age=None, stale=False, demo=False):
+    ready = info.get('ready') is True and not stale and (online or demo)
     return {
-        'ready': bool(state.get('worldReady')),
-        'time': _clock(time_of_day),
-        'day': _dig(state, 'time.dayOfMonth'),
-        'season': SEASONS.get(season, season),
-        'weather': weather_text,
-        'location': PLACES.get(place, place),
-        'money': _dig(state, 'player.money'),
-        'menu': _dig(state, 'activeMenu'),
-        'farm': _dig(state, 'farmTypeName'),
-        'tool': TOOLS.get(tool, tool),
-        'stamina': _dig(player, 'stamina') if player else '',
-        'recent': _recent(state),
+        'screen': 'DEMO' if demo else 'OFFLINE' if not online else 'STALE' if stale else 'FARMING' if ready else 'TITLE',
+        'character': '农夫' if ready else '',
+        **{key: info.get(key, '') if ready else '' for key in ('location', 'time', 'season', 'day', 'weather')},
+        'hp': None, 'max_hp': None, 'turn': None,
+        'teammate_online': False, 'play_running': False,
+        'world_ready': ready, 'data_age_seconds': age, 'stale': stale, 'demo': demo,
     }
 
 
-def _recent(state: dict) -> str:
-    """取最近一条事件文案，比如刚播完种、刚捡到东西。"""
-    events = state.get('recent_events')
-    if not isinstance(events, list) or not events:
-        return ''
-    last = events[-1]
-    if not isinstance(last, dict):
-        return ''
-    content = str(last.get('content') or '')
-    # 事件文案里全是 emoji、项目符号和换行，直接念会卡壳，先洗成纯文本
-    content = re.sub(r'[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F·•※]', ' ', content)
-    content = re.sub(r'\s+', ' ', content).strip(' ，。')
-    return content[:50]
+class SdvTopics:
+    """SDV-only brief/filler and throttled observations; no gameplay actions."""
+    hook = None
+    guidance = None
+
+    def __init__(self, scheduler, safety, config, clock=time.monotonic):
+        self.scheduler, self.safety, self.clock = scheduler, safety, clock
+        self.c = config if isinstance(config, dict) else {}
+        self.gap = _seconds(self.c, 'sdv_gap_seconds', 90.0)
+        self.stale_after = _seconds(self.c, 'sdv_stale_seconds', 30.0)
+        self.ttl = min(_seconds(self.c, 'topic_ttl_seconds', 15.0), self.stale_after)
+        self.info = {}
+        self.received_at = None
+        self.online = self.demo = False
+        self.last_spoke = None
+        self.last_key = ''
+        self.sequence = 0
+
+    def age(self):
+        return None if self.received_at is None else round(max(0, self.clock() - self.received_at), 1)
+
+    def fresh(self):
+        age = self.age()
+        return (self.online or self.demo) and age is not None and age <= self.stale_after
+
+    def _expire_pending(self):
+        # Only expire this plugin's queued observations. Scheduler.purge owns the
+        # shared heap; chat/other-game topics and already playing speech are untouched.
+        for topic in getattr(self.scheduler, 'queue', ()):
+            if str(getattr(topic, 'key', '')).startswith('sdv:'):
+                topic.expires = min(topic.expires, self.clock())
+
+    def offline(self):
+        self.online = self.demo = False
+        self._expire_pending()
+
+    def update(self, state):
+        self.info = summarize(state, self.safety)
+        self.received_at = self.clock()
+        self.demo = isinstance(state, dict) and state.get('_sdv_demo') is True
+        self.online = not self.demo
+        if not self.info.get('ready'):
+            self._expire_pending()
+            return
+        line = _line(self.info)
+        if self.demo and line:
+            line = '离线演示：' + line
+        now = self.clock()
+        if not line or line == self.last_key or (self.last_spoke is not None and now - self.last_spoke < self.gap):
+            return
+        if self.safety is None or self.safety.classify(line) != 'safe' or self.scheduler is None:
+            return
+        # Scheduler records even rejected keys; every attempt needs a new key.
+        self.sequence += 1
+        key = f'sdv:{self.sequence}'
+        if self.scheduler.offer(line, 'game', 25, key, self.ttl):
+            self.last_key, self.last_spoke = line, now
+
+    def brief(self):
+        age = self.age()
+        if self.received_at is None:
+            status = '还没连上星露谷'
+        elif not (self.online or self.demo):
+            status = '星露谷已断线'
+        elif not self.fresh():
+            status = '星露谷数据已过期'
+        elif not self.info.get('ready'):
+            status = '星露谷尚未进入存档'
+        else:
+            status = '离线演示（非真实游戏）' if self.demo else '星露谷只读状态'
+        card = {'状态': status, '数据年龄秒': age}
+        if self.fresh() and self.info.get('ready'):
+            for field, label in (('time', '时间'), ('season', '季节'), ('day', '日期'),
+                                 ('location', '地点'), ('weather', '天气'), ('money', '金币'),
+                                 ('menu', '菜单'), ('tool', '工具'), ('stamina', '体力'), ('recent', '最近事件')):
+                if self.info.get(field):
+                    card[label] = self.info[field]
+        return card
+
+    def filler(self):
+        if not self.fresh() or not self.info.get('ready'):
+            return None
+        line = _line(self.info)
+        return ('离线演示：' if self.demo else '星露谷当前：') + line if line else None
+
+    def event(self, kind, envelope):
+        return None
+
+    async def narrate(self, payload):
+        return False
 
 
 class StardewReader:
-    """轮询星露谷状态，把有意义的变化交给调度器。"""
-
-    def __init__(self, session, base_url, scheduler, config, hub=None):
-        self.session = session
+    """One cancellable snapshot loop owns one direct HTTP session; no stream task."""
+    def __init__(self, session, base_url, scheduler, config, hub=None, *, topics=None, clock=time.monotonic):
         self.base = (base_url or DEFAULT_URL).strip().rstrip('/')
-        self.scheduler = scheduler
-        self.c = config
-        self.hub = hub
-        self.last = {}
-        self.last_key = ''
-        self.last_spoke = 0.0
+        parsed = urlsplit(self.base)
+        if (parsed.scheme != 'http' or parsed.hostname not in ('localhost', '127.0.0.1', '::1')
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment or not 1 <= (parsed.port or 80) <= 65535):
+            raise ValueError('SDV requires a loopback HTTP bridge URL without credentials or path')
+        self.c = config if isinstance(config, dict) else {}
+        self.topics = topics if topics is not None else SdvTopics(scheduler, None, self.c, clock)
+        self.hub, self.clock = hub, clock
         self.ready = False
+        self._http = None
+        self._polling = False
 
-    async def _get(self, path: str) -> dict | None:
-        # 关键：必须直连。主会话开了系统代理，localhost 的请求会被代理端拦掉，
-        # 表现就是「一点反应都没有、也不报错」，很难查。
+    async def _request(self, session, path):
+        async with session.get(self.base + path, timeout=aiohttp.ClientTimeout(total=6), allow_redirects=False) as response:
+            if response.status != 200:
+                raise ValueError('Bridge HTTP status unavailable')
+            payload = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                payload.extend(chunk)
+                if len(payload) > MAX_STATE_BYTES:
+                    raise ValueError('Bridge response exceeds size limit')
+            return json.loads(payload)
+
+    async def _get(self, path):
+        if path not in ALLOWED_PATHS:
+            raise ValueError('Read-only SDV allowlist violation')
+        if self._http is not None:
+            return await self._request(self._http, path)
+        async with aiohttp.ClientSession(trust_env=False) as session:
+            return await self._request(session, path)
+
+    async def status(self):
         try:
-            async with aiohttp.ClientSession(trust_env=False) as session:
-                async with session.get(self.base + path,
-                                       timeout=aiohttp.ClientTimeout(total=6)) as r:
-                    if r.status != 200:
-                        return None
-                    return await r.json()
-        except Exception:
-            return None
+            body = await self._get('/status')
+            return body if isinstance(body, dict) else {}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeError, RecursionError):
+            return {}
 
-    async def status(self) -> dict:
-        body = await self._get('/status')
-        return body if isinstance(body, dict) else {}
-
-    def _line(self, info: dict) -> str:
-        """把状态拼成一句能顺口说的话。"""
-        parts = []
-        if info.get('time'):
-            parts.append(info['time'])
-        if info.get('season'):
-            parts.append(f"{info['season']}季第{info.get('day') or '?'}天")
-        if info.get('location'):
-            parts.append(f"在{info['location']}")
-        if info.get('weather'):
-            parts.append(info['weather'])
-        if info.get('menu'):
-            parts.append(f"开着{info['menu']}")
-        line = '，'.join(parts)
-        # 刚发生的���情比静态状态更有意思，能带上就带上
-        if info.get('recent'):
-            line = line + '。' + info['recent'] if line else info['recent']
-        return line
-
-    def _speak(self, text: str, key: str):
-        if not text:
-            return
-        self.scheduler.offer(text, 'game', 25, key, self.c.get('topic_ttl_seconds'))
-
-    async def stream(self):
-        """常驻循环：状态变了就播报，按节流避免刷屏。"""
-        gap = float(self.c.get('sdv_gap_seconds') or 90)
-        while True:
-            await asyncio.sleep(POLL_SECONDS)
-            body = await self._get('/state')
-            if not isinstance(body, dict):
-                self.ready = False
-                if self.hub:
-                    await self.hub.status_update(game_online=False, game_stream=False)
-                continue
-            self.ready = True
-            started = bool(body.get('worldReady'))
-            info = summarize(body)
-            # 必须走 status_update：直接改 hub.status 不会广播，控制台和状态卡
-            # 永远看不到星露谷的变化。game 也给一份通用投影，状态卡能显示地点。
-            if self.hub:
-                projection = {
-                    'screen': 'FARMING', 'character': '农夫',
-                    'location': info.get('location') or '', 'time': info.get('time') or '',
-                    'season': info.get('season') or '', 'day': info.get('day') or '',
-                    'hp': None, 'max_hp': None, 'turn': None,
-                    'teammate_online': False, 'play_running': False,
-                }
-                await self.hub.status_update(game_online=True, game_stream=started, game=projection)
-
-            # 实测 /state 在没进存档时只回 {"ok":true,"worldReady":false}
-            if body.get('worldReady') is False:
-                continue
-
-            line = self._line(info)
-            if not line or line == self.last_key:
-                continue
-            self.last_key = line
-
-            now = time.monotonic()
-            # 时间/地点级别的变化很频繁，间隔太短会一直叨叨
-            if now - self.last_spoke < gap:
-                self.last = info
-                continue
-            self.last_spoke = now
-            self.last = info
-            self._speak(line, f'sdv:{int(now // gap)}')
+    async def _publish(self):
+        if self.hub is not None:
+            await self.hub.status_update(
+                game_online=self.ready, game_stream=False,
+                game=project_state(self.topics.info, online=self.ready, age=self.topics.age(),
+                                   stale=not self.topics.fresh()))
 
     async def snapshots(self):
-        """给上层做一次即时读取（前端「测试」按钮之类的场景）。"""
-        body = await self._get('/state')
-        return summarize(body if isinstance(body, dict) else {})
+        if self._polling:
+            raise RuntimeError('SDV snapshot loop is already running')
+        self._polling = True
+        poll = _seconds(self.c, 'sdv_poll_seconds', POLL_SECONDS)
+        retry = _seconds(self.c, 'reconnect_seconds', 4.0)
+        try:
+            async with aiohttp.ClientSession(trust_env=False) as session:
+                self._http = session
+                while True:
+                    try:
+                        body = await self._get('/state')
+                        if (not isinstance(body, dict) or body.get('ok') is False
+                                or not isinstance(body.get('worldReady'), bool)):
+                            raise ValueError('Bridge state is not ready')
+                        self.topics.update(body)
+                        self.ready = True
+                        delay = poll
+                    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, UnicodeError, RecursionError) as exc:
+                        self.ready = False
+                        self.topics.offline()
+                        log.warning('SDV snapshot unavailable (%s); reconnecting', type(exc).__name__)
+                        delay = retry
+                    await self._publish()
+                    await asyncio.sleep(delay)
+        finally:
+            self._http = None
+            self._polling = self.ready = False
+            self.topics.offline()

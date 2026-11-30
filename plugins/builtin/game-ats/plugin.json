@@ -1,0 +1,26 @@
+{
+  "id": "game-ats",
+  "name": "美国卡车模拟",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "cv-superding",
+  "description": "只读 Funbit 本地 HTTP 遥测，按实际变化播报；外部 GPL-3.0 server 由用户自行选择安装，不随插件提供。",
+  "type": "game",
+  "entry": "plugin.py",
+  "game": {
+    "kind": "ats",
+    "name": "美国卡车模拟",
+    "defaultBaseUrl": "http://127.0.0.1:25555",
+    "capabilities": [],
+    "description": "仅 GET /api/ets2/telemetry；仅接受 gameName=ATS；不含遥测 server，不操作游戏。"
+  },
+  "tags": [
+    "game",
+    "ats",
+    "telemetry",
+    "read-only"
+  ],
+  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-ats",
+  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "readmeFile": "README.md"
+}

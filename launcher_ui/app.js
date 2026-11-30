@@ -416,6 +416,10 @@ async function pollStatus() {
   mini('mAvatar', d.avatar_ready ? (d.speaking ? '说话中' : '就位') : '未连接', link.avatar ? 'ok' : 'bad');
   mini('mGame', d.game_stream && d.game_online ? '游戏中' : (d.game_online ? '已连接' : '未接入'),
     d.game_online ? (d.game_stream ? 'ok' : 'warn') : 'idle');
+  if (gameEnv) {
+    gameEnv.hostRunning = true;
+    updateGameDiagnostics(d.game_diagnostics);
+  }
 
   // 缺口提示：说清楚到底差哪一环，别让按钮状态成为谜
   const blockers = (d.blockers || []).map((k) => BLOCKER_NAME[k] || k);
@@ -655,6 +659,35 @@ let gamesLoading = false;
 let gamesLoadSeq = 0;
 
 let gameEnv = null;
+let gameEnvLoadSeq = 0;
+
+const GAME_SETUP_NOTES = {
+  sts2: '需要 STS2-Agent 的 Mod 与本地 HTTP/SSE 服务；先检查静态资源，再使用游戏的 Mod 启动入口。',
+  sdv: '需要 SMAPI 和兼容的 NagiBridge 桥；现有上游含非商业许可限制，请先查看插件 README。',
+  ets2: '需要单独运行 Funbit 遥测服务并安装对应遥测组件；本插件不捆绑外部服务。',
+  ats: '需要单独运行 Funbit 遥测服务并安装对应遥测组件；美卡身份与欧卡分开校验。',
+  minecraft: '读取 Java 服务端状态，不读取玩家坐标或背包；Query 默认关闭，需服务端显式支持。',
+};
+
+function updateGameDiagnostics(data) {
+  const card = $('gameRuntimeCard');
+  if (!card) return;
+  let text = '运行状态未知', tone = 'warn';
+  const matches = data && data.kind === gameEnv?.game?.kind;
+  if (!gameEnv?.hostRunning) { text = '主播未启动'; tone = ''; }
+  else if (matches) {
+    if (data.demo) { text = '离线演示数据（不是游戏连接）'; tone = ''; }
+    else if (data.adapter_status === 'disabled') text = '游戏采集已停用';
+    else if (data.adapter_status === 'not-installed') text = '适配器未安装';
+    else if (data.reader_status === 'failed' || data.adapter_status === 'create-failed') { text = '数据任务失败，请检查依赖和连接'; tone = 'bad'; }
+    else if (data.stale || data.status === 'stale') text = '数据已过期，等待新数据';
+    else if (data.status === 'paused') text = '游戏已暂停';
+    else if (data.online === true || ['connected', 'online'].includes(data.status)) { text = '已连接'; tone = 'ok'; }
+    else if (['offline', 'disconnected', 'error', 'config_error'].includes(data.status)) text = '未连接，请检查数据源与地址';
+    else if (data.reader_status === 'running') text = '数据任务运行中，等待连接确认';
+  }
+  card.replaceChildren(gameEnvCard('数据连接', text, tone));
+}
 
 function hasInstalledGamePlugin() {
   return pluginItems.some((item) => (item.installedType || item.type) === 'game' && item.installed);
@@ -729,6 +762,10 @@ function renderGameEnvironment(env) {
   pluginActions.appendChild(detail);
   pluginCard.appendChild(pluginActions);
   grid.appendChild(pluginCard);
+  const runtimeCard = document.createElement('div');
+  runtimeCard.id = 'gameRuntimeCard'; grid.appendChild(runtimeCard);
+  updateGameDiagnostics(env.diagnostics);
+  grid.appendChild(gameEnvCard('接入说明', GAME_SETUP_NOTES[active.kind] || '请查看已安装插件的 README，按其协议配置数据源。'));
 
   if (active.kind === 'sts2') {
     // 路径本身不是状态，别标绿；只有「没找到」才提醒
@@ -791,11 +828,14 @@ function renderGameEnvironment(env) {
 
 async function loadGameEnvironment() {
   if (!api) return;
+  const seq = ++gameEnvLoadSeq;
   try {
     const env = await api.get_game_environment();
+    if (seq !== gameEnvLoadSeq) return;
     if (env && env.ok) renderGameEnvironment(env);
     else $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
   } catch (err) {
+    if (seq !== gameEnvLoadSeq) return;
     $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
   }
 }
@@ -881,7 +921,8 @@ function gameCardHtml(g, kinds, isActive) {
     </div>
     <div class="game-fields">
       <label>适配器<select data-g="kind"${disabled}>${opts}</select></label>
-      <label>数据地址<input data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="http://127.0.0.1:8080"></label>
+      <label>数据地址<input data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="${esc(gamesKindMeta[g.kind]?.defaultBaseUrl || '按插件说明填写数据地址')}"></label>
+      <label class="check-row"><input type="checkbox" data-g="enabled"${g.enabled === false ? '' : ' checked'}> 启用本游戏的数据采集</label>
       <label class="game-note">备注<input data-g="note" value="${esc(g.note || '')}" placeholder="比如：需要先装对应 Mod"></label>
     </div>
     ${adapterNote}
@@ -908,7 +949,7 @@ function readGamesFromDom() {
     kind: card.querySelector('[data-g="kind"]').value,
     baseUrl: card.querySelector('[data-g="baseUrl"]').value.trim(),
     note: card.querySelector('[data-g="note"]').value.trim(),
-    enabled: true,
+    enabled: card.querySelector('[data-g="enabled"]')?.checked !== false,
   }));
   // kinds 是适配器的显示名表；重渲染时必须带上，否则下拉框会只剩空白，
   // 保存时可能把 kind 写回空字符串。
@@ -3479,6 +3520,83 @@ async function previewObs() {
   }
 }
 
+/* ---------- 启动器主题（只改颜色，不重建设置表单） ---------- */
+const THEME_TOKENS = ['bg', 'sidebar', 'surface', 'sunk', 'sunk-2', 'line', 'line-soft', 'line-strong',
+  'text', 'text-2', 'text-3', 'accent', 'accent-hover', 'accent-soft', 'accent-line',
+  'ok', 'ok-soft', 'ok-line', 'warn', 'warn-soft', 'warn-line', 'bad', 'bad-soft', 'bad-line'];
+let launcherThemeId = '';
+let themeSelectionDirty = false;
+let themeLoadSeq = 0;
+let themeBusy = false;
+
+function applyLauncherTheme(data) {
+  const tokens = data?.tokens;
+  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)
+      || Object.entries(tokens).some(([key, value]) => !THEME_TOKENS.includes(key)
+        || typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))) return false;
+  const root = document.documentElement;
+  if (!root?.style?.setProperty) return false;
+  for (const key of THEME_TOKENS) {
+    if (tokens[key]) root.style.setProperty(`--${key}`, tokens[key]);
+    else root.style.removeProperty(`--${key}`);
+  }
+  for (const [key, fallback] of [['accent', '#2b5cd9'], ['ok', '#0d7a52']]) {
+    const color = tokens[key] || fallback;
+    const linear = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    const luminance = linear.reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    root.style.setProperty(`--on-${key}`, (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff');
+  }
+  return true;
+}
+
+function renderThemeChoices() {
+  const select = $('launcherTheme');
+  if (!select) return;
+  const draft = select.value;
+  select.replaceChildren(new Option('默认主题', ''));
+  for (const item of pluginItems) {
+    if (item.installed && item.enabled && item.installedCompatible !== false
+        && (item.installedType || item.type) === 'theme') {
+      select.appendChild(new Option(item.installedManifest?.name || item.name || item.id, item.id));
+    }
+  }
+  const target = themeSelectionDirty ? draft : launcherThemeId;
+  select.value = [...select.options].some(option => option.value === target) ? target : '';
+}
+
+async function loadLauncherTheme() {
+  if (!api?.get_launcher_theme || themeBusy) return;
+  const seq = ++themeLoadSeq;
+  try {
+    const result = await api.get_launcher_theme();
+    if (seq !== themeLoadSeq || !result?.ok || !applyLauncherTheme(result)) return;
+    launcherThemeId = result.pluginId || '';
+    renderThemeChoices();
+    if ($('themeStatus')) $('themeStatus').textContent = result.message || `当前：${result.name || '默认主题'}`;
+  } catch (err) {
+    if (seq === themeLoadSeq && $('themeStatus')) $('themeStatus').textContent = `主题读取失败：${err}`;
+  }
+}
+
+async function changeLauncherTheme(pluginId, preview = false) {
+  if (!api || themeBusy || toolBusy || pluginBusy) return;
+  const method = preview ? api.preview_launcher_theme : api.set_launcher_theme;
+  if (!method) return;
+  themeBusy = true; toolBusy = true; themeLoadSeq += 1; setToolBusy(true);
+  try {
+    const result = await method.call(api, pluginId);
+    if (!result?.ok || !applyLauncherTheme(result)) throw new Error(result?.message || '主题响应无效');
+    if (!preview) { launcherThemeId = result.pluginId || ''; themeSelectionDirty = false; }
+    $('launcherTheme').value = result.pluginId || '';
+    $('themeStatus').textContent = preview ? '临时预览中；点击应用保存，或恢复默认。' : (result.message || '主题已应用');
+  } catch (err) {
+    $('themeStatus').textContent = `主题操作失败：${err}`;
+  } finally {
+    themeBusy = false; toolBusy = false; setToolBusy(false);
+  }
+}
+
 /* ---------- 插件市场 ---------- */
 
 let pluginItems = [];
@@ -3494,12 +3612,13 @@ let pluginSourceKind = '';
 let pluginRestartRequired = false;
 let pluginFeedback = { text: '', tone: '', id: '' };
 let pluginReturnTarget = null;
-const PLUGIN_ACTION_LABELS = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖' };
+const PLUGIN_ACTION_LABELS = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖', apply: '应用主题', startup: '执行预设' };
 
 function pluginRuntime(item) {
   if (!item.installed) return ['未安装', ''];
   const runtime = { loaded: ['已加载', 'ok'], failed: ['加载失败', 'bad'], disabled: ['未加载（已停用）', ''],
-    pending: ['待重启生效', 'warn'], stopped: ['主播程序未运行', ''], unknown: ['加载状态未知', ''] };
+    pending: ['待重启生效', 'warn'], stopped: ['主播程序未运行', ''], unknown: ['加载状态未知', ''],
+    launcher: ['启动器可用', 'ok'] };
   return runtime[item.runtimeStatus] || runtime.unknown;
 }
 
@@ -3508,6 +3627,7 @@ function pluginActionBlocked(item, action) {
   if (pluginBusy || toolBusy) return true;
   if (['install', 'update'].includes(action)) return item.compatible === false;
   if (action === 'enable') return item.installedCompatible === false;
+  if (['apply', 'startup'].includes(action)) return !item.installed || !item.enabled || item.installedCompatible === false;
   return false;
 }
 
@@ -3533,8 +3653,8 @@ function setPluginFeedback(text, tone = '', id = '') {
 }
 
 function syncPluginControls() {
-  const busy = pluginBusy || toolBusy;
-  for (const id of ['btnLoadPluginSource', 'btnClearPluginSource', 'btnChoosePluginSource',
+  const busy = pluginBusy || toolBusy || themeBusy;
+  for (const id of ['btnPreviewTheme', 'btnApplyTheme', 'btnResetTheme', 'launcherTheme', 'btnLoadPluginSource', 'btnClearPluginSource', 'btnChoosePluginSource',
     'btnPluginRestart', 'btnPluginRestartNow', 'btnPluginRefresh', 'btnObsRestart']) {
     const node = $(id); if (node) node.disabled = busy;
   }
@@ -3570,7 +3690,7 @@ function endPluginOperation() {
 }
 
 function pluginTypeName(type) {
-  return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type === 'game' ? '游戏' : type;
+  return { python: '运行时', persona: '人设', game: '游戏', theme: '主题', startup: '启动预设' }[type] || type;
 }
 
 function pluginSourceName(item) {
@@ -3776,7 +3896,10 @@ function openPluginDetail(item) {
     addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
     if (item.updateAvailable) addAction('更新', 'update', true);
     if (item.rollbackAvailable) addAction('回滚', 'rollback');
-    if ((item.requirements || []).length) addAction('补装依赖', 'deps');
+    const installedType = item.installedType || item.type;
+    if (installedType === 'theme') addAction('应用主题', 'apply', true);
+    if (installedType === 'startup') addAction('预览并执行', 'startup', true);
+    if (!['theme', 'startup'].includes(installedType) && (item.installedManifest?.requirements || item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
   syncPluginControls();
@@ -3951,6 +4074,9 @@ function renderPlugins() {
       addAction('安装', 'install', 'primary');
     } else {
       if (item.updateAvailable) addAction('更新', 'update', 'primary');
+      const installedType = item.installedType || item.type;
+      if (installedType === 'theme') addAction('应用主题', 'apply', 'primary');
+      if (installedType === 'startup') addAction('预览并执行', 'startup', 'primary');
       addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
     }
@@ -3977,6 +4103,7 @@ async function loadPlugins() {
       return;
     }
     pluginItems = data.items;
+    renderThemeChoices();
     pluginListLoaded = true;
     pluginListError = '';
     pluginRemote = data.remoteSource || '';
@@ -4034,12 +4161,25 @@ async function runPluginAction(item, action) {
     else if (action === 'rollback') result = await api.rollback_plugin(item.id);
     else if (action === 'deps') result = await api.setup_plugin_environment(item.id);
     else if (action === 'uninstall') result = await api.uninstall_plugin(item.id);
-    else result = await api.set_plugin_enabled(item.id, action === 'enable');
+    else if (action === 'apply') {
+      themeLoadSeq += 1;
+      result = await api.set_launcher_theme(item.id);
+      if (result?.ok && applyLauncherTheme(result)) launcherThemeId = result.pluginId || '';
+    } else if (action === 'startup') {
+      const plan = await api.prepare_startup_plugin(item.id);
+      if (!plan?.ok) result = plan;
+      else if (!window.confirm(`执行「${item.name || item.id}」？\n\n${(plan.steps || []).map((step, index) => `${index + 1}. ${step.label}`).join('\n')}\n\n失败时停止后续步骤，已经启动的程序会保留。`)) {
+        await api.run_startup_plugin(item.id, plan.revision, false);
+        setPluginFeedback('已取消，未执行启动动作', '', item.id);
+        return;
+      } else result = await api.run_startup_plugin(item.id, plan.revision, true);
+    } else result = await api.set_plugin_enabled(item.id, action === 'enable');
     const ok = result?.ok === true;
     const text = result?.message || `${item.name || item.id}：${label}${ok ? '完成' : '失败'}`;
     setPluginFeedback(text, ok ? 'ok' : 'bad', item.id);
     appendLog(text, ok ? 'ok' : 'bad');
-    if (ok && (result.restartRequired === true || (result.restartRequired === undefined && state.hostAlive && action !== 'deps'))) {
+    if (ok && !['theme', 'startup'].includes(item.installedType || item.type)
+        && (result.restartRequired === true || (result.restartRequired === undefined && state.hostAlive && action !== 'deps'))) {
       pluginRestartRequired = true;
     }
   } catch (err) {
@@ -4048,7 +4188,8 @@ async function runPluginAction(item, action) {
   } finally {
     try {
       await loadPlugins();
-      await syncGameAdapters();
+      await loadLauncherTheme();
+      if (!['theme', 'startup'].includes(item.installedType || item.type)) await syncGameAdapters();
     } finally {
       endPluginOperation();
     }
@@ -4297,6 +4438,12 @@ function bind() {
   loadPaths();
   loadNetwork();
   loadPlugins();
+  loadLauncherTheme();
+  $('launcherTheme').addEventListener('change', () => { themeSelectionDirty = true; });
+  $('btnPreviewTheme').addEventListener('click', () => changeLauncherTheme($('launcherTheme').value, true));
+  $('btnApplyTheme').addEventListener('click', () => changeLauncherTheme($('launcherTheme').value));
+  $('btnResetTheme').addEventListener('click', () => changeLauncherTheme(''));
+  $('btnFindThemes').addEventListener('click', () => { $('pluginType').value = 'theme'; switchTab('plugins'); });
   refresh();
 }
 

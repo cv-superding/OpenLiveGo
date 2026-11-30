@@ -1,7 +1,8 @@
 {
   "id": "persona-deepsea",
   "name": "深海深夜电台",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "apiVersion": 1,
   "author": "大肥鱼官方",
   "description": "深夜时段的语气附加包：更轻、更近、更像陪人熬夜。",
   "type": "persona",

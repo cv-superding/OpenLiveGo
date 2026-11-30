@@ -35,6 +35,8 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from . import plugin_data
+
 PROJECT = Path(__file__).resolve().parents[2]
 PLUGINS = PROJECT / 'plugins'
 BUILTIN = PLUGINS / 'builtin'
@@ -42,7 +44,7 @@ INSTALLED = PLUGINS / 'installed'
 CATALOG = PLUGINS / 'catalog.json'
 REMOTE = PLUGINS / 'remote_catalog.json'
 STATE = PLUGINS / 'state.json'
-TYPES = ('python', 'persona', 'game')
+TYPES = ('python', 'persona', 'game', *plugin_data.DATA_TYPES)
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 MAX_CATALOG_BYTES = 1_000_000
 MAX_PLUGIN_BYTES = 20_000_000
@@ -51,6 +53,7 @@ MAX_PLUGIN_TOTAL_BYTES = 60_000_000
 MAX_BACKUP_VERSIONS = 5
 PERMISSIONS = ('speak', 'memory', 'status')
 PLUGIN_API_VERSION = 1
+BROKEN_PLUGIN_ERROR = '插件清单损坏或入口文件缺失'
 _LOCK = threading.RLock()
 
 
@@ -74,8 +77,17 @@ def compatibility_reason(manifest: dict) -> str:
     return compatibility(manifest)['compatibilityReason']
 
 
+def consumer(manifest: dict) -> str:
+    return 'launcher' if manifest.get('type') in plugin_data.DATA_TYPES else 'host'
+
+
+def _effect(manifest: dict) -> str:
+    return '可在启动器中使用' if consumer(manifest) == 'launcher' else '重启主播程序后生效'
+
+
 def _result(ok: bool, message: str, **extra) -> dict:
-    return {'ok': ok, 'message': message, 'restartRequired': True, **extra}
+    restart = extra.get('type') not in plugin_data.DATA_TYPES
+    return {'ok': ok, 'message': message, 'restartRequired': restart, **extra}
 
 
 def _local_path() -> Path:
@@ -112,7 +124,7 @@ def _read_json(path: Path, fallback):
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
         return data
-    except (OSError, ValueError):
+    except (OSError, ValueError, UnicodeError, RecursionError):
         return fallback
 
 
@@ -158,6 +170,8 @@ def read_manifest(folder: Path) -> dict | None:
     kind = str(data.get('type') or '')
     if kind not in TYPES:
         return None
+    if data.get('tags') is not None and not isinstance(data['tags'], list):
+        return None
     manifest = {
         'id': plugin_id,
         'name': str(data.get('name') or plugin_id)[:80],
@@ -185,9 +199,47 @@ def read_manifest(folder: Path) -> dict | None:
         target = _safe_relative(folder, manifest['entry'] if kind in ('python', 'game') else manifest['file'])
         if not target.is_file():
             return None
+        if kind in plugin_data.DATA_TYPES:
+            plugin_data.read_payload(folder, data)
     except (ValueError, OSError):
         return None
     return manifest
+
+
+def _installed_revision(folder: Path) -> str:
+    try:
+        with _safe_relative(folder, '.install-generation').open('r', encoding='ascii') as source:
+            return source.read(64)
+    except (OSError, ValueError, UnicodeError):
+        return ''
+
+
+def _installed_record(folder: Path, enabled: bool) -> dict:
+    """Filesystem presence is installation truth; a broken package is never loadable.
+
+    Keep a non-executable manifest dictionary for older launcher consumers that
+    call .get() unconditionally. Candidate metadata is never used to repair it.
+    """
+    manifest = read_manifest(folder)
+    broken = not manifest or manifest['id'] != folder.name
+    if broken:
+        raw = _read_json(folder / 'plugin.json', {})
+        raw = raw if isinstance(raw, dict) else {}
+        revision = _installed_revision(folder)
+        stored_type, separator, token = revision.partition(':')
+        stored_type = (stored_type if separator and stored_type in TYPES
+                       and re.fullmatch(r'[0-9a-f]{32}', token) else '')
+        kind = raw.get('type') if isinstance(raw.get('type'), str) and raw['type'] in TYPES else stored_type
+        metadata = {key: raw[key][:500] if isinstance(raw.get(key), str) else ''
+                    for key in ('version', 'entry', 'file')}
+        metadata.update(type=kind, apiVersion=raw.get('apiVersion', PLUGIN_API_VERSION) if raw else None)
+        manifest = {'id': folder.name, 'name': folder.name, 'version': metadata['version'],
+                    'type': kind, 'apiVersion': 0, 'entry': '', 'file': ''}
+    else:
+        metadata = manifest
+    return {'id': folder.name, 'path': str(folder), 'manifest': manifest,
+            'metadata': metadata, 'enabled': bool(enabled), 'broken': broken,
+            'error': BROKEN_PLUGIN_ERROR if broken else ''}
 
 
 def _state() -> dict:
@@ -331,18 +383,25 @@ def catalog(include_remote: bool = True) -> dict:
     for plugin_id, candidate in merged.items():
         entry = dict(candidate)
         installed = actual.get(plugin_id)
-        manifest = installed['manifest'] if installed else None
+        broken = bool(installed and installed.get('broken'))
+        metadata = installed.get('metadata', installed['manifest']) if installed else {}
+        manifest = installed['manifest'] if installed and not broken else None
         entry.update(compatibility(entry))
-        installed_compat = compatibility(manifest) if manifest else {'compatible': False, 'compatibilityReason': ''}
-        entry.update(installed=bool(manifest), enabled=bool(manifest and state.get(plugin_id)),
-                     installedManifest=manifest, installedType=manifest['type'] if manifest else '',
+        installed_compat = (compatibility(manifest) if manifest else
+                            {'compatible': False, 'compatibilityReason': BROKEN_PLUGIN_ERROR if broken else ''})
+        entry.update(consumer=consumer(installed['manifest'] if installed else entry),
+                     installed=installed is not None, enabled=bool(installed and state.get(plugin_id)),
+                     installedManifest=manifest, installedType=metadata.get('type', ''),
                      installedGame=manifest.get('game', {}) if manifest else {},
-                     installedApiVersion=manifest.get('apiVersion') if manifest else None,
+                     installedApiVersion=metadata.get('apiVersion') if installed else None,
                      installedCompatible=installed_compat['compatible'],
                      installedCompatibilityReason=installed_compat['compatibilityReason'],
-                     installedVersion=manifest['version'] if manifest else '')
-        entry['updateAvailable'] = bool(manifest and not entry.get('installedOnly') and
-                                        _newer(entry['version'], manifest['version']))
+                     installedVersion=metadata.get('version', ''),
+                     installedBroken=broken, installedError=BROKEN_PLUGIN_ERROR if broken else '',
+                     installedStatus='broken' if broken else 'installed' if installed else 'not-installed',
+                     broken=broken, error=BROKEN_PLUGIN_ERROR if broken else '')
+        entry['updateAvailable'] = bool(installed and not entry.get('installedOnly') and
+                                        _newer(entry['version'], metadata.get('version', '')))
         # Candidate metadata stays candidate metadata; actual permissions live in installedManifest.
         entry.setdefault('permissions', [])
         entry.setdefault('requirements', [])
@@ -360,16 +419,22 @@ def catalog(include_remote: bool = True) -> dict:
 @_locked
 def set_enabled(plugin_id: str, enabled: bool) -> dict:
     plugin_id = _safe_id(plugin_id)
-    manifest = read_manifest(_in_installed(plugin_id))
-    if not manifest or manifest['id'] != plugin_id:
+    folder = _in_installed(plugin_id)
+    if not folder.is_dir():
         return _result(False, '插件还没安装')
+    record = _installed_record(folder, False)
+    manifest = record['manifest']
+    if enabled and record['broken']:
+        return _result(False, BROKEN_PLUGIN_ERROR, type=manifest.get('type'))
     if enabled and compatibility_reason(manifest):
         return _result(False, compatibility_reason(manifest))
     data = _state()
     data[plugin_id] = bool(enabled)
     if not _write_json(STATE, data):
         return _result(False, '保存插件状态失败')
-    return _result(True, '已启用，重启主播程序后生效' if enabled else '已禁用，重启主播程序后生效')
+    message = ('已启用，' + _effect(manifest)) if enabled else ('已禁用' if consumer(manifest) == 'launcher'
+                                                             else '已禁用，重启主播程序后生效')
+    return _result(True, message, type=manifest['type'])
 
 
 def _extract_zip(data: bytes, dest: Path) -> Path:
@@ -439,7 +504,9 @@ def _switch_staged(source: Path, target: Path, temp: Path):
     """Only rename complete directories on the installed volume; never copy into target."""
     # A staged revision survives rename and cannot be changed by Python's import cache.
     revision_file = _safe_relative(source, '.install-generation')
-    revision_file.write_text(uuid.uuid4().hex, encoding='ascii')
+    manifest = read_manifest(source)
+    revision_file.write_text(f'{manifest["type"]}:{uuid.uuid4().hex}' if manifest else uuid.uuid4().hex,
+                             encoding='ascii')
     previous = temp / 'previous'
     if target.exists():
         os.replace(target, previous)
@@ -502,8 +569,8 @@ def install(plugin_id: str, force: bool = False, opener=None) -> dict:
             return _result(False, '插件文件已安装，但保存插件状态失败；请重试启用',
                            partial=True, version=manifest['version'], type=manifest['type'])
         _prune_backups(plugin_id)
-        return _result(True, '已安装并启用，重启主播程序后生效' if state[plugin_id] else
-                       '已安装，保持禁用状态，重启主播程序后生效',
+        return _result(True, '已安装并启用，' + _effect(manifest) if state[plugin_id] else
+                       '已安装，保持禁用状态' + ('' if consumer(manifest) == 'launcher' else '，重启主播程序后生效'),
                        version=manifest['version'], type=manifest['type'])
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         return _result(False, str(exc), **({'partial': True} if committed else {}))
@@ -518,6 +585,7 @@ def uninstall(plugin_id: str) -> dict:
     target = _in_installed(plugin_id)
     if not target.exists():
         return _result(False, '插件还没安装')
+    manifest = _installed_record(target, False)['manifest']
     try:
         shutil.rmtree(target)
     except OSError as exc:
@@ -526,7 +594,8 @@ def uninstall(plugin_id: str) -> dict:
     state.pop(plugin_id, None)
     if not _write_json(STATE, state):
         return _result(False, '插件文件已删除，但清理插件状态文件失败；请检查状态文件权限', partial=True)
-    return _result(True, '已卸载，重启主播程序后生效')
+    return _result(True, '已卸载' if consumer(manifest) == 'launcher' else
+                   '已卸载，重启主播程序后生效', type=manifest.get('type'))
 
 
 def _backup_current(target: Path, plugin_id: str):
@@ -617,7 +686,8 @@ def rollback(plugin_id: str) -> dict:
             return _result(False, f'插件文件已恢复到 {version}，但保存插件状态失败；回滚未完成，请重试',
                            partial=True, version=version)
         _prune_backups(plugin_id)
-        return _result(True, f'已回滚到 {version}，重启主播程序后生效', version=version)
+        return _result(True, f'已回滚到 {version}，' + _effect(manifest), version=version,
+                       type=manifest['type'])
     except (OSError, ValueError) as exc:
         return _result(False, f'回滚失败：{exc}', **({'partial': True} if committed else {}))
     finally:
@@ -675,25 +745,23 @@ def ensure_game_plugin(kind: str, force: bool = False) -> str | None:
 
 @_locked
 def installed_plugins() -> list[dict]:
-    """Real installed manifests, independent of all marketplace candidates."""
+    """Installed inventory, including broken packages; never marketplace candidates."""
     state = _state()
     result = []
     if not INSTALLED.is_dir():
         return result
     for folder in sorted(INSTALLED.iterdir()):
-        if not folder.is_dir() or folder.name.startswith('.'):
+        if not folder.is_dir() or not ID_RE.fullmatch(folder.name):
             continue
-        manifest = read_manifest(folder)
-        if manifest and manifest['id'] == folder.name:
-            result.append({'id': manifest['id'], 'path': str(folder), 'manifest': manifest,
-                           'enabled': bool(state.get(manifest['id']))})
+        result.append(_installed_record(folder, bool(state.get(folder.name))))
     return result
 
 
 @_locked
 def enabled_plugins() -> list[dict]:
     return [{'id': item['id'], 'path': item['path'], 'manifest': item['manifest']}
-            for item in installed_plugins() if item['enabled'] and not compatibility_reason(item['manifest'])]
+            for item in installed_plugins() if item['enabled'] and not item.get('broken')
+            and not compatibility_reason(item['manifest'])]
 
 
 @_locked
@@ -703,19 +771,21 @@ def runtime_signature() -> str:
     for item in installed_plugins():
         folder = Path(item['path'])
         manifest = item['manifest']
+        if consumer(manifest) == 'launcher':
+            continue
         generation = []
-        for filename in ('plugin.json', manifest['file'] if manifest['type'] == 'persona' else manifest['entry']):
+        observed = item.get('metadata', manifest)
+        for filename in ('plugin.json', observed.get('file') if manifest['type'] == 'persona' else observed.get('entry')):
             try:
+                if not filename:
+                    raise ValueError('No entry')  # Do not fingerprint directory mtimes/import caches.
                 metadata = _safe_relative(folder, filename).stat()
                 generation.append((metadata.st_mtime_ns, metadata.st_size))
             except (OSError, ValueError):
                 generation.append((0, 0))
-        try:
-            with _safe_relative(folder, '.install-generation').open('r', encoding='ascii') as revision_file:
-                revision = revision_file.read(64)
-        except (OSError, ValueError, UnicodeError):
-            revision = ''
+        revision = _installed_revision(folder)
         snapshot.append({'id': item['id'], 'manifest': manifest, 'revision': revision,
+                         'broken': bool(item.get('broken')),
                          'enabled': item['enabled'], 'generation': generation})
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
                                      separators=(',', ':')).encode('utf-8')).hexdigest()

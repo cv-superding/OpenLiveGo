@@ -17,7 +17,7 @@ from . import plugin_market
 from .safety import Safety
 from .scheduler import Scheduler, ChatBatcher
 from .providers import Brain, TTS, AudioStore, ProviderError
-from .game_api import GameContext, SilentTopics
+from .game_api import GameContext, GameRuntime, SilentTopics
 from .guidance import Guidance
 from .plugins import PluginManager
 from .ingress import ChatIngress
@@ -95,22 +95,31 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
             last_activity = time.monotonic()
 
 
-async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True):
+async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True, runtime=None):
     await hub.player_ready.wait()
-    examples = [('海盐汽水', '大肥鱼，为什么这次先叠格挡呀？'), ('深海潜水员', '这张牌看起来好厉害！'),
+    is_sts2 = getattr(adapter, 'kind', '') == 'sts2'
+    examples = [('海盐汽水', '大肥鱼，为什么这次先叠格挡呀？' if is_sts2 else '大肥鱼，今天一起轻松聊游戏吧'),
+                ('深海潜水员', '这张牌看起来好厉害！' if is_sts2 else '这个演示看起来很有意思'),
                 ('鲸落', '加油，慢慢来就好'), ('珍珠泡泡', '送出 小花花 × 1')]
     cycle = 0
     while True:
-        if not live_game:
-            demo_data = None
-            if adapter is not None:
-                try:
-                    demo_data = adapter.demo_state(cycle, chat=chat)
-                except Exception as exc:
-                    log.warning('Game plugin demo failed (%s)', type(exc).__name__)
-            if demo_data:
-                topics.update(demo_data['state'])
-                await hub.status_update(game_online=False, game=demo_data['projection'])
+        demo_ready = False
+        if not live_game and adapter is not None:
+            try:
+                demo_data = adapter.demo_state(cycle, chat=chat)
+                if demo_data is not None:
+                    if (not isinstance(demo_data, dict) or not isinstance(demo_data.get('state'), dict)
+                            or not isinstance(demo_data.get('projection'), dict)):
+                        raise ValueError('Invalid demo contract')
+                    topics.update(demo_data['state'])
+                    projection = {**demo_data['projection'], 'demo': True}
+                    await hub.status_update(game_online=False, game_stream=False, game=projection)
+                    if runtime is not None:
+                        runtime.mark_demo()
+                        await runtime.publish()
+                    demo_ready = True
+            except Exception as exc:
+                log.warning('Game plugin demo failed (%s)', type(exc).__name__)
         for index, (name, text) in enumerate(examples if chat else []):
             await queue.put({'id': uuid.uuid4().hex, 'kind': 'gift' if index == 3 else 'danmaku', 'uid': str(index),
                              'name': name, 'text': text, 'medal': {'name': '深海', 'level': 6}, 'time': time.time()})
@@ -118,7 +127,7 @@ async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True):
         if not chat:
             await asyncio.sleep(3600)  # 手动弹幕测试：局面固定，不刷出牌事件，免得盖过弹幕
             continue
-        if not live_game:
+        if not live_game and is_sts2 and demo_ready:
             topics.event('decision_made', {'data': {'id': cycle + 1, 'action': 'play_card', 'reason': '先用防御挡住这回合的伤害，再等下一轮找关键攻击牌。'}})
         await asyncio.sleep(30)
         cycle += 1
@@ -166,8 +175,7 @@ async def run(args):
                                  default_video_size=video_size)
     active_game = GameStore(ROOT / 'games.json').active_game()
     game_kind = str(active_game.get('kind') or '')
-    # 从旧版升级时，当前选择的游戏可能还没以插件形式安装；自动迁移内置插件。
-    plugin_market.ensure_game_plugin(game_kind)
+    # Host startup never installs/enables a missing game; the launcher owns migration.
     plugins = PluginManager(scheduler, hub, memory).load()
     music_cfg = config.get('music') or {}
     music_dir = Path(str(music_cfg.get('dir') or 'music'))
@@ -247,25 +255,17 @@ async def run(args):
                 except Exception as exc:
                     log.warning('Game plugin event hook failed (%s)', type(exc).__name__)
         guidance = Guidance(config['brain'])
-        if game_kind:
-            base_url = active_game.get('baseUrl') or ''
-            try:
-                adapter = plugins.create_game(game_kind, GameContext(
-                    plugin=plugins, config=config['game'], session=local_session, base_url=base_url,
-                    hub=hub, scheduler=scheduler, safety=safety, guidance=guidance, life=life,
-                    host_root=ROOT.parent, settings_path=runtime_settings.PATH))
-            except Exception as exc:
-                log.warning('Game plugin %s create failed (%s)', game_kind, type(exc).__name__)
-                adapter = None
-            if adapter is None:
-                log.warning('Game plugin not installed or invalid: %s; game features disabled', game_kind)
-            else:
-                try:
-                    topics = adapter.create_topics()
-                except Exception as exc:
-                    log.warning('Game plugin topics failed (%s); using silent topics', type(exc).__name__)
-                    topics = SilentTopics()
-                hub.game_adapter = adapter
+        game_runtime = GameRuntime(GameContext(
+            plugin=plugins, config=config['game'], session=local_session,
+            base_url=active_game.get('baseUrl') or '',
+            hub=hub, scheduler=scheduler, safety=safety, guidance=guidance, life=life,
+            host_root=ROOT.parent, settings_path=runtime_settings.PATH),
+            active_game, plugin_market.installed_plugins(), hub.game_kinds,
+            dry_run=args.dry_run, live_game=args.live_game, offline=args.offline)
+        game_runtime.prepare()
+        adapter, topics = game_runtime.adapter, game_runtime.topics
+        hub.game_adapter = adapter
+        await game_runtime.publish()
         ingress.life, topics.hook = life, game_hook
         def advise(name, text):
             if guidance.add(name, text):
@@ -297,21 +297,11 @@ async def run(args):
                     tasks.append(group.create_task(coro))
                 live_check = mode == 'live' and platform_cfg['enabled']
                 tasks.append(group.create_task(life.recover(await room_live(net_session, secrets) if live_check else None)))
-                if adapter is not None and (not args.dry_run or args.live_game) and config['game']['enabled']:
-                    try:
-                        reader = adapter.create_reader(topics)
-                    except Exception as exc:
-                        log.warning('Game plugin reader failed (%s)', type(exc).__name__)
-                        reader = None
-                    if reader is not None:
-                        if hasattr(reader, 'snapshots'):
-                            tasks.append(group.create_task(reader.snapshots()))
-                        if hasattr(reader, 'stream'):
-                            tasks.append(group.create_task(reader.stream()))
+                tasks.extend(await game_runtime.start(group))
                 if not args.dry_run and platform_cfg['enabled']:
                     tasks.append(group.create_task(platform.listen(secrets, platform_cfg, ingress_queue, hub, proxy)))
                 if args.dry_run:
-                    tasks.append(group.create_task(demo(ingress_queue, topics, hub, adapter, args.live_game, not args.manual_chat)))
+                    tasks.append(group.create_task(demo(ingress_queue, topics, hub, adapter, game_runtime.live_game, not args.manual_chat, game_runtime)))
                 await stop.wait()
                 for task in tasks:
                     task.cancel()

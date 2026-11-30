@@ -16,7 +16,36 @@ import json
 import os
 from pathlib import Path
 
-from modinstall import game_running
+if __package__:
+    from . import modinstall
+else:
+    import hashlib
+    import importlib.util
+    import sys
+    _path = Path(__file__).with_name('modinstall.py').resolve()
+    modinstall = sys.modules.get('modinstall')
+    if not getattr(modinstall, '__file__', None) or Path(modinstall.__file__).resolve() != _path:
+        _name = '_sts2_modinstall_' + hashlib.sha256(str(_path).encode() + _path.read_bytes()).hexdigest()[:20]
+        if _name not in sys.modules:
+            _spec = importlib.util.spec_from_file_location(_name, _path)
+            _module = importlib.util.module_from_spec(_spec)
+            sys.modules[_name] = _module
+            try:
+                _spec.loader.exec_module(_module)
+            except BaseException:
+                sys.modules.pop(_name, None)
+                raise
+        modinstall = sys.modules[_name]
+
+
+def game_running():
+    return modinstall.game_running()
+
+
+def configure(*, host_root, settings_path):
+    """与 modinstall 共用启动器路径；不把 launcher 配置当作 Mod 配置。"""
+    return modinstall.configure(host_root=host_root, settings_path=settings_path)
+
 
 DEFAULT_MODEL = 'deepseek-flash'
 DEFAULT_BASE = 'https://api.deepseek.com/v1'
@@ -43,8 +72,12 @@ def _tail(secret: str) -> str:
     return f'…{secret[-4:]}' if len(secret) > 4 else ('已设置' if secret else '')
 
 
-def read() -> dict:
-    path = settings_path()
+def read(*, paths=None) -> dict:
+    # paths 是宿主/启动器路径，不是 Mod 的 settings.json；后者保持 APPDATA 契约。
+    try:
+        path = settings_path()
+    except RuntimeError as exc:
+        return {'ok': False, 'message': str(exc)}
     data = _load(path)
     # 用户手改过 settings.json 时，endpoints/models 可能是字典、字符串或空列表；
     # 读接口不能因此抛异常，否则整个设置页都打不开。
@@ -57,7 +90,7 @@ def read() -> dict:
     ep = endpoints[0] if isinstance(endpoints[0], dict) else {}
     md = models[0] if isinstance(models[0], dict) else {}
 
-    key = (ep.get('apiKey') or '').strip()
+    key = str(ep.get('apiKey') or '').strip()
     return {
         'ok': True,
         'path': str(path),
@@ -82,8 +115,13 @@ def read() -> dict:
     }
 
 
-def write(payload: dict) -> dict:
-    path = settings_path()
+def write(payload: dict, *, paths=None) -> dict:
+    try:
+        path = settings_path()
+    except RuntimeError as exc:
+        return {'ok': False, 'message': str(exc)}
+    if not isinstance(payload, dict):
+        return {'ok': False, 'message': '配置内容必须是对象'}
     if game_running():
         return {'ok': False, 'message': '游戏正在运行，改动会被它覆盖。先完全退出游戏再保存。'}
 
@@ -145,9 +183,9 @@ def write(payload: dict) -> dict:
         data['playModelId'] = model_id
 
     # 原子写：先落临时文件再替换，避免写到一半断电留下半截 JSON
-    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix('.json.tmp')
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
@@ -158,4 +196,4 @@ def write(payload: dict) -> dict:
             pass
         return {'ok': False, 'message': f'写入失败：{exc}'}
 
-    return {'ok': True, 'message': '已保存。重新打开游戏后生效。', **read()}
+    return {'ok': True, 'message': '已保存。重新打开游戏后生效。', **read(paths=paths)}

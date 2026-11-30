@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "tokens": {
+    "bg": "#f4f5f7",
+    "sidebar": "#fbfbfc",
+    "surface": "#ffffff",
+    "sunk": "#f3f4f6",
+    "sunk-2": "#eceef2",
+    "line": "#e3e5e9",
+    "line-soft": "#edeef1",
+    "line-strong": "#ccd0d7",
+    "text": "#14161a",
+    "text-2": "#4a505c",
+    "text-3": "#626a79",
+    "accent": "#2b5cd9",
+    "accent-hover": "#2249b8",
+    "accent-soft": "#edf1fd",
+    "accent-line": "#c9d6f8",
+    "ok": "#0d7a52",
+    "ok-soft": "#e7f5ee",
+    "ok-line": "#c6e6d6",
+    "warn": "#8a5a00",
+    "warn-soft": "#fbf2dd",
+    "warn-line": "#eddcb6",
+    "bad": "#b3261e",
+    "bad-soft": "#fceceb",
+    "bad-line": "#f2cdc9"
+  }
+}

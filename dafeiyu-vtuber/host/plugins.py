@@ -146,7 +146,13 @@ class PluginManager:
                            or value.get('id') or Path(value['path']).name):
             manifest = item.get('manifest')
             folder = Path(item['path'])
-            plugin_id = (manifest or {}).get('id') or item.get('id') or folder.name
+            plugin_id = item.get('id') or (manifest or {}).get('id') or folder.name
+            if item.get('broken'):
+                self._record(plugin_id, 'broken' if item.get('enabled') else 'disabled',
+                             plugin_market.BROKEN_PLUGIN_ERROR)
+                continue
+            if (manifest or {}).get('type') in ('theme', 'startup'):
+                continue  # Declarative launcher plugins never enter the host lifecycle.
             if not item.get('enabled'):
                 self._record(plugin_id, 'disabled')
                 continue

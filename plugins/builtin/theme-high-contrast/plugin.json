@@ -1,0 +1,15 @@
+{
+  "id": "theme-high-contrast",
+  "name": "高对比度",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "DaFeiYu-Live",
+  "description": "黑色文字、清晰边界与高对比语义色，完整24色令牌。",
+  "type": "theme",
+  "file": "theme.json",
+  "tags": [
+    "数据插件",
+    "主题"
+  ],
+  "license": "MIT"
+}
