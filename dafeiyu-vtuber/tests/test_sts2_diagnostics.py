@@ -381,7 +381,7 @@ class PluginIsolationTests(unittest.TestCase):
                 self.ctx = ctx
         host_api.GameAdapter = Adapter
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             with patch.dict(sys.modules, {'host.game_api': host_api,
                                          'game': ModuleType('game'),
                                          'modinstall': ModuleType('modinstall'),
