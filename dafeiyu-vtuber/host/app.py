@@ -252,7 +252,8 @@ async def run(args):
             try:
                 adapter = plugins.create_game(game_kind, GameContext(
                     plugin=plugins, config=config['game'], session=local_session, base_url=base_url,
-                    hub=hub, scheduler=scheduler, safety=safety, guidance=guidance, life=life))
+                    hub=hub, scheduler=scheduler, safety=safety, guidance=guidance, life=life,
+                    host_root=ROOT.parent, settings_path=runtime_settings.PATH))
             except Exception as exc:
                 log.warning('Game plugin %s create failed (%s)', game_kind, type(exc).__name__)
                 adapter = None

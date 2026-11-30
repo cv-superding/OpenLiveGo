@@ -785,6 +785,45 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   overflow: hidden;
 }
 
+.settings-nav {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 16px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+}
+
+.settings-nav button {
+  height: var(--h-sm);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings-nav button:hover,
+.settings-nav button[aria-current="location"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settingsBody .set-group,
+#settingsEditor { scroll-margin-top: 96px; }
+#settingsBody .set-group:focus-visible,
+#settingsEditor:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
 .set-group + .set-group { margin-top: 14px; }
 
 .set-head { padding: 14px 16px 12px; border-bottom: 1px solid var(--line-soft); }
@@ -842,6 +881,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .field-row { display: flex; align-items: stretch; gap: 8px; width: 100%; min-width: 0; }
 .field-row input { flex: 1 1 0; min-width: 0; }
 .field-row .ghost-btn { flex: none; height: var(--h); border-radius: var(--r-m); }
+.tts-preview-row input[type="text"] { border-radius: var(--r-m); }
 
 .field-help { font-size: 11px; font-style: normal; line-height: 1.55; color: var(--text-3); }
 .field-help[data-tone="ok"] { color: var(--ok); }
@@ -1314,6 +1354,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .obs-summary-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
 .obs-summary-actions .btn { height: var(--h-sm); padding: 0 11px; font-size: 12px; border-radius: var(--r-s); }
+.obs-summary-actions .btn:disabled { background: var(--sunk); border-color: var(--line); color: var(--text-3); opacity: 1; }
 
 .obs-files { margin: 12px 0 4px; }
 
@@ -1590,6 +1631,35 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .plugin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
+.plugin-restart {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-l);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.plugin-restart strong { font-size: 13px; font-weight: 640; }
+.plugin-restart p { margin: 3px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.plugin-feedback { margin: 6px 0 10px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.plugin-feedback[data-tone="ok"] { color: var(--ok); }
+.plugin-feedback[data-tone="bad"] { color: var(--bad); }
+.plugin-feedback[data-tone="idle"] { color: var(--text-3); }
+.plugin-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.plugin-local-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.plugin-local-source .test-tip { flex: 1 1 240px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.plugin-grid > .empty-note button { display: flex; margin: 12px auto 0; }
+.pd-settings { margin-bottom: 14px; font-size: 12px; color: var(--text-3); }
+#pluginSourceHint { overflow-wrap: anywhere; }
+
 .plugin-card {
   position: relative;
   display: flex;
@@ -1657,6 +1727,8 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .plugin-status[data-tone="ok"] { padding: 0 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-weight: 600; }
 .plugin-status[data-tone="warn"] { padding: 0 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+.plugin-status[data-tone="bad"] { padding: 0 8px; border-radius: 999px; background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+.plugin-badges .plugin-status { height: auto; min-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 
 /* 列表里唯一的强调动作：文字上色，hover 才填充，避免一屏五个蓝按钮 */
 .plugin-actions .ghost-btn[data-accent] { color: var(--accent); border-color: var(--accent-line); }
@@ -2036,7 +2108,11 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   .game-hero { flex-wrap: wrap; }
   .game-hero-main { flex: 1 1 100%; }
   .game-hero-actions { justify-content: flex-start; }
-  .plugin-count { display: none; }
+  .plugin-count { flex: 1 1 100%; margin-left: 0; white-space: normal; }
+  .plugin-actions { flex-wrap: wrap; }
+  .plugin-top { grid-template-columns: 30px minmax(0, 1fr); }
+  .plugin-top > .plugin-status { grid-column: 2; justify-self: start; }
+  .plugin-search { min-width: 0; }
 }
 
 @media (max-width: 1080px) {

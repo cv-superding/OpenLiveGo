@@ -11,6 +11,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+from .config import ROOT
+
 
 class SilentTopics:
     """没有游戏插件或游戏插件不提供话题时的空实现。"""
@@ -35,7 +39,8 @@ class SilentTopics:
 
 
 class GameContext:
-    def __init__(self, *, plugin, config, session, base_url, hub, scheduler, safety, guidance, life):
+    def __init__(self, *, plugin, config, session, base_url, hub, scheduler, safety, guidance, life,
+                 host_root=None, settings_path=None):
         self.plugin = plugin
         self.config = config
         self.session = session
@@ -45,6 +50,11 @@ class GameContext:
         self.safety = safety
         self.guidance = guidance
         self.life = life
+        # Launcher assets live one level above dafeiyu-vtuber, independent of
+        # where this installed plugin was copied or the process working directory.
+        self.host_root = Path(host_root) if host_root is not None else ROOT.parent
+        self.settings_path = (Path(settings_path) if settings_path is not None
+                              else self.host_root / 'launcher_settings.json')
 
 
 class GameAdapter:

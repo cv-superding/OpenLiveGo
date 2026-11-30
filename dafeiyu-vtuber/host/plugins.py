@@ -33,6 +33,24 @@ PERSONA_LIMIT = 8000
 HOOK_TIMEOUT = 3.0
 
 
+class _PluginLoadError(ValueError):
+    """Only host-authored, non-sensitive messages may use this exception."""
+
+
+def _error_message(exc, phase):
+    if isinstance(exc, _PluginLoadError):
+        return str(exc)
+    if isinstance(exc, asyncio.TimeoutError):
+        return f'{phase}超时'
+    if isinstance(exc, ImportError):
+        return f'{phase}失败：缺少依赖或导入失败'
+    if isinstance(exc, SyntaxError):
+        return f'{phase}失败：插件代码语法错误'
+    if isinstance(exc, OSError):
+        return f'{phase}失败：文件读取或系统操作失败'
+    return f'{phase}失败：插件执行异常'
+
+
 class PluginContext:
     """插件能摸到的东西。声明了 permissions 的插件进能力门控（沙箱-lite）：
     只暴露门控方法，原始 scheduler/hub 不给，memory/status 按权限放行。
@@ -93,30 +111,71 @@ class PluginManager:
         self.personas = []
         self.games = []
         self.tasks = set()
+        self.diagnostics = {}
+        self.startup_signature = ''
+        self._loaded = False
+        self._games_by_kind = {}
+
+    def snapshot(self):
+        """Startup signature stays fixed; only per-plugin runtime diagnostics change."""
+        return {'signature': self.startup_signature,
+                'items': [dict(self.diagnostics[key]) for key in sorted(self.diagnostics)]}
+
+    def _publish_snapshot(self):
+        if self.hub is not None:
+            self.hub.status['plugins'] = self.snapshot()
+
+    def _record(self, plugin_id, status, error=None):
+        item = {'id': plugin_id, 'status': status}
+        if error:
+            item['error'] = error
+        self.diagnostics[plugin_id] = item
+        self._publish_snapshot()
 
     # ---------- 加载 ----------
 
     def load(self):
-        self.plugins, self.personas, self.games = [], [], []
-        for item in plugin_market.enabled_plugins():
-            manifest = item['manifest']
+        # Installation/enabling changes take effect only in a new host process.
+        if self._loaded:
+            return self
+        self.startup_signature = plugin_market.runtime_signature()
+        self._loaded = True
+        self._publish_snapshot()
+        items = plugin_market.installed_plugins()
+        for item in sorted(items, key=lambda value: (value.get('manifest') or {}).get('id')
+                           or value.get('id') or Path(value['path']).name):
+            manifest = item.get('manifest')
             folder = Path(item['path'])
+            plugin_id = (manifest or {}).get('id') or item.get('id') or folder.name
+            if not item.get('enabled'):
+                self._record(plugin_id, 'disabled')
+                continue
             try:
+                if not isinstance(manifest, dict):
+                    raise _PluginLoadError('插件清单无效或入口文件缺失')
+                compatible = plugin_market.compatibility(manifest)
+                if not compatible.get('compatible'):
+                    raise _PluginLoadError('插件 API 不兼容（支持版本 1）')
                 if manifest['type'] == 'python':
                     self._load_python(folder, manifest)
                 elif manifest['type'] == 'persona':
                     path = (folder / manifest['file']).resolve()
-                    if path.is_file():
-                        text = path.read_text(encoding='utf-8-sig').strip()
-                        if text:
-                            self.personas.append(text[:PERSONA_LIMIT])
+                    if not path.is_relative_to(folder.resolve()) or not path.is_file():
+                        raise _PluginLoadError('人设插件文件不合法')
+                    text = path.read_text(encoding='utf-8-sig').strip()
+                    if not text:
+                        raise _PluginLoadError('人设插件内容为空')
+                    self.personas.append(text[:PERSONA_LIMIT])
                 elif manifest['type'] == 'game':
                     self._load_game(folder, manifest)
+                else:
+                    raise _PluginLoadError('插件类型不受支持')
+                self._record(plugin_id, 'loaded')
             except Exception as exc:  # 单个插件坏掉不能拖垮主播程序
-                log.warning('Plugin %s load failed (%s)', manifest.get('id'), type(exc).__name__)
-        loaded = [p['id'] for p in self.plugins] + [f'persona:{i}' for i, _ in enumerate(self.personas)]
-        if self.games:
-            loaded += [f'game:{g["manifest"].get("game", {}).get("kind", g["id"])}' for g in self.games]
+                error = _error_message(exc, '加载')
+                self._record(plugin_id, 'failed', error)
+                log.warning('Plugin %s: %s', plugin_id, error)
+        loaded = [key for key, value in self.diagnostics.items() if value['status'] == 'loaded']
         if loaded:
             log.info('Plugins loaded: %s', ', '.join(loaded))
         return self
@@ -124,10 +183,10 @@ class PluginManager:
     def _load_python(self, folder: Path, manifest: dict):
         entry = (folder / manifest['entry']).resolve()
         if not entry.is_relative_to(folder.resolve()) or not entry.is_file():
-            raise ValueError('插件入口文件不合法')
+            raise _PluginLoadError('插件入口文件不合法')
         spec = importlib.util.spec_from_file_location(f'host_plugin_{manifest["id"].replace("-", "_")}', entry)
         if spec is None or spec.loader is None:
-            raise ValueError('插件无法加载')
+            raise _PluginLoadError('插件无法加载')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         ctx = PluginContext(self, manifest)
@@ -142,33 +201,40 @@ class PluginManager:
                 candidate = getattr(module, name, None)
                 if callable(candidate):
                     hooks[name] = candidate
-        if hooks:
-            self.plugins.append({'id': manifest['id'], 'hooks': hooks, 'ctx': ctx, 'manifest': manifest})
+        hooks = {name: hook for name, hook in hooks.items() if name in HOOK_NAMES and callable(hook)}
+        if not hooks:
+            raise _PluginLoadError('插件未提供有效钩子')
+        self.plugins.append({'id': manifest['id'], 'hooks': hooks, 'ctx': ctx, 'manifest': manifest})
 
     def _load_game(self, folder: Path, manifest: dict):
+        meta = manifest.get('game') if isinstance(manifest.get('game'), dict) else {}
+        kind = str(meta.get('kind') or manifest['id']).strip()
+        if not kind:
+            raise _PluginLoadError('游戏插件缺少 kind')
+        # Deterministic first-wins policy, checked before executing duplicate code.
+        if kind in self._games_by_kind:
+            raise _PluginLoadError('游戏 kind 重复，已保留先加载的插件')
         entry = (folder / manifest['entry']).resolve()
         if not entry.is_relative_to(folder.resolve()) or not entry.is_file():
-            raise ValueError('游戏插件入口文件不合法')
+            raise _PluginLoadError('游戏插件入口文件不合法')
         spec = importlib.util.spec_from_file_location(
             f'host_game_{manifest["id"].replace("-", "_")}', entry,
             submodule_search_locations=[str(folder.resolve())])
         if spec is None or spec.loader is None:
-            raise ValueError('游戏插件无法加载')
+            raise _PluginLoadError('游戏插件无法加载')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         factory = getattr(module, 'create_game', None)
         if not callable(factory):
-            raise ValueError('游戏插件缺少 create_game(ctx)')
-        meta = manifest.get('game') if isinstance(manifest.get('game'), dict) else {}
-        kind = str(meta.get('kind') or manifest['id']).strip()
-        if not kind:
-            raise ValueError('游戏插件缺少 kind')
-        self.games.append({'id': manifest['id'], 'manifest': manifest, 'factory': factory,
-                           'folder': str(folder), 'kind': kind})
+            raise _PluginLoadError('游戏插件缺少 create_game(ctx)')
+        item = {'id': manifest['id'], 'manifest': manifest, 'factory': factory,
+                'folder': str(folder), 'kind': kind}
+        self.games.append(item)
+        self._games_by_kind[kind] = item
 
     def game_kinds(self) -> dict:
         result = {}
-        for item in self.games:
+        for item in self._games_by_kind.values():
             meta = item['manifest'].get('game') or {}
             kind = item['kind']
             result[kind] = {
@@ -182,11 +248,19 @@ class PluginManager:
         return result
 
     def create_game(self, kind: str, ctx):
-        for item in self.games:
-            if item['kind'] != kind:
-                continue
-            return item['factory'](ctx)
-        return None
+        item = self._games_by_kind.get(kind)
+        if item is None:
+            return None
+        try:
+            adapter = item['factory'](ctx)
+            if adapter is None:
+                raise _PluginLoadError('游戏插件工厂未返回适配器')
+            return adapter
+        except Exception as exc:
+            error = _error_message(exc, '创建游戏适配器')
+            self._record(item['id'], 'failed', error)
+            log.warning('Plugin %s: %s', item['id'], error)
+            return None
 
     def persona_text(self) -> str:
         if not self.personas:
@@ -203,12 +277,15 @@ class PluginManager:
             if not hook:
                 continue
             try:
-                if inspect.iscoroutinefunction(hook):
-                    await asyncio.wait_for(hook(*args, plugin['ctx']), self.timeout)
-                else:
-                    hook(*args, plugin['ctx'])
+                # Synchronous hooks deliberately run on the caller's thread. Their
+                # returned awaitables need the same timeout as native async hooks.
+                result = hook(*args, plugin['ctx'])
+                if inspect.isawaitable(result):
+                    await asyncio.wait_for(result, self.timeout)
             except Exception as exc:
-                log.warning('Plugin %s hook %s failed (%s)', plugin['id'], name, type(exc).__name__)
+                error = _error_message(exc, f'钩子 {name}')
+                self._record(plugin['id'], 'failed', error)
+                log.warning('Plugin %s: %s', plugin['id'], error)
 
     async def on_tick(self, now=None):
         await self._notify('on_tick', now or datetime.now())

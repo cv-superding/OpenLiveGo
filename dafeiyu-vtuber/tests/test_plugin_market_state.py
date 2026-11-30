@@ -181,7 +181,7 @@ class PluginMarketStateTests(unittest.TestCase):
                          {'other-plugin': True})
         self.assertFalse(self.item()['installed'])
 
-    def test_rollback_success_restores_backup_and_persists_enabled_state(self):
+    def test_rollback_success_restores_backup_and_preserves_disabled_state(self):
         self.write_plugin(self.target, '2.0.0')
         self.write_plugin(self.root / '.backup' / 'state-test' / '1.0.0', '1.0.0')
         self.write_state({'state-test': False, 'other-plugin': True})
@@ -190,8 +190,8 @@ class PluginMarketStateTests(unittest.TestCase):
         self.assertEqual(result['version'], '1.0.0')
         self.assertEqual(plugin_market.read_manifest(self.target)['version'], '1.0.0')
         self.assertEqual(json.loads(self.state.read_text(encoding='utf-8')),
-                         {'state-test': True, 'other-plugin': True})
-        self.assertTrue(self.item()['enabled'])
+                         {'state-test': False, 'other-plugin': True})
+        self.assertFalse(self.item()['enabled'])
 
 
 if __name__ == '__main__':

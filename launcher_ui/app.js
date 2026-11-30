@@ -657,7 +657,7 @@ let gamesLoadSeq = 0;
 let gameEnv = null;
 
 function hasInstalledGamePlugin() {
-  return pluginItems.some((item) => item.type === 'game' && item.installed);
+  return pluginItems.some((item) => (item.installedType || item.type) === 'game' && item.installed);
 }
 
 function syncGameNav() {
@@ -764,6 +764,11 @@ function renderGameEnvironment(env) {
   hostAction.textContent = env.hostRunning ? '重启' : '启动';
   hostAction.addEventListener('click', async () => {
     if (!api || toolBusy) return;
+    if (env.hostRunning) {
+      await restartHostAction();
+      await loadGameEnvironment();
+      return;
+    }
     toolBusy = true;
     setToolBusy(true);
     hostAction.disabled = true;
@@ -1523,8 +1528,8 @@ function esc(s) {
 
 /* 语音试听：改完音色立刻听一句，不用等她说话 */
 function ttsPreviewHtml() {
-  return `<div class="field-row ep-wide">
-      <input id="ttsText" type="text" placeholder="试听文本（留空就说一句默认问候）" autocomplete="off">
+  return `<div class="field-row tts-preview-row ep-wide">
+      <input id="ttsText" type="text" aria-label="试听文本" placeholder="试听文本（留空就说一句默认问候）" autocomplete="off">
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
     <p class="ep-test ep-wide" id="ttsResult" hidden></p>
@@ -1823,6 +1828,34 @@ function settingsDirty() {
 function setSettingsEditorVisible(visible) {
   const editor = $('settingsEditor');
   if (editor) editor.hidden = !visible;
+  if (!visible) {
+    const nav = $('settingsNav');
+    if (nav) { nav.replaceChildren(); nav.hidden = true; }
+  }
+}
+
+function renderSettingsNavigation(sections) {
+  const nav = $('settingsNav');
+  if (!nav) return;
+  nav.replaceChildren();
+  for (const [index, section] of sections.entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = section.label;
+    button.setAttribute('aria-controls', section.target);
+    if (index === 0) button.setAttribute('aria-current', 'location');
+    button.addEventListener('click', () => {
+      const target = $(section.target);
+      if (!target || target.closest('[hidden]')) return;
+      nav.querySelectorAll('button').forEach((item) => item.removeAttribute('aria-current'));
+      button.setAttribute('aria-current', 'location');
+      const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+    });
+    nav.appendChild(button);
+  }
+  nav.hidden = sections.length === 0;
 }
 
 async function loadSettings(force = false, saved = false) {
@@ -1938,15 +1971,17 @@ function renderSettingsBody(env, mod) {
   if (saveBtn) { saveBtn.disabled = false; saveBtn.title = ''; }
 
   let html = '';
+  const sections = [];
   for (const g of env.groups || []) {
+    sections.push({ target: `settingsGroup-${g.id}`, label: g.id === 'ai' ? '模型' : g.label });
     // 「主播 AI」整组换成可增删的模型列表；「语音」按引擎分块；其余照字段排
     const inner = g.id === 'ai'
       ? renderEndpointList(env.endpoints)
       : g.id === 'tts'
         ? ttsGroupHtml(g.fields)
         : (g.fields || []).map((f) => fieldHtml(f, 'env')).join('');
-    html += `<div class="set-group">
-      <div class="set-head"><h3>${esc(g.label)}</h3><p>${esc(g.hint || '')}</p></div>
+    html += `<div class="set-group" id="settingsGroup-${esc(g.id)}" tabindex="-1" role="region" aria-labelledby="settingsTitle-${esc(g.id)}">
+      <div class="set-head"><h3 id="settingsTitle-${esc(g.id)}">${esc(g.label)}</h3><p>${esc(g.hint || '')}</p></div>
       <div class="set-fields">${inner}</div>
     </div>`;
   }
@@ -1957,13 +1992,18 @@ function renderSettingsBody(env, mod) {
       { key: 'apiKey', name: 'API Key', kind: 'secret', secret: true, set: mod.endpoint?.apiKeySet, value: mod.endpoint?.apiKeyTail || '' },
       { key: 'model', name: '模型名', kind: 'text', value: mod.model?.model || '' },
     ].map((f) => fieldHtml(f, 'mod')).join('');
-    html += `<div class="set-group">
-      <div class="set-head"><h3>游戏 Mod</h3><p>大模型接口，决定她在游戏里怎么打牌</p></div>
+    sections.push({ target: 'settingsGroup-mod', label: '游戏 Mod' });
+    html += `<div class="set-group" id="settingsGroup-mod" tabindex="-1" role="region" aria-labelledby="settingsTitle-mod">
+      <div class="set-head"><h3 id="settingsTitle-mod">游戏 Mod</h3><p>大模型接口，决定她在游戏里怎么打牌</p></div>
       <div class="set-fields">${mf}</div>
     </div>`;
   }
 
   body.innerHTML = html;
+  if ($('settingsEditor') && !$('settingsEditor').hidden) {
+    sections.push({ target: 'settingsEditor', label: '人格' });
+  }
+  renderSettingsNavigation(sections);
   bindEndpoints();
   bindTtsPreview();
   bindTtsProvider();
@@ -2211,6 +2251,8 @@ function setToolBusy(busy) {
     const button = $(id);
     if (button) button.disabled = busy;
   }
+  syncPluginControls();
+  setObsReadBusy(obsLoading);
 }
 
 // 异步按钮统一加载态：禁用 + 转圈，结束还原，避免连点重复提交。
@@ -2771,8 +2813,13 @@ async function restartHostAction() {
   setProgress(5, '重启主播程序…');
   try {
     const result = await api.restart_host();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
-    if (result.ok) {
+    const ok = result?.ok === true;
+    const message = result?.message || (ok ? '主播程序重启完成' : '主播程序重启失败');
+    appendLog(message, ok ? 'ok' : 'bad');
+    setPluginFeedback(message, ok ? 'ok' : 'bad');
+    if (ok) {
+      pluginRestartRequired = false;
+      await loadPlugins();
       avatarLoaded = false;
       loadAvatarPacks();
       loadNetwork();
@@ -2783,6 +2830,7 @@ async function restartHostAction() {
     }
   } catch (err) {
     appendLog(`重启失败：${err}`, 'bad');
+    setPluginFeedback(`重启失败：${err}`, 'bad');
     hideProgress(0);
   } finally {
     toolBusy = false;
@@ -2874,6 +2922,10 @@ const OBS_PART_LABELS = {
   subtitle: '字幕', avatar: '形象', music: '点歌台',
 };
 let obsBusy = false;
+let obsLoading = false;
+let obsReadReady = false;
+let obsReadAttempted = false;
+let obsReadFinished = null;
 let obsDirty = false;
 let obsLoadSeq = 0;
 let obsEditVersion = 0;
@@ -3207,6 +3259,19 @@ function bindObsPreview() {
   });
 }
 
+function setObsReadBusy(busy) {
+  const disabled = busy || obsBusy || toolBusy || !obsReadAttempted;
+  for (const id of ['btnObsOpen', 'btnObsRefresh']) {
+    const button = $(id);
+    if (button) button.disabled = disabled || (id === 'btnObsOpen' && !obsReadReady);
+  }
+  const summary = document.querySelector('.obs-summary');
+  if (summary) {
+    summary.classList.toggle('is-loading', busy);
+    summary.setAttribute('aria-busy', String(busy));
+  }
+}
+
 function setObsBusy(busy) {
   for (const id of ['btnObsApply', 'btnObsSave', 'btnObsOpen', 'btnObsPreview', 'btnObsRestart', 'btnObsRefresh']) {
     const button = $(id);
@@ -3216,15 +3281,25 @@ function setObsBusy(busy) {
   document.querySelectorAll('#obsCustom input, #obsCustom select').forEach((input) => { input.disabled = busy; });
   const preview = $('obsPreview');
   if (preview) preview.classList.toggle('is-busy', busy);
+  setObsReadBusy(obsLoading);
 }
 
-async function loadObs(force = false) {
+async function loadObs(force = false, waitForRead = false) {
   if (!api) return;
+  if (obsLoading) {
+    if (!waitForRead) return;
+    await obsReadFinished;
+    return loadObs(force, waitForRead);
+  }
   if (!force && obsDirty) return;   // 保留还没保存的布局修改
   if (force && obsDirty && !window.confirm('布局有未保存的修改，重新检测会丢弃这些修改，继续？')) return;
   const version = obsEditVersion;
   const signature = JSON.stringify(readObsForm());
   const seq = ++obsLoadSeq;
+  obsLoading = true;
+  let finishRead;
+  obsReadFinished = new Promise((resolve) => { finishRead = resolve; });
+  setObsReadBusy(true);
   try {
     const data = await api.get_obs_config();
     // OBS 探测可能要几秒；等待期间用户已经选预设/拖布局时，不能拿旧值盖掉。
@@ -3243,6 +3318,7 @@ async function loadObs(force = false) {
       }
       return;
     }
+    obsReadReady = true;
     const running = Boolean(data.obsRunning);
     $('obsState').textContent = running ? '运行中（生成前请先退出）' : '未运行';
     $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
@@ -3277,6 +3353,13 @@ async function loadObs(force = false) {
     $('obsSummaryState').textContent = '读取 OBS 配置失败';
     $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
     $('obsSummaryDot').dataset.tone = 'warn';
+  } finally {
+    // 保存布局可以让读取结果过期，释放读取锁后才允许操作补读。
+    obsLoading = false;
+    obsReadAttempted = true;
+    obsReadFinished = null;
+    setObsReadBusy(false);
+    finishRead();
   }
 }
 
@@ -3335,7 +3418,7 @@ async function saveObs(generate = false, openAfter = false) {
       showObsPending();
       if (!generate) {
         obsDirty = false;
-        await loadObs();
+        await loadObs(false, true);
         $('obsHint').textContent = saved.hostRunning
           ? '只保存了布局，OBS 场景尚未更新；先退出 OBS，点「应用并生成场景」，再重启主播程序。'
           : '只保存了布局，OBS 场景尚未更新；先退出 OBS，点「应用并生成场景」，再启动主播程序。';
@@ -3349,7 +3432,7 @@ async function saveObs(generate = false, openAfter = false) {
       setProgress(100, 'OBS 场景已生成');
       hideProgress(1400);
       obsDirty = false;
-      await loadObs();
+      await loadObs(false, true);
     }
     if (openAfter) {
       button.textContent = '正在打开 OBS…';
@@ -3376,6 +3459,7 @@ async function saveObs(generate = false, openAfter = false) {
 }
 
 async function openObsFromPage() {
+  if (obsLoading || !obsReadReady) return { ok: false };
   return saveObs(true, true);
 }
 
@@ -3402,12 +3486,95 @@ let pluginRemote = '';
 let pluginBusy = false;
 let pluginDetailId = '';
 let pluginLoadSeq = 0;
+let pluginListLoaded = false;
+let pluginListLoading = false;
+let pluginListError = '';
+let pluginLocal = '';
+let pluginSourceKind = '';
+let pluginRestartRequired = false;
+let pluginFeedback = { text: '', tone: '', id: '' };
+let pluginReturnTarget = null;
+const PLUGIN_ACTION_LABELS = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖' };
+
+function pluginRuntime(item) {
+  if (!item.installed) return ['未安装', ''];
+  const runtime = { loaded: ['已加载', 'ok'], failed: ['加载失败', 'bad'], disabled: ['未加载（已停用）', ''],
+    pending: ['待重启生效', 'warn'], stopped: ['主播程序未运行', ''], unknown: ['加载状态未知', ''] };
+  return runtime[item.runtimeStatus] || runtime.unknown;
+}
+
+function pluginActionBlocked(item, action) {
+  if (action === 'detail') return false;
+  if (pluginBusy || toolBusy) return true;
+  if (['install', 'update'].includes(action)) return item.compatible === false;
+  if (action === 'enable') return item.installedCompatible === false;
+  return false;
+}
+
+function pluginFocusKey(node) {
+  const card = node?.closest('.plugin-card');
+  return card ? { id: card.dataset.pluginId, action: node.dataset.pluginAction || '' } : null;
+}
+
+function restorePluginFocus(key) {
+  if (!key) return;
+  const card = [...$('pluginGrid').querySelectorAll('.plugin-card')].find(node => node.dataset.pluginId === key.id);
+  const action = card && [...card.querySelectorAll('[data-plugin-action]')].find(node => node.dataset.pluginAction === key.action && !node.disabled);
+  (action || card || $('btnPluginRefresh')).focus({ preventScroll: true });
+}
+
+function setPluginFeedback(text, tone = '', id = '') {
+  pluginFeedback = { text, tone, id };
+  for (const slot of [$('pluginHint'), $('pdStatus')]) {
+    if (!slot) continue;
+    slot.textContent = text;
+    slot.dataset.tone = tone;
+  }
+}
+
+function syncPluginControls() {
+  const busy = pluginBusy || toolBusy;
+  for (const id of ['btnLoadPluginSource', 'btnClearPluginSource', 'btnChoosePluginSource',
+    'btnPluginRestart', 'btnPluginRestartNow', 'btnPluginRefresh', 'btnObsRestart']) {
+    const node = $(id); if (node) node.disabled = busy;
+  }
+  if ($('btnRefreshLocalPluginSource')) $('btnRefreshLocalPluginSource').disabled = busy || !pluginLocal;
+  for (const button of document.querySelectorAll('[data-plugin-action]')) {
+    const item = pluginItems.find(entry => entry.id === button.dataset.pluginId) || {};
+    button.disabled = pluginActionBlocked(item, button.dataset.pluginAction);
+  }
+  $('pluginDetail')?.setAttribute('aria-busy', String(busy));
+  if ($('pluginRestartNotice')) $('pluginRestartNotice').hidden = !pluginRestartRequired;
+}
+
+function beginPluginOperation(text, id = '') {
+  pluginBusy = true;
+  toolBusy = true;
+  pluginLoadSeq += 1;
+  pluginListLoading = false;
+  setPluginFeedback(text, 'idle', id);
+  setToolBusy(true);
+  renderPlugins();
+}
+
+function endPluginOperation() {
+  pluginBusy = false;
+  toolBusy = false;
+  setToolBusy(false);
+  renderPlugins();
+  if (pluginDetailId) {
+    const fresh = pluginItems.find(entry => entry.id === pluginDetailId);
+    if (fresh) openPluginDetail(fresh);
+    else closePluginDetail();
+  }
+}
 
 function pluginTypeName(type) {
   return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type === 'game' ? '游戏' : type;
 }
 
 function pluginSourceName(item) {
+  if (item.source === 'local') return '本地市场';
   if (item.builtin) return '内置';
   if (item.source === 'remote') return '社区源';
   return '已安装';
@@ -3514,6 +3681,10 @@ function openPluginDetail(item) {
   pluginDetailId = item.id;
   const modal = $('pluginDetail');
   if (!modal) return;
+  const opening = modal.hidden;
+  if (opening) pluginReturnTarget = pluginFocusKey(document.activeElement);
+  $('pdStatus').textContent = pluginFeedback.text;
+  $('pdStatus').dataset.tone = pluginFeedback.tone;
   $('pdIcon').textContent = pluginIcon(item);
   $('pdName').textContent = item.name || item.id;
   $('pdMeta').textContent = [item.author || '未知作者', pluginTypeName(item.type),
@@ -3523,6 +3694,26 @@ function openPluginDetail(item) {
   facts.replaceChildren();
   pluginFact(facts, '版本', `v${item.version || '0.0.0'}`);
   pluginFact(facts, '安装版本', item.installed ? (item.installedVersion ? `v${item.installedVersion}` : '已安装') : '未安装');
+  pluginFact(facts, '插件 ID', item.id);
+  pluginFact(facts, '配置', item.installed ? (item.enabled ? '已启用（不代表已加载）' : '已停用') : '未安装');
+  pluginFact(facts, '运行状态', pluginRuntime(item)[0]);
+  pluginFact(facts, '运行错误', item.runtimeError);
+  pluginFact(facts, '市场版本兼容性', item.compatible === false ? (item.compatibilityReason || `apiVersion ${item.apiVersion || '未知'} 不兼容`) : '未发现兼容性限制');
+  if (item.installed) {
+    pluginFact(facts, '安装版本兼容性', item.installedCompatible === false ? (item.installedCompatibilityReason || `apiVersion ${item.installedApiVersion || '未知'} 不兼容`) : '未发现兼容性限制');
+    pluginFact(facts, '安装类型', pluginTypeName(item.installedType || item.type));
+    pluginFact(facts, '安装适配器', item.installedGame?.kind);
+  }
+  const settings = $('pdSettings');
+  settings.replaceChildren();
+  if (item.installed && (item.installedType || item.type) === 'game') {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'ghost-btn'; button.textContent = '前往游戏设置';
+    button.addEventListener('click', () => { closePluginDetail(); switchTab('games'); });
+    settings.appendChild(button);
+  } else {
+    settings.textContent = item.type === 'game' ? '安装后可在游戏页配置适配器与运行环境。' : '此类插件没有独立设置页；使用说明见下方 README。';
+  }
   pluginFact(facts, '类型', pluginTypeName(item.type));
   pluginFact(facts, '来源', pluginSourceName(item));
   pluginFact(facts, '作者', item.author || '未知作者');
@@ -3571,7 +3762,9 @@ function openPluginDetail(item) {
     button.className = primary ? 'btn btn-primary' : 'ghost-btn';
     if (action === 'uninstall') button.dataset.danger = '1';
     button.textContent = label;
-    button.disabled = pluginBusy;
+    button.dataset.pluginId = item.id;
+    button.dataset.pluginAction = action;
+    button.disabled = pluginActionBlocked(item, action);
     button.addEventListener('click', () => {
       if (action === 'detail') openPluginDetail(item);
       else runPluginAction(item, action);
@@ -3586,45 +3779,71 @@ function openPluginDetail(item) {
     if ((item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
-  openModal(modal, $('pdClose'));
+  syncPluginControls();
+  openModal(modal, opening ? $('pdClose') : null);
 }
 
 function closePluginDetail() {
   pluginDetailId = '';
   const modal = $('pluginDetail');
   if (modal) closeModal(modal);
+  if (pluginReturnTarget) restorePluginFocus(pluginReturnTarget);
+  pluginReturnTarget = null;
 }
 
 function renderPlugins() {
   const grid = $('pluginGrid');
   if (!grid) return;
+  const focus = $('pluginDetail').hidden ? pluginFocusKey(document.activeElement) : null;
   grid.replaceChildren();
+  grid.setAttribute('aria-busy', String(pluginListLoading || pluginBusy));
+  const listStatus = $('pluginListStatus');
+  listStatus.textContent = pluginListError
+    ? `读取失败：${pluginListError}${pluginListLoaded ? '；保留上次列表，状态可能过时。' : '；尚未读到可信列表，请刷新重试。'}`
+    : pluginListLoading ? '正在读取插件列表…' : pluginListLoaded ? '插件列表已读取' : '插件列表尚未读取';
+  listStatus.dataset.tone = pluginListError ? 'bad' : 'idle';
+  syncPluginControls();
   const search = ($('pluginSearch').value || '').trim().toLowerCase();
   const type = $('pluginType').value;
   const installedOnly = Boolean($('pluginInstalledOnly') && $('pluginInstalledOnly').checked);
   const items = pluginItems.filter((item) => {
     if (installedOnly && !item.installed) return false;
-    if (type && item.type !== type) return false;
+    if ($('pluginUpdatesOnly').checked && !(item.installed && item.updateAvailable)) return false;
+    if (type && item.type !== type && item.installedType !== type) return false;
     if (!search) return true;
-    const haystack = [item.name, item.description, item.author, ...(item.tags || [])].join(' ').toLowerCase();
+    const haystack = [item.id, item.name, item.description, item.author, item.game?.kind, item.installedGame?.kind, ...(item.tags || [])].join(' ').toLowerCase();
     return haystack.includes(search);
   });
   const count = $('pluginCount');
   if (count) {
     const installed = items.filter((item) => item.installed).length;
-    count.textContent = items.length ? `${items.length} 个插件 · ${installed} 个已安装` : '';
+    count.textContent = `${items.length} / ${pluginItems.length} 个插件 · ${installed} 个已安装${pluginListError ? '（上次列表）' : ''}`;
   }
   if (!items.length) {
-    grid.appendChild(Object.assign(document.createElement('p'), {
-      className: 'empty-note',
-      textContent: pluginItems.length ? '没有匹配的插件；换个关键词或类型试试' : '当前插件源里还没有插件',
-    }));
+    const empty = document.createElement('div');
+    empty.className = 'empty-note';
+    empty.textContent = !pluginListLoaded ? (pluginListLoading ? '正在读取…' : '尚未读到插件列表，请刷新重试')
+      : pluginItems.length ? '没有匹配的插件' : '当前插件源里还没有插件';
+    if (search || type || installedOnly || $('pluginUpdatesOnly').checked) {
+      const reset = document.createElement('button');
+      reset.type = 'button'; reset.className = 'ghost-btn'; reset.dataset.pluginReset = '1'; reset.textContent = '清除搜索与筛选';
+      reset.addEventListener('click', () => {
+        $('pluginSearch').value = ''; $('pluginType').value = '';
+        $('pluginInstalledOnly').checked = false; $('pluginUpdatesOnly').checked = false;
+        renderPlugins(); $('pluginSearch').focus();
+      });
+      empty.appendChild(reset);
+    }
+    grid.appendChild(empty);
+    if (focus) restorePluginFocus(focus);
     return;
   }
   for (const item of items) {
     const card = document.createElement('article');
     card.className = `plugin-card is-clickable${item.installed ? ' is-installed' : ''}${item.enabled ? ' is-enabled' : ''}`;
     card.tabIndex = 0;
+    card.dataset.pluginId = item.id;
+    card.setAttribute('aria-label', `${item.name || item.id}，查看插件详情`);
     card.addEventListener('click', (event) => { if (!event.target.closest('button, a')) openPluginDetail(item); });
     card.addEventListener('keydown', (event) => {
       if (event.target.closest('button, a')) return;
@@ -3656,17 +3875,31 @@ function renderPlugins() {
 
     const status = document.createElement('span');
     status.className = 'plugin-status';
-    if (!item.installed) {
-      status.textContent = '未安装';
-    } else if (item.enabled) {
-      status.textContent = item.updateAvailable ? `可更新 v${item.version}` : '已启用';
-      status.dataset.tone = item.updateAvailable ? 'warn' : 'ok';
-    } else {
-      status.textContent = '已停用';
-    }
-
+    const [runtimeLabel, runtimeTone] = pluginRuntime(item);
+    status.textContent = runtimeLabel;
+    status.dataset.tone = runtimeTone;
     top.append(icon, title, status);
     card.appendChild(top);
+    const badges = document.createElement('div'); badges.className = 'plugin-badges';
+    if (item.installed) badges.appendChild(Object.assign(document.createElement('span'), {
+      textContent: `${item.enabled ? '配置已启用' : '已停用'} · 安装 v${item.installedVersion || '未知'}`,
+    }));
+    if (item.installed && item.updateAvailable) {
+      const badge = document.createElement('span'); badge.className = 'plugin-status'; badge.dataset.tone = 'warn';
+      badge.textContent = `可更新 v${item.version || '未知'}`; badges.appendChild(badge);
+    }
+    if (item.compatible === false || (item.installed && item.installedCompatible === false)) {
+      const warning = document.createElement('span'); warning.className = 'plugin-status'; warning.dataset.tone = 'bad';
+      warning.textContent = item.compatible === false ? (item.compatibilityReason || '市场版本 apiVersion 不兼容')
+        : (item.installedCompatibilityReason || '安装版本 apiVersion 不兼容');
+      badges.appendChild(warning);
+    }
+    card.appendChild(badges);
+    if (pluginFeedback.id === item.id && pluginFeedback.text) {
+      const result = document.createElement('p'); result.className = 'plugin-feedback'; result.dataset.tone = pluginFeedback.tone;
+      result.textContent = pluginFeedback.text; result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite');
+      card.appendChild(result);
+    }
 
     const desc = document.createElement('p');
     desc.className = 'plugin-desc';
@@ -3704,7 +3937,9 @@ function renderPlugins() {
       button.className = kind === 'quiet' ? 'link-btn' : 'ghost-btn';
       if (kind === 'primary') button.dataset.accent = '1';
       button.textContent = label;
-      button.disabled = pluginBusy;
+      button.dataset.pluginId = item.id;
+      button.dataset.pluginAction = action;
+      button.disabled = pluginActionBlocked(item, action);
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         if (action === 'detail') openPluginDetail(item);
@@ -3723,38 +3958,49 @@ function renderPlugins() {
     card.appendChild(actions);
     grid.appendChild(card);
   }
+  syncPluginControls();
+  if (focus) restorePluginFocus(focus);
 }
 
 async function loadPlugins() {
   if (!api) return;
-  const grid = $('pluginGrid');
-  const count = $('pluginCount');
   const seq = ++pluginLoadSeq;
   const sourceBefore = $('pluginSource').value;
   const sourceClean = sourceBefore === pluginRemote;
+  pluginListLoading = true;
+  renderPlugins();
   try {
     const data = await api.list_plugins();
     if (seq !== pluginLoadSeq) return;
-    if (!data || !data.ok) {
-      if (grid) grid.innerHTML = '<p class="empty-note">读不到插件列表</p>';
-      if (count) count.textContent = '';
+    if (!data || data.ok !== true || !Array.isArray(data.items)) {
+      pluginListError = data?.message || '读不到插件列表或响应无效';
       return;
     }
-    pluginItems = data.items || [];
+    pluginItems = data.items;
+    pluginListLoaded = true;
+    pluginListError = '';
     pluginRemote = data.remoteSource || '';
+    pluginLocal = data.localSource || '';
+    pluginSourceKind = data.sourceKind || (pluginLocal ? 'local' : pluginRemote ? 'remote' : 'builtin');
+    if (typeof data.hostRunning === 'boolean') state.hostAlive = data.hostRunning;
+    if (data.restartRequired || pluginItems.some(item => item.runtimeStatus === 'pending')) pluginRestartRequired = true;
     const sourceInput = $('pluginSource');
     if (sourceInput && sourceClean && sourceInput.value === sourceBefore) sourceInput.value = pluginRemote;
     const hint = $('pluginSourceHint');
-    if (hint) hint.textContent = pluginRemote
-      ? `当前：远程插件源 ${pluginRemote}`
-      : '当前：内置插件源。远程源只加载清单，安装前会再次确认。';
-    renderPlugins();
+    if (hint) hint.textContent = pluginSourceKind === 'local' ? `当前：本地市场 ${pluginLocal}`
+      : pluginSourceKind === 'remote' ? `当前：远程插件源 ${pluginRemote}` : '当前：内置插件源';
     syncGameNav();
+    if (pluginDetailId) {
+      const fresh = pluginItems.find(entry => entry.id === pluginDetailId);
+      if (fresh) openPluginDetail(fresh);
+    }
+    return data;
   } catch (err) {
     if (seq !== pluginLoadSeq) return;
-    if (grid) grid.innerHTML = '<p class="empty-note">读取插件列表失败</p>';
-    if (count) count.textContent = '';
+    pluginListError = String(err);
     appendLog(`读取插件列表失败：${err}`, 'bad');
+  } finally {
+    if (seq === pluginLoadSeq) { pluginListLoading = false; renderPlugins(); }
   }
 }
 
@@ -3769,7 +4015,7 @@ async function syncGameAdapters() {
 }
 
 async function runPluginAction(item, action) {
-  if (!api || pluginBusy) return;
+  if (!api || !item || pluginActionBlocked(item, action)) return;
   if (action === 'install' || action === 'update') {
     if (!item.builtin) {
       const source = item.download || '远程地址';
@@ -3779,10 +4025,8 @@ async function runPluginAction(item, action) {
   if (action === 'uninstall' && !window.confirm(`卸载「${item.name}」？`)) return;
   if (action === 'rollback' && !window.confirm(`把「${item.name}」回滚到上一个备份版本？`)) return;
 
-  pluginBusy = true;
-  pluginLoadSeq += 1;
-  renderPlugins();
-  const labels = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖' };
+  const label = PLUGIN_ACTION_LABELS[action] || '操作';
+  beginPluginOperation(`${item.name || item.id}：正在${label}…`, item.id);
   try {
     let result;
     if (action === 'install') result = await api.install_plugin(item.id);
@@ -3791,68 +4035,66 @@ async function runPluginAction(item, action) {
     else if (action === 'deps') result = await api.setup_plugin_environment(item.id);
     else if (action === 'uninstall') result = await api.uninstall_plugin(item.id);
     else result = await api.set_plugin_enabled(item.id, action === 'enable');
-    const hint = $('pluginHint');
-    if (hint) hint.textContent = (result && result.message) || `${labels[action]}完成`;
-    appendLog((result && result.message) || `${item.name}：${labels[action]}完成`, result && result.ok ? 'ok' : 'bad');
+    const ok = result?.ok === true;
+    const text = result?.message || `${item.name || item.id}：${label}${ok ? '完成' : '失败'}`;
+    setPluginFeedback(text, ok ? 'ok' : 'bad', item.id);
+    appendLog(text, ok ? 'ok' : 'bad');
+    if (ok && (result.restartRequired === true || (result.restartRequired === undefined && state.hostAlive && action !== 'deps'))) {
+      pluginRestartRequired = true;
+    }
   } catch (err) {
+    setPluginFeedback(`插件${label}失败：${err}`, 'bad', item.id);
     appendLog(`插件操作失败：${err}`, 'bad');
   } finally {
     try {
       await loadPlugins();
       await syncGameAdapters();
     } finally {
-      pluginBusy = false;
-      renderPlugins();
-      if (pluginDetailId) {
-        const fresh = pluginItems.find((entry) => entry.id === pluginDetailId);
-        if (fresh) openPluginDetail(fresh);
-        else closePluginDetail();
-      }
+      endPluginOperation();
     }
+  }
+}
+
+async function runPluginSourceOperation(label, operation) {
+  if (!api || pluginBusy || toolBusy) return;
+  const previous = { ...pluginFeedback, text: $('pluginHint').textContent };
+  beginPluginOperation(`正在${label}…`);
+  try {
+    const result = await operation();
+    if (result?.cancelled) {
+      setPluginFeedback(previous.text, previous.tone, previous.id);
+      return;
+    }
+    const ok = result?.ok === true;
+    const text = result?.message || `${label}${ok ? '完成' : '失败'}`;
+    setPluginFeedback(text, ok ? 'ok' : 'bad');
+    appendLog(text, ok ? 'ok' : 'bad');
+    if (ok) await loadPlugins();
+  } catch (err) {
+    setPluginFeedback(`${label}失败：${err}`, 'bad');
+    appendLog(`${label}失败：${err}`, 'bad');
+  } finally {
+    endPluginOperation();
   }
 }
 
 async function loadPluginSource() {
-  if (!api || pluginBusy) return;
   const url = ($('pluginSource').value || '').trim();
-  if (!url) {
-    $('pluginHint').textContent = '先填插件源地址';
-    return;
-  }
-  pluginBusy = true;
-  pluginLoadSeq += 1;
-  renderPlugins();
-  try {
-    const result = await api.refresh_plugin_catalog(url);
-    $('pluginHint').textContent = (result && result.message) || '插件源已加载';
-    appendLog((result && result.message) || '插件源已加载', result && result.ok ? 'ok' : 'bad');
-  } catch (err) {
-    $('pluginHint').textContent = `加载插件源失败：${err}`;
-  } finally {
-    try {
-      await loadPlugins();
-    } finally {
-      pluginBusy = false;
-      renderPlugins();
-    }
-  }
+  if (!url) { setPluginFeedback('先填插件源地址', 'bad'); return; }
+  await runPluginSourceOperation('加载远程插件源', () => api.refresh_plugin_catalog(url));
 }
 
 async function clearPluginSource() {
-  if (!api || pluginBusy) return;
-  pluginBusy = true;
-  pluginLoadSeq += 1;
-  try {
-    const result = await api.clear_plugin_source();
-    appendLog((result && result.message) || '已清除远程插件源', result && result.ok ? 'ok' : 'bad');
-  } finally {
-    try {
-      await loadPlugins();
-    } finally {
-      pluginBusy = false;
-      renderPlugins();
-    }
-  }
+  await runPluginSourceOperation('恢复内置插件源', () => api.clear_plugin_source());
+}
+
+async function choosePluginSource() {
+  await runPluginSourceOperation('选择本地市场', () => api.choose_plugin_source());
+}
+
+async function refreshLocalPluginSource() {
+  if (!pluginLocal) { setPluginFeedback('先选择本地市场目录', 'bad'); return; }
+  await runPluginSourceOperation('重新读取本地源', () => api.refresh_local_plugin_source());
 }
 
 async function openPluginDir() {
@@ -3890,7 +4132,9 @@ function bind() {
   $('btnObsOpen').addEventListener('click', openObsFromPage);
   $('btnObsPreview').addEventListener('click', previewObs);
   $('btnObsRestart').addEventListener('click', restartHostAction);
-  $('btnObsRefresh').addEventListener('click', (e) => withBusy(e.currentTarget, () => loadObs(true)));
+  $('btnObsRefresh').addEventListener('click', () => {
+    if (!obsBusy && !toolBusy) return loadObs(true);
+  });
   $('btnGameEnv').addEventListener('click', setupGameEnvironment);
   $('btnGameMarket').addEventListener('click', () => switchTab('plugins'));
   $('btnGamePluginDetail').addEventListener('click', openActiveGamePluginDetail);
@@ -3908,7 +4152,11 @@ function bind() {
   });
   $('btnLoadPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, loadPluginSource));
   $('btnClearPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, clearPluginSource));
-  $('btnPluginRefresh').addEventListener('click', (e) => withBusy(e.currentTarget, loadPlugins));
+  $('btnPluginRefresh').addEventListener('click', () => { if (!toolBusy && !pluginBusy) loadPlugins(); });
+  $('btnChoosePluginSource').addEventListener('click', choosePluginSource);
+  $('btnRefreshLocalPluginSource').addEventListener('click', refreshLocalPluginSource);
+  $('btnPluginRestartNow').addEventListener('click', restartHostAction);
+  $('pluginUpdatesOnly').addEventListener('change', renderPlugins);
   $('btnPluginOpenDir').addEventListener('click', openPluginDir);
   $('btnPluginRestart').addEventListener('click', restartHostAction);
   $('pluginSearch').addEventListener('input', renderPlugins);

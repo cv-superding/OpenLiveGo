@@ -507,8 +507,8 @@
             </div>
           </div>
           <div class="obs-summary-actions">
-            <button class="btn btn-ghost" id="btnObsOpen" type="button" title="场景未就绪时，先保存布局并生成场景，成功后再打开 OBS">打开 OBS</button>
-            <button class="btn btn-ghost" id="btnObsRefresh" type="button">重新检测</button>
+            <button class="btn btn-ghost" id="btnObsOpen" type="button" disabled title="场景未就绪时，先保存布局并生成场景，成功后再打开 OBS">打开 OBS</button>
+            <button class="btn btn-ghost" id="btnObsRefresh" type="button" disabled>重新检测</button>
           </div>
         </div>
 
@@ -692,6 +692,11 @@
           <p>安装、启停和管理直播功能；点卡片查看详情与来源。插件以本机权限运行，只装可信来源。</p>
         </header>
 
+        <div class="plugin-restart" id="pluginRestartNotice" hidden>
+          <div><strong>插件变更待重启</strong><p>已保存的配置与当前运行状态可能不同；重启成功后生效。</p></div>
+          <button class="btn btn-primary" id="btnPluginRestartNow" type="button">立即重启主播程序</button>
+        </div>
+        <p class="test-tip plugin-feedback" id="pluginListStatus" role="status" aria-live="polite" aria-atomic="true">正在读取插件列表…</p>
         <div class="plugin-toolbar">
           <label class="plugin-search">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -706,6 +711,7 @@
             <option value="game">游戏</option>
           </select>
           <label class="plugin-only-installed"><input id="pluginInstalledOnly" type="checkbox"> 只看已安装</label>
+          <label class="plugin-only-installed"><input id="pluginUpdatesOnly" type="checkbox"> 只看可更新</label>
           <button class="btn btn-ghost" id="btnPluginRefresh" type="button">刷新列表</button>
           <span class="plugin-count" id="pluginCount"></span>
         </div>
@@ -713,7 +719,12 @@
         <div class="plugin-grid" id="pluginGrid">
           <p class="empty-note">正在读取插件列表…</p>
         </div>
-        <p class="test-tip" id="pluginHint">插件安装/启停后需要重启主播程序才会生效。</p>
+        <p class="test-tip plugin-feedback" id="pluginHint" role="status" aria-live="polite" aria-atomic="true">插件配置与实际加载状态分别显示；安装/启停后按提示重启。</p>
+        <div class="plugin-local-source">
+          <button class="btn btn-ghost" id="btnChoosePluginSource" type="button">选择本地市场</button>
+          <button class="btn btn-ghost" id="btnRefreshLocalPluginSource" type="button" disabled>重新读取本地源</button>
+          <p class="test-tip" id="pluginSourceHint">当前来源待确认</p>
+        </div>
 
         <details class="plugin-advanced">
           <summary>高级：远程插件源与本地目录</summary>
@@ -725,7 +736,7 @@
                 <button class="btn btn-ghost" id="btnClearPluginSource" type="button">恢复内置源</button>
               </div>
             </label>
-            <p class="test-tip" id="pluginSourceHint">当前：内置插件源。远程源只加载清单，安装前会再次确认。</p>
+            <p class="test-tip">远程源只加载清单；本地市场选择目录后，修改目录内容可点「重新读取本地源」。</p>
           </div>
           <div class="plugin-advanced-actions">
             <button class="ghost-btn" id="btnPluginOpenDir" type="button">打开插件目录</button>
@@ -740,12 +751,14 @@
           <p>模型、语音、直播间与人格设定</p>
         </header>
 
+        <nav class="settings-nav" id="settingsNav" aria-label="设置分区" hidden></nav>
+
         <div id="settingsBody">
           <p class="empty-note" id="settingsHint">正在读取配置…</p>
         </div>
 
-        <div id="settingsEditor" hidden>
-          <h2 class="block-title">人格设定</h2>
+        <div id="settingsEditor" tabindex="-1" role="region" aria-labelledby="settingsTitle-persona" hidden>
+          <h2 class="block-title" id="settingsTitle-persona">人格设定</h2>
           <div class="set-group">
             <div class="set-head">
               <h3>角色卡 · 系统提示词</h3>
@@ -784,7 +797,9 @@
       </header>
       <div class="pd-body">
         <p class="pd-desc" id="pdDesc"></p>
+        <p class="test-tip plugin-feedback" id="pdStatus" role="status" aria-live="polite" aria-atomic="true"></p>
         <div class="pd-facts" id="pdFacts"></div>
+        <div class="pd-settings" id="pdSettings"></div>
         <div class="pd-links" id="pdLinks"></div>
         <div class="pd-readme" id="pdReadme"></div>
       </div>

@@ -289,7 +289,7 @@ tests.persona_save_resets_dirty_baseline = async h => {
   assert.equal(h.confirmations.length, 0, 'a saved persona is not an unsaved draft');
 };
 function obsFlow(h, options = {}) {
-  h.bind(); h.run("selectObsPreset('portrait'); obsDirty = false;");
+  h.bind(); h.run("selectObsPreset('portrait'); obsDirty = false; obsReadReady = true; obsReadAttempted = true; setObsReadBusy(false);");
   const calls = [];
   h.api.get_obs_config = async () => ({ok:true, obs:h.run('readObsForm()'),
     sceneExists:true, profileExists:true, sceneReady:false, obsRunning:false, ...options});
@@ -412,6 +412,217 @@ tests.obs_guide_remains_pending_with_local_draft = async h => {
   obsFlow(h); h.run('markObsCustom(); renderGuide({items:{obs:{ok:true},obsScene:{ok:true}}});');
   assert.equal(h.run('state.obsSceneOk'), false);
 };
+const samplePlugin = {id:'game-test', name:'Test adapter', type:'game', game:{kind:'sdv'}, installed:true, enabled:false, version:'2', installedVersion:'1', updateAvailable:true, builtin:true};
+tests.plugins_failed_refresh_survives_search = async h => {
+  h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
+  h.api.list_plugins = async () => ({ok:false, message:'catalog offline'}); await h.run('loadPlugins()');
+  h.$('pluginSearch').value = 'missing'; h.run('renderPlugins()');
+  assert.match(h.$('pluginListStatus').textContent, /catalog offline/);
+  h.$('pluginSearch').value = ''; h.run('renderPlugins()'); assert.match(h.$('pluginGrid').textContent, /Test adapter/);
+};
+tests.plugins_initial_failure_is_not_empty_catalog = async h => {
+  h.api.list_plugins = async () => null; await h.run('loadPlugins()'); h.run('renderPlugins()');
+  assert.match(h.$('pluginListStatus').textContent, /失败|读不到/);
+  assert.doesNotMatch(h.$('pluginGrid').textContent, /当前插件源里还没有插件/);
+};
+tests.plugins_search_id_kind_updates_and_reset = async h => {
+  h.bind(); h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
+  for (const query of ['game-test', 'sdv']) { h.$('pluginSearch').value = query; h.run('renderPlugins()'); assert.match(h.$('pluginGrid').textContent, /Test adapter/); }
+  assert.match(h.$('pluginGrid').textContent, /可更新/); assert.match(h.$('pluginGrid').textContent, /已停用/);
+  h.$('pluginUpdatesOnly').checked = true; h.$('pluginSearch').value = 'missing'; h.run('renderPlugins()');
+  await h.$('pluginGrid').querySelector('[data-plugin-reset]').emit('click');
+  assert.equal(h.$('pluginSearch').value, ''); assert.equal(h.$('pluginUpdatesOnly').checked, false);
+  assert.match(h.$('pluginCount').textContent, /1/);
+};
+tests.plugin_failure_without_message_never_reports_complete = async h => {
+  h.api.set_plugin_enabled = async () => ({ok:false}); await h.run("runPluginAction({id:'p',name:'P'}, 'enable')");
+  assert.match(h.$('pluginHint').textContent, /失败/); assert.equal(h.$('pluginHint').dataset.tone, 'bad');
+  assert.ok(!h.logs.some(x => /完成/.test(x.text)));
+};
+tests.plugin_action_locks_detail_and_host_until_cleanup = async h => {
+  h.ctx.item = samplePlugin; h.run('pluginItems=[item]; renderPlugins(); openPluginDetail(item);');
+  const d = deferred(); h.api.set_plugin_enabled = () => d.promise; let restarts = 0; h.api.restart_host = async () => { restarts++; return {ok:true}; };
+  const p = h.run("runPluginAction(item, 'enable')"); await tick();
+  assert.ok(h.$('pdActions').querySelectorAll('[data-plugin-action]').every(x => x.disabled));
+  assert.equal(h.$('pluginDetail').getAttribute('aria-busy'), 'true'); assert.match(h.$('pdStatus').textContent, /启用/);
+  await h.run('restartHostAction()'); assert.equal(restarts, 0); assert.equal(h.run('toolBusy'), true);
+  d.resolve({ok:false}); await p; assert.equal(h.run('toolBusy || pluginBusy'), false);
+};
+tests.plugin_respects_existing_tool_lock = async h => {
+  let calls = 0; h.api.set_plugin_enabled = async () => { calls++; return {ok:true}; };
+  h.run('toolBusy=true; setToolBusy(true);'); await h.run("runPluginAction({id:'p'}, 'enable')");
+  assert.equal(calls, 0); assert.equal(h.$('btnChoosePluginSource').disabled, true);
+};
+tests.plugin_real_card_focus_restores_by_id_after_redraw = async h => {
+  h.bind(); h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
+  const old = h.$('pluginGrid').querySelector('.plugin-card'); old.focus(); await old.emit('keydown', {key:'Enter'});
+  h.api.set_plugin_enabled = async () => ({ok:true}); await h.run("runPluginAction(pluginItems[0], 'enable')");
+  h.run('closePluginDetail()'); assert.notEqual(h.doc.activeElement, old);
+  assert.equal(h.doc.activeElement.dataset.pluginId, samplePlugin.id); assert.equal(h.doc.activeElement.isConnected, true);
+};
+tests.plugin_runtime_and_candidate_compatibility_are_distinct = async h => {
+  h.ctx.item = {...samplePlugin, enabled:true, runtimeStatus:'failed', runtimeError:'loader exploded', compatible:false, compatibilityReason:'apiVersion 99', installedCompatible:true};
+  h.run('pluginItems=[item]; renderPlugins(); openPluginDetail(item)');
+  assert.match(h.$('pluginGrid').textContent, /加载失败/); assert.match(h.$('pdFacts').textContent, /loader exploded|apiVersion 99/);
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="update"]').disabled, true);
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="disable"]').disabled, false);
+  h.ctx.item = {...samplePlugin, enabled:true, runtimeStatus:'unknown'}; h.run('pluginItems=[item]; renderPlugins()');
+  assert.doesNotMatch(h.$('pluginGrid').textContent, /已加载/);
+};
+tests.plugin_restart_notice_only_clears_after_success = async h => {
+  h.api.list_plugins = async () => ({ok:true, items:[], restartRequired:true, hostRunning:true}); await h.run('loadPlugins()');
+  assert.equal(h.$('pluginRestartNotice').hidden, false);
+  h.$('pluginSearch').value = 'nothing'; h.run('renderPlugins()'); assert.equal(h.$('pluginRestartNotice').hidden, false);
+  h.ctx.window.confirm = () => false; await h.run('restartHostAction()'); assert.equal(h.$('pluginRestartNotice').hidden, false);
+  h.ctx.window.confirm = () => true; h.api.restart_host = async () => ({ok:false}); await h.run('restartHostAction()'); assert.equal(h.$('pluginRestartNotice').hidden, false);
+  h.api.list_plugins = async () => ({ok:true, items:[], restartRequired:false}); h.api.restart_host = async () => ({ok:true});
+  h.run('loadAvatarPacks=loadNetwork=loadObs=refresh=async()=>{}'); await h.run('restartHostAction()');
+  assert.equal(h.$('pluginRestartNotice').hidden, true);
+};
+tests.plugin_local_source_picker_contract_and_cancel = async h => {
+  h.bind(); let args, reads = 0; h.api.choose_plugin_source = async (...a) => { args=a; return {ok:false,cancelled:true}; };
+  const before = h.$('pluginHint').textContent; await h.$('btnChoosePluginSource').emit('click'); assert.equal(args.length, 0);
+  assert.equal(h.$('pluginHint').textContent, before);
+  h.api.choose_plugin_source = async () => ({ok:true}); h.api.list_plugins = async () => ({ok:true,items:[],sourceKind:'local',localSource:'C:/market',remoteSource:''});
+  await h.$('btnChoosePluginSource').emit('click'); assert.match(h.$('pluginSourceHint').textContent, /C:\/market/);
+  h.api.refresh_local_plugin_source = async () => { reads++; return {ok:false}; }; await h.$('btnRefreshLocalPluginSource').emit('click');
+  assert.equal(reads, 1); assert.match(h.$('pluginHint').textContent, /失败/);
+};
+tests.plugin_details_only_game_has_settings_route = async h => {
+  h.ctx.item=samplePlugin; h.run('openPluginDetail(item)'); const link=h.$('pdSettings').querySelector('button'); assert.ok(link);
+  await link.emit('click'); assert.equal(h.$('pluginDetail').hidden,true); assert.equal(h.$('panel-games').classList.contains('is-active'),true);
+  h.run("openPluginDetail({id:'x',type:'python',installed:true})"); assert.equal(h.$('pdSettings').querySelector('button'),null);
+};
+tests.plugin_list_busy_and_malformed_response_stay_trustworthy = async h => {
+  const d = deferred(); h.api.list_plugins=()=>d.promise; const p=h.run('loadPlugins()');
+  assert.equal(h.$('pluginGrid').getAttribute('aria-busy'),'true'); d.resolve({ok:true,items:'bad'}); await p;
+  assert.match(h.$('pluginListStatus').textContent,/失败|无效/); assert.equal(h.$('pluginGrid').getAttribute('aria-busy'),'false');
+};
+tests.obs_header_starts_disabled = async h => {
+  assert.equal(h.$('btnObsOpen').disabled, true);
+  assert.equal(h.$('btnObsRefresh').disabled, true);
+};
+tests.obs_header_blocks_actions_until_read_completes = async h => {
+  const calls = obsFlow(h), pending = deferred(); let reads = 0;
+  const config = await h.api.get_obs_config();
+  h.api.get_obs_config = () => { reads++; return pending.promise; };
+  const loading = h.run('loadObs()');
+  assert.equal(h.$('btnObsOpen').disabled, true);
+  assert.equal(h.$('btnObsRefresh').disabled, true);
+  await h.$('btnObsRefresh').emit('click');
+  await h.run('openObsFromPage()');
+  assert.equal(reads, 1); assert.deepEqual(calls, []);
+  pending.resolve(config); await loading;
+  assert.equal(h.$('btnObsOpen').disabled, false);
+  assert.equal(h.$('btnObsRefresh').disabled, false);
+};
+tests.obs_header_recovers_after_failed_read = async () => {
+  for (const rejects of [false, true]) {
+    const h = fixture(); obsFlow(h); const pending = deferred();
+    h.api.get_obs_config = () => pending.promise;
+    const loading = h.run('loadObs()');
+    assert.equal(h.$('btnObsRefresh').disabled, true);
+    if (rejects) pending.reject(new Error('fixture read failure'));
+    else pending.resolve({ok:false, message:'fixture read failure'});
+    await loading;
+    assert.equal(h.$('btnObsRefresh').disabled, false);
+    assert.equal(h.run('obsLoading'), false);
+    assert.match(h.$('obsSummaryState').textContent, /失败/);
+  }
+};
+tests.obs_header_duplicate_reads_keep_lock_until_completion = async h => {
+  obsFlow(h); const pending = deferred();
+  const config = await h.api.get_obs_config(); let reads = 0;
+  h.api.get_obs_config = () => { reads++; return pending.promise; };
+  const loading = h.run('loadObs()'); await h.run('loadObs(true)');
+  h.run('setObsBusy(false); setToolBusy(false);');
+  assert.equal(reads, 1, 'duplicate reads must remain single-flight');
+  assert.equal(h.$('btnObsOpen').disabled, true);
+  assert.equal(h.$('btnObsRefresh').disabled, true);
+  pending.resolve(config); await loading;
+  assert.equal(h.$('btnObsOpen').disabled, false);
+  assert.equal(h.$('btnObsRefresh').disabled, false);
+};
+tests.obs_header_read_completion_keeps_action_lock = async h => {
+  obsFlow(h); const pending = deferred(); const config = await h.api.get_obs_config();
+  h.api.get_obs_config = () => pending.promise; const loading = h.run('loadObs()');
+  h.run('obsBusy = true; setObsBusy(true);'); pending.resolve(config); await loading;
+  assert.equal(h.$('btnObsOpen').disabled, true);
+  assert.equal(h.$('btnObsRefresh').disabled, true);
+  h.run('obsBusy = false; setObsBusy(false);');
+  assert.equal(h.$('btnObsRefresh').disabled, false);
+};
+tests.obs_operations_wait_for_stale_read_then_refresh = async h => {
+  for (const operation of ['save', 'generate']) {
+    for (const rejectOld of [false, true]) {
+      const x = fixture(); obsFlow(x); const config = await x.api.get_obs_config();
+      const oldRead = deferred(), freshRead = deferred(); let reads = 0;
+      x.api.get_obs_config = () => {
+        reads++;
+        if (reads === 1) return oldRead.promise;
+        if (operation === 'generate' && reads === 2) return Promise.resolve(config);
+        return freshRead.promise;
+      };
+      x.api.save_obs_config = async () => ({ok:true, obsRunning:false});
+      x.api.make_obs_scene = async () => ({ok:true});
+      const stale = x.run('loadObs()');
+      const action = x.run(operation === 'save' ? 'saveObs(false, false)' : 'saveObs(true, false)');
+      await tick();
+      assert.equal(x.$('btnObsOpen').disabled, true, `${operation}: action keeps controls locked`);
+      assert.equal(x.$('btnObsRefresh').disabled, true, `${operation}: refresh stays locked`);
+      oldRead[rejectOld ? 'reject' : 'resolve'](rejectOld ? new Error('stale read failure') : config);
+      await tick(); await stale;
+      assert.equal(reads, operation === 'save' ? 2 : 3, `${operation}: a fresh post-action read starts`);
+      assert.equal(x.run('obsBusy && toolBusy && obsLoading'), true, `${operation}: locks remain held during refresh`);
+      assert.equal(x.$('btnObsOpen').disabled, true, `${operation}: opening stays disabled during refresh`);
+      assert.equal(x.$('btnObsRefresh').disabled, true, `${operation}: detection stays disabled during refresh`);
+      freshRead.resolve({...config, sceneReady:true});
+      await action;
+      assert.equal(x.run('state.obsSceneOk'), true, `${operation}: refreshed scene state is current`);
+      assert.equal(x.$('btnObsOpen').disabled, false, `${operation}: controls unlock after refresh`);
+      assert.equal(x.$('btnObsRefresh').disabled, false, `${operation}: refresh unlocks after refresh`);
+    }
+  }
+};
+function renderSettingsSections(h, withMod = false) {
+  h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[
+    {id:'ai',label:'主播 AI'}, {id:'tts',label:'语音'},
+    {id:'live',label:'直播间'}, {id:'media',label:'生成模型'}]};
+  h.run('setSettingsEditorVisible(true);');
+  h.run(`renderSettingsBody(sectionEnv, ${withMod ? '{ok:true}' : 'null'});`);
+}
+tests.settings_navigation_targets_sections_without_reloading_drafts = async h => {
+  renderSettingsSections(h, true);
+  const buttons = h.$('settingsNav').querySelectorAll('button');
+  assert.equal(buttons.length, 6); assert.equal(h.$('settingsNav').hidden, false);
+  h.$('personaText').value = 'unsaved persona'; let reads = 0;
+  h.api.get_env_config = async () => { reads++; return {ok:false}; };
+  for (const button of buttons) {
+    const target = h.$(button.getAttribute('aria-controls')); assert.ok(target);
+    let scrolls = 0; target.scrollIntoView = () => { scrolls++; };
+    await button.emit('click');
+    assert.equal(scrolls, 1); assert.equal(h.doc.activeElement, target);
+    assert.equal(button.getAttribute('aria-current'), 'location');
+    assert.equal(buttons.filter(x => x.getAttribute('aria-current') === 'location').length, 1);
+  }
+  assert.equal(reads, 0); assert.equal(h.$('personaText').value, 'unsaved persona');
+};
+tests.settings_navigation_only_lists_available_groups = async h => {
+  renderSettingsSections(h);
+  assert.equal(h.$('settingsNav').querySelectorAll('button').length, 5);
+  assert.equal(h.$('settingsNav').querySelector('[aria-controls="settingsGroup-mod"]'), null);
+  h.run('settingsCache = null; settingsOriginalSignature = null; personaOriginal = document.getElementById("personaText").value;');
+  h.api.get_env_config = async () => ({ok:false}); await h.run('loadSettings(true)');
+  assert.equal(h.$('settingsNav').hidden, true);
+  assert.equal(h.$('settingsNav').querySelectorAll('button').length, 0);
+};
+tests.tts_preview_uses_rounded_control_style = async h => {
+  renderSettingsSections(h);
+  assert.ok(h.$('ttsText').closest('.tts-preview-row'));
+  assert.equal(h.$('ttsText').getAttribute('aria-label'), '试听文本');
+  const css = fs.readFileSync(root + '/launcher_ui/app.css', 'utf8');
+  assert.match(css, /\.tts-preview-row\s+input\[type="text"\]\s*\{[^}]*border-radius:\s*var\(--r-m\)/);
+};
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -424,8 +635,9 @@ tests.obs_guide_remains_pending_with_local_draft = async h => {
 class LauncherFrontendBehaviorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        result = subprocess.run([NODE, '-e', HARNESS, str(ROOT)], capture_output=True,
-                                text=True, encoding='utf-8', timeout=45, cwd=ROOT)
+        result = subprocess.run([NODE, '-', str(ROOT)], input=HARNESS.replace(
+            'const root = process.argv[1];', 'const root = process.argv[2];'), capture_output=True,
+            text=True, encoding='utf-8', timeout=45, cwd=ROOT)
         if result.returncode:
             raise AssertionError(result.stderr)
         cls.results = {x['name']: x for x in json.loads(result.stdout)}
@@ -463,6 +675,18 @@ for _name in (
     'obs_readiness_does_not_trust_existing_files', 'obs_open_is_exclusive_during_check_and_launch',
     'obs_open_exceptions_release_all_controls', 'obs_guide_buttons_use_saved_layout_before_generation',
     'obs_guide_remains_pending_with_local_draft',
+    'plugins_failed_refresh_survives_search', 'plugins_initial_failure_is_not_empty_catalog',
+    'plugins_search_id_kind_updates_and_reset', 'plugin_failure_without_message_never_reports_complete',
+    'plugin_action_locks_detail_and_host_until_cleanup', 'plugin_respects_existing_tool_lock',
+    'plugin_real_card_focus_restores_by_id_after_redraw',
+    'plugin_runtime_and_candidate_compatibility_are_distinct',
+    'plugin_restart_notice_only_clears_after_success', 'plugin_local_source_picker_contract_and_cancel',
+    'plugin_details_only_game_has_settings_route', 'plugin_list_busy_and_malformed_response_stay_trustworthy',
+    'obs_header_starts_disabled', 'obs_header_blocks_actions_until_read_completes',
+    'obs_header_recovers_after_failed_read', 'obs_header_duplicate_reads_keep_lock_until_completion',
+    'obs_header_read_completion_keeps_action_lock', 'obs_operations_wait_for_stale_read_then_refresh',
+    'settings_navigation_targets_sections_without_reloading_drafts',
+    'settings_navigation_only_lists_available_groups', 'tts_preview_uses_rounded_control_style',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 

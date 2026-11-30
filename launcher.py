@@ -782,27 +782,83 @@ class Api:
     def list_plugins(self) -> dict:
         if plugin_market is None:
             return {'ok': False, 'items': [], 'message': '项目里的插件模块不可用'}
-        return plugin_market.catalog()
+        try:
+            data = plugin_market.catalog()
+            if not data.get('ok'):
+                return data
+            running = host_alive()
+            snapshot = {}
+            if running:
+                try:
+                    with local_open(f'http://127.0.0.1:{HOST_PORT}/api/status', timeout=3) as response:
+                        status = json.loads(response.read().decode('utf-8'))
+                    if isinstance(status, dict) and status.get('ok'):
+                        snapshot = status.get('plugins') or {}
+                except (OSError, ValueError, TypeError):
+                    pass
+            known = isinstance(snapshot, dict) and bool(snapshot.get('signature'))
+            pending = running and (not known or snapshot['signature'] != plugin_market.runtime_signature())
+            diagnostics = {row['id']: row for row in snapshot.get('items', [])
+                           if isinstance(row, dict) and row.get('id')} if known else {}
+            items = []
+            for raw in data.get('items') or []:
+                item = dict(raw)
+                diagnostic = diagnostics.get(item.get('id'), {})
+                if not item.get('installed'):
+                    state = 'not-installed'
+                elif not running:
+                    state = 'stopped'
+                elif not known:
+                    state = 'unknown'
+                elif pending:
+                    state = 'pending'
+                else:
+                    state = diagnostic.get('status') or ('disabled' if not item.get('enabled') else 'unknown')
+                item.update(runtimeStatus=state, runtimeError=diagnostic.get('error', '') if state == 'failed' else '')
+                items.append(item)
+            return {**data, 'items': items, 'hostRunning': running,
+                    'runtimeKnown': bool(known), 'restartRequired': bool(pending)}
+        except Exception as exc:
+            return {'ok': False, 'items': [], 'message': f'读取插件状态失败：{type(exc).__name__}'}
+
+    def _plugin_action(self, operation, *args, network=False, **kwargs) -> dict:
+        with _state['lock']:
+            if _state['busy']:
+                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
+            _state['busy'] = True
+        try:
+            if plugin_market is None:
+                return {'ok': False, 'message': '项目里的插件模块不可用'}
+            if network:
+                kwargs['opener'] = self._network_opener()
+            method = getattr(plugin_market, operation) if isinstance(operation, str) else operation
+            result = method(*args, **kwargs)
+            if not isinstance(result, dict):
+                return {'ok': False, 'message': '插件操作没有返回有效结果'}
+            running = host_alive()
+            return {**result, 'hostRunning': running,
+                    'restartRequired': bool(result.get('restartRequired') and running)}
+        except Exception as exc:
+            return {'ok': False, 'message': f'插件操作失败：{type(exc).__name__}'}
+        finally:
+            _state['busy'] = False
 
     def install_plugin(self, plugin_id: str) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.install(plugin_id, force=False, opener=self._network_opener())
+        return self._plugin_action('install', plugin_id, force=False, network=True)
 
     def update_plugin(self, plugin_id: str) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.install(plugin_id, force=True, opener=self._network_opener())
+        return self._plugin_action('install', plugin_id, force=True, network=True)
 
     def rollback_plugin(self, plugin_id: str) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.rollback(plugin_id)
+        return self._plugin_action('rollback', plugin_id)
 
     def plugin_backups(self, plugin_id: str) -> dict:
         if plugin_market is None:
             return {'ok': False, 'versions': []}
-        return {'ok': True, 'versions': plugin_market.backup_versions(plugin_id)}
+        try:
+            return {'ok': True, 'versions': plugin_market.backup_versions(plugin_id)}
+        except (ValueError, OSError):
+            return {'ok': False, 'versions': [], 'message': '读不到插件备份'}
 
     def setup_plugin_environment(self, plugin_id: str) -> dict:
         """增量配插件环境：先确保基础（核心+当前平台）在，再只补装该插件声明的额外依赖。
@@ -818,6 +874,13 @@ class Api:
                 return {'ok': False, 'message': '先停止主播程序，再配插件环境'}
             if plugin_market is None:
                 return {'ok': False, 'message': '项目里的插件模块不可用'}
+            installed = next((item for item in plugin_market.installed_plugins()
+                              if item['manifest'].get('id') == plugin_id), None)
+            if installed is None:
+                return {'ok': False, 'message': '先安装插件，再配置它的依赖环境'}
+            compatibility = plugin_market.compatibility(installed['manifest'])
+            if not compatibility['compatible']:
+                return {'ok': False, 'message': compatibility['compatibilityReason']}
             reqs = plugin_market.plugin_requirements(plugin_id)
             base = self._install_dependencies(start=5, end=60)
             if not base.get('ok'):
@@ -844,31 +907,48 @@ class Api:
             self._push('setProgress', 100, '插件环境已就绪')
             self._log(f'插件 {plugin_id} 增量依赖安装完成', 'ok')
             return {'ok': True, 'message': f'已增量补装 {len(reqs)} 项插件依赖，重启主播程序后生效'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'配置插件环境失败：{type(exc).__name__}'}
         finally:
             _state['busy'] = False
 
     def uninstall_plugin(self, plugin_id: str) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.uninstall(plugin_id)
+        return self._plugin_action('uninstall', plugin_id)
 
     def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.set_enabled(plugin_id, bool(enabled))
+        return self._plugin_action('set_enabled', plugin_id, bool(enabled))
 
     def refresh_plugin_catalog(self, url: str) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.refresh_remote(url, opener=self._network_opener())
+        return self._plugin_action('refresh_remote', url, network=True)
 
     def clear_plugin_source(self) -> dict:
-        if plugin_market is None:
-            return {'ok': False, 'message': '项目里的插件模块不可用'}
-        return plugin_market.clear_remote()
+        return self._plugin_action('clear_remote')
+
+    def choose_plugin_source(self) -> dict:
+        def choose():
+            window = _state.get('window')
+            if window is None:
+                return {'ok': False, 'message': '窗口还没准备好'}
+            data = plugin_market.catalog()
+            start = data.get('localSource') or str(BASE)
+            picked = window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
+            if not picked:
+                return {'ok': False, 'cancelled': True, 'message': '已取消选择插件市场'}
+            folder = picked[0] if isinstance(picked, (list, tuple)) else picked
+            return plugin_market.refresh_local(str(folder))
+        return self._plugin_action(choose)
+
+    def refresh_local_plugin_source(self) -> dict:
+        def refresh():
+            data = plugin_market.catalog()
+            folder = data.get('localSource') if data.get('sourceKind') == 'local' else ''
+            if not folder:
+                return {'ok': False, 'message': '先选择本地插件市场目录'}
+            return plugin_market.refresh_local(folder)
+        return self._plugin_action(refresh)
 
     def open_plugin_dir(self) -> dict:
-        folder = BASE / 'plugins'
+        folder = Path(plugin_market.PLUGINS) if plugin_market is not None else PROJECT / 'plugins'
         try:
             folder.mkdir(parents=True, exist_ok=True)
             if os.name == 'nt':
@@ -1463,21 +1543,34 @@ class Api:
     def _modconfig_module(self):
         """游戏 Mod 配置是纯文件读写；优先用已安装插件，其次内置插件，都不在则 None。"""
         import importlib.util
-        for root in (BASE / 'plugins' / 'installed', BASE / 'plugins' / 'builtin'):
-            path = root / 'game-sts2' / 'modconfig.py'
-            if not path.is_file():
-                continue
-            try:
-                folder = str(path.parent)
-                if folder not in sys.path:
-                    sys.path.insert(0, folder)  # modconfig 依赖同目录 modinstall
-                spec = importlib.util.spec_from_file_location('launcher_modconfig', path)
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
-                return module
-            except Exception:
-                continue
-        return None
+        if plugin_market is None:
+            return None
+        installed = Path(plugin_market.INSTALLED) / 'game-sts2'
+        folder = installed if installed.exists() else Path(plugin_market.BUILTIN) / 'game-sts2'
+        manifest = plugin_market.read_manifest(folder)
+        if (not manifest or manifest.get('id') != 'game-sts2' or manifest.get('type') != 'game'
+                or manifest.get('game', {}).get('kind') != 'sts2'
+                or not plugin_market.compatibility(manifest).get('compatible')):
+            return None
+        if folder == installed and not any(item.get('enabled') and item.get('id') == 'game-sts2'
+                                            for item in plugin_market.installed_plugins()):
+            return None
+        path = (folder / 'modconfig.py').resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            return None
+        try:
+            folder = str(path.parent)
+            if folder not in sys.path:
+                sys.path.insert(0, folder)  # modconfig 依赖同目录 modinstall
+            spec = importlib.util.spec_from_file_location('launcher_modconfig', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            configure = getattr(module, 'configure', None)
+            if configure:
+                configure(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
+            return module
+        except Exception:
+            return None
 
     def get_mod_config(self) -> dict:
         """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。文件读写，离线可用。"""
@@ -1612,24 +1705,31 @@ class Api:
             return {}
         result = {}
         try:
-            for item in plugin_market.catalog(include_remote=True).get('items') or []:
-                if item.get('type') != 'game' or not item.get('installed'):
+            installed = sorted(plugin_market.installed_plugins(),
+                               key=lambda item: item['manifest'].get('id', ''))
+            for item in installed:
+                manifest = item['manifest']
+                if manifest.get('type') != 'game':
                     continue
-                meta = item.get('game') if isinstance(item.get('game'), dict) else {}
+                meta = manifest.get('game') if isinstance(manifest.get('game'), dict) else {}
                 kind = str(meta.get('kind') or '').strip()
                 if not kind:
                     continue
+                compatible = plugin_market.compatibility(manifest)
+                if kind in result and (result[kind]['enabled'] or not item.get('enabled')):
+                    continue
                 result[kind] = {
                     'kind': kind,
-                    'name': meta.get('name') or item.get('name') or kind,
+                    'name': meta.get('name') or manifest.get('name') or kind,
                     'defaultBaseUrl': meta.get('defaultBaseUrl') or '',
                     'capabilities': meta.get('capabilities') or [],
-                    'description': meta.get('description') or item.get('description') or '',
-                    'pluginId': item.get('id') or '',
-                    'version': item.get('installedVersion') or item.get('version') or '',
-                    'enabled': bool(item.get('enabled')),
-                    'repository': item.get('repository') or '',
-                    'homepage': item.get('homepage') or '',
+                    'description': meta.get('description') or manifest.get('description') or '',
+                    'pluginId': manifest.get('id') or '',
+                    'version': manifest.get('version') or '',
+                    'enabled': bool(item.get('enabled')) and compatible['compatible'],
+                    'compatible': compatible['compatible'],
+                    'repository': manifest.get('repository') or '',
+                    'homepage': manifest.get('homepage') or '',
                 }
         except Exception:
             return {}
