@@ -384,7 +384,9 @@ def install(plugin_id: str, force: bool = False, opener=None) -> dict:
             raise
         state = _state()
         state[plugin_id] = True
-        _write_json(STATE, state)
+        if not _write_json(STATE, state):
+            return {'ok': False, 'message': '插件文件已安装，但保存插件状态失败；请重试启用',
+                    'version': manifest['version'], 'type': manifest['type']}
         return {'ok': True, 'message': '已安装并启用，重启主播程序后生效',
                 'version': manifest['version'], 'type': manifest['type']}
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
@@ -404,7 +406,8 @@ def uninstall(plugin_id: str) -> dict:
         return {'ok': False, 'message': f'删除失败：{exc}'}
     state = _state()
     state.pop(plugin_id, None)
-    _write_json(STATE, state)
+    if not _write_json(STATE, state):
+        return {'ok': False, 'message': '插件文件已删除，但清理插件状态文件失败；请检查状态文件权限'}
     return {'ok': True, 'message': '已卸载，重启主播程序后生效'}
 
 
@@ -466,8 +469,10 @@ def rollback(plugin_id: str) -> dict:
     manifest = read_manifest(target)
     state = _state()
     state[plugin_id] = True
-    _write_json(STATE, state)
     version = manifest['version'] if manifest else versions[-1]
+    if not _write_json(STATE, state):
+        return {'ok': False, 'message': f'插件文件已恢复到 {version}，但保存插件状态失败；回滚未完成，请重试',
+                'version': version}
     return {'ok': True, 'message': f'已回滚到 {version}，重启主播程序后生效', 'version': version}
 
 

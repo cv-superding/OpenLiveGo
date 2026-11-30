@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 log = logging.getLogger('host.brain')
 
@@ -22,17 +23,24 @@ MAX_ENDPOINTS = 8          # 再多也没意义，只会拖慢一次请求的最
 KEY = 'DEEPSEEK_ENDPOINTS'
 
 
-def _clean(raw: dict) -> dict | None:
+def _clean(raw: dict, position: int = 0) -> dict | None:
     if not isinstance(raw, dict):
         return None
     base = str(raw.get('baseUrl') or '').strip().rstrip('/')
     api_key = str(raw.get('apiKey') or '').strip()
     model = str(raw.get('model') or '').strip()
-    if not base or not api_key or not model:
+    if not base or not api_key or not model or api_key.startswith(('…', '...')):
         return None
     if not base.startswith(('http://', 'https://')):
         return None
+    identity = str(raw.get('id') or '').strip()
+    if not identity:
+        # 旧数据尚未落盘 ID 时，两次读取必须得到同一值。使用原数据而非
+        # 清理后的字段，并保留原列表位置，让完全相同的旧端点也各有身份。
+        source = json.dumps([position, raw], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+        identity = str(uuid.uuid5(uuid.NAMESPACE_URL, 'dafeiyu-vtuber:endpoint:' + source))
     return {
+        'id': identity,
         'name': str(raw.get('name') or '').strip() or model,
         'baseUrl': base,
         'apiKey': api_key,
@@ -50,22 +58,24 @@ def parse(env: dict) -> list[dict]:
             log.warning('DEEPSEEK_ENDPOINTS 不是合法 JSON，回退到单组配置')
             data = None
         if isinstance(data, list):
-            items = [x for x in (_clean(i) for i in data) if x][:MAX_ENDPOINTS]
+            items = [x for x in (_clean(item, pos) for pos, item in enumerate(data)) if x][:MAX_ENDPOINTS]
             if items:
                 return items
 
     # 单组配置兜底，保证老配置继续能用
-    base = str(env.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com').strip().rstrip('/')
-    api_key = str(env.get('DEEPSEEK_HOST_API_KEY') or '').strip()
-    model = str(env.get('DEEPSEEK_HOST_MODEL') or 'deepseek-chat').strip()
-    if api_key:
-        return [{'name': model or '默认', 'baseUrl': base, 'apiKey': api_key, 'model': model or 'deepseek-chat'}]
-    return []
+    model = env.get('DEEPSEEK_HOST_MODEL') or 'deepseek-chat'
+    item = _clean({
+        'name': model,
+        'baseUrl': env.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com',
+        'apiKey': env.get('DEEPSEEK_HOST_API_KEY') or '',
+        'model': model,
+    })
+    return [item] if item else []
 
 
 def dump(items: list[dict]) -> str:
     """序列化回 .env 里存的形式（去掉非法项）。"""
-    clean = [x for x in (_clean(i) for i in (items or [])) if x][:MAX_ENDPOINTS]
+    clean = [x for x in (_clean(item, pos) for pos, item in enumerate(items or [])) if x][:MAX_ENDPOINTS]
     return json.dumps(clean, ensure_ascii=False, separators=(',', ':'))
 
 
@@ -75,6 +85,7 @@ def mask(items: list[dict]) -> list[dict]:
     for i in items:
         key = i.get('apiKey', '')
         out.append({
+            'id': i.get('id', ''),
             'name': i.get('name', ''),
             'baseUrl': i.get('baseUrl', ''),
             'model': i.get('model', ''),

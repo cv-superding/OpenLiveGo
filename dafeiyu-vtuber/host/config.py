@@ -3,6 +3,8 @@ from urllib.parse import urlparse
 import yaml
 from dotenv import dotenv_values
 
+from . import endpoints
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -82,19 +84,25 @@ def validate_secrets(secrets, offline=False):
         if provider not in ('elevenlabs', 'edge'):
             raise ConfigError('TTS_PROVIDER must be elevenlabs or edge')
         # edge 走微软 Edge 朗读接口，不需要任何 key；elevenlabs 才校验它自己那两个。
-        required = ['DEEPSEEK_HOST_API_KEY']
+        # 和 Brain 使用同一解析路径：有效端点列表优先，旧单组配置只作兜底。
+        items = endpoints.parse(secrets)
+        required = [] if items else ['DEEPSEEK_HOST_API_KEY']
         if provider == 'elevenlabs':
             required += ['ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID']
-        missing = [k for k in required if not secrets.get(k)]
+        missing = [k for k in required if not (secrets.get(k) or '').strip()]
         if missing:
             raise ConfigError('Missing .env variable(s): ' + ', '.join(missing))
-        ds = urlparse(secrets.get('DEEPSEEK_BASE_URL') or 'https://api.deepseek.com')
-        local_llm = (ds.hostname or '').lower() in ('127.0.0.1', 'localhost', '::1')
-        if ds.username or ds.password:
-            raise ConfigError('DEEPSEEK_BASE_URL must not embed credentials')
-        # 本机网关（Ollama / LM Studio / magpie 之类）走明文 HTTP 是正常用法；
-        # 公网必须 HTTPS，否则 key 会在链路上裸奔。
-        if not (ds.scheme == 'https' or (ds.scheme == 'http' and local_llm)):
-            raise ConfigError('DEEPSEEK_BASE_URL must be HTTPS (plain HTTP only for localhost)')
-        if not (secrets.get('DEEPSEEK_HOST_MODEL') or 'deepseek-chat').strip():
-            raise ConfigError('DEEPSEEK_HOST_MODEL must not be empty')
+        if not items:
+            raise ConfigError('No valid LLM endpoint; check DEEPSEEK_ENDPOINTS or legacy base URL/model/key')
+        for item in items:
+            try:
+                ds = urlparse(item['baseUrl'])
+                hostname = (ds.hostname or '').lower()
+            except ValueError:
+                raise ConfigError('LLM baseUrl must be a valid HTTP(S) URL') from None
+            if ds.username or ds.password:
+                raise ConfigError('LLM baseUrl must not embed credentials')
+            # 本机网关（Ollama / LM Studio / magpie 之类）允许 HTTP，公网仍须 HTTPS。
+            local_llm = hostname in ('127.0.0.1', 'localhost', '::1')
+            if not hostname or not (ds.scheme == 'https' or (ds.scheme == 'http' and local_llm)):
+                raise ConfigError('LLM baseUrl must be HTTPS (plain HTTP only for localhost)')

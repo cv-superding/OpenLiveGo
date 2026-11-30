@@ -20,6 +20,7 @@ let api = null;
 let toolBusy = false;
 let envEditorBusy = false;
 let envEditorSeq = 0;
+let envEditorLoaded = false;
 let envFormLoaded = false;
 let guideActive = '';
 let guideAuto = true;
@@ -135,7 +136,7 @@ function renderGuide(d) {
   const hasBiliRoom = Boolean(items.config?.hasBiliRoom);
   const hasRoom = Boolean(items.config?.hasRoom);
   const obsOk = Boolean(items.obs?.ok);
-  const sceneOk = Boolean(items.obsScene?.ok);
+  const sceneOk = Boolean(items.obsScene?.ok) && !obsDirty;
   const obsReady = obsOk && sceneOk;
   const hostAlive = Boolean(items.host?.ok);
   state.envReady = envReady;
@@ -168,8 +169,8 @@ function renderGuide(d) {
   else if (hasBiliRoom) roomText = '已填写：B站直播间号已保存（用 B站直播才需要）';
   setGuideStepState('room', hasRoom, roomText);
   let obsText;  if (!obsOk) obsText = '未找到：先下载 OBS；装过但没识别到就点「选择目录」';
-  else if (!sceneOk) obsText = `已找到 OBS：${items.obs.text}；还没生成场景，先关掉 OBS 再点「生成 OBS 场景」`;
-  else obsText = '已完成：OBS 场景已生成，可以打开 OBS 检查画面';
+  else if (!sceneOk) obsText = `已找到 OBS：${items.obs.text}；场景待应用，先退出 OBS；点「打开 OBS」会先保存并生成场景`;
+  else obsText = '已完成：当前 OBS 场景已就绪，可以直接打开检查画面';
   setGuideStepState('obs', obsReady, obsText);
   setGuideStepState('host', hostAlive,
     hostAlive
@@ -762,12 +763,22 @@ function renderGameEnvironment(env) {
   hostAction.className = 'ghost-btn';
   hostAction.textContent = env.hostRunning ? '重启' : '启动';
   hostAction.addEventListener('click', async () => {
+    if (!api || toolBusy) return;
+    toolBusy = true;
+    setToolBusy(true);
     hostAction.disabled = true;
     try {
       const result = env.hostRunning ? await api.restart_host() : await api.start_host();
       appendLog(result.message || '', result.ok ? 'ok' : 'bad');
       await loadGameEnvironment();
-    } finally { hostAction.disabled = false; }
+    } catch (err) {
+      appendLog(`主播程序操作失败：${err}`, 'bad');
+    } finally {
+      toolBusy = false;
+      setToolBusy(false);
+      hostAction.disabled = false;
+      refresh();
+    }
   });
   hostCard.appendChild(hostAction);
   grid.appendChild(hostCard);
@@ -1562,6 +1573,7 @@ function applyPersona(data) {
   const area = $('personaText');
   if (!area || !data) return;
   area.value = data.text || '';
+  personaOriginal = area.value;
   const meta = $('personaPath');
   if (meta) meta.textContent = data.path || '';
   const msg = $('personaMsg');
@@ -1575,7 +1587,11 @@ async function loadPersona() {
   const area = $('personaText');
   if (!api || !area) return;
   const msg = $('personaMsg');
+  const seq = ++personaLoadSeq;
+  const before = area.value;
+  const version = personaEditVersion;
   const r = await api.get_persona().catch(() => null);
+  if (seq !== personaLoadSeq || area.value !== before || version !== personaEditVersion) return;
   if (!r || !r.ok) {
     personaCache = null;
     area.placeholder = (r && r.message) || '读不到人格卡';
@@ -1601,13 +1617,17 @@ async function savePersona() {
   }
   const original = await api.get_persona().catch(() => null);
   // 只有确认读到了原文、且内容没变，才跳过；读不到就照常写（否则用户改的会丢）
-  if (original && original.ok && original.text === text) return null;
+  if (original && original.ok && original.text === text) {
+    personaOriginal = text;
+    return null;
+  }
   const r = await api.save_persona(text);
   if (msg) {
     msg.textContent = (r && r.message) || '';
     msg.dataset.tone = r && r.ok ? 'ok' : 'bad';
   }
   if (r && r.ok) {
+    personaOriginal = text;
     // 同步缓存：否则切回设置页时 applyPersona 会用旧文本覆盖编辑框。
     personaCache = { ...(personaCache || original || {}), ok: true, text, exists: true };
   }
@@ -1623,7 +1643,7 @@ function epRowHtml(ep, idx) {
   // 「已设置」是状态，不该只在 placeholder 里活一次：提成 label 里的小字，输入后也还在
   const keyPh = ep.apiKeySet ? '留空则不修改' : '粘贴 Key';
   const keyBadge = ep.apiKeySet ? `<em class="hint">已设置 ${esc(ep.apiKeyTail || '')}</em>` : '';
-  return `<div class="ep-row" data-idx="${idx}">
+  return `<div class="ep-row" data-idx="${idx}" data-endpoint-id="${esc(ep.id || '')}">
     <div class="ep-head">
       <span class="ep-index">${idx + 1}</span>
       <input class="ep-name" data-ep="name" value="${esc(ep.name || '')}" placeholder="备注名（自定义）">
@@ -1631,7 +1651,7 @@ function epRowHtml(ep, idx) {
     </div>
     <div class="ep-fields">
       <label><span>接口地址</span><input data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.openai.com/v1"></label>
-      <label><span>API Key${keyBadge}</span><input data-ep="apiKey" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
+      <label><span>API Key${keyBadge}</span><input data-ep="apiKey" data-api-key-set="${Boolean(ep.apiKeySet)}" data-api-key-tail="${esc(ep.apiKeyTail || '')}" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
       <label><span>模型</span><input data-ep="model" value="${esc(ep.model || '')}" placeholder="gpt-4o-mini"></label>
     </div>
     <div class="ep-actions">
@@ -1656,6 +1676,9 @@ function renderEndpointList(items) {
 /* 从 DOM 里读当前列表（保存和增删都以它为准） */
 function readEndpoints() {
   return [...document.querySelectorAll('.ep-row')].map((row) => ({
+    id: row.dataset.endpointId || '',
+    apiKeySet: row.querySelector('[data-ep="apiKey"]').dataset.apiKeySet === 'true',
+    apiKeyTail: row.querySelector('[data-ep="apiKey"]').dataset.apiKeyTail || '',
     name: row.querySelector('[data-ep="name"]').value.trim(),
     baseUrl: row.querySelector('[data-ep="baseUrl"]').value.trim(),
     apiKey: row.querySelector('[data-ep="apiKey"]').value.trim(),
@@ -1786,13 +1809,23 @@ let envOriginal = {};       // 渲染时的字段值：保存时只提交真正�
 let modOriginal = {};
 let settingsLoading = false;
 let settingsLoadSeq = 0;
+let settingsOriginalSignature = null;
+let settingsEditVersion = 0;
+let personaLoadSeq = 0;
+let personaEditVersion = 0;
+let personaOriginal = '';
+
+function settingsDirty() {
+  return (settingsOriginalSignature !== null && settingsFormSignature(false) !== settingsOriginalSignature)
+    || ($('personaText') && $('personaText').value !== personaOriginal);
+}
 
 function setSettingsEditorVisible(visible) {
   const editor = $('settingsEditor');
   if (editor) editor.hidden = !visible;
 }
 
-async function loadSettings(force = false) {
+async function loadSettings(force = false, saved = false) {
   const body = $('settingsBody');
   if (!api) return;
 
@@ -1808,8 +1841,13 @@ async function loadSettings(force = false) {
     return;
   }
 
+  if (force && !saved && settingsDirty()
+      && !window.confirm('设置有未保存的修改，重新读取会丢弃这些修改，继续？')) return;
+  const beforeSignature = settingsFormSignature();
+  const version = settingsEditVersion + personaEditVersion;
   const loadId = ++settingsLoadSeq;
   settingsLoading = true;
+  $('btnSaveSettings').disabled = true;
   try {
     // 只在完全没有内容时才放占位。已经渲染过就保留旧内容，
     // 等新数据到了再整体替换——否则会出现「配置区被清空、人格卡还留着上次内容」
@@ -1824,7 +1862,8 @@ async function loadSettings(force = false) {
       api.get_mod_config().catch(() => null),
     ]);
     // 用户点了「重新读取」或又触发一次加载时，旧结果不能再覆盖新结果。
-    if (loadId !== settingsLoadSeq) return;
+    if (loadId !== settingsLoadSeq || settingsFormSignature() !== beforeSignature
+        || version !== settingsEditVersion + personaEditVersion) return;
     if (!env || !env.ok) {
       // 配置现在直接读文件，不依赖主播程序；走到这里说明 .env 真的读不出来。
       setSettingsEditorVisible(false);
@@ -1850,7 +1889,10 @@ async function loadSettings(force = false) {
     personaCache = null;   // 强制刷新一次人格卡
     loadPersona();
   } finally {
-    if (loadId === settingsLoadSeq) settingsLoading = false;
+    if (loadId === settingsLoadSeq) {
+      settingsLoading = false;
+      $('btnSaveSettings').disabled = !body.querySelector('.set-group');
+    }
   }
 }
 
@@ -1937,6 +1979,7 @@ function renderSettingsBody(env, mod) {
   body.querySelectorAll('[data-scope="mod"][data-key]').forEach((node) => {
     modOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
   });
+  settingsOriginalSignature = settingsFormSignature(false);
 }
 
 /* 抖音直播间的「验证」：粘贴完立刻试解析，不用等重启才发现连错房间 */
@@ -1979,7 +2022,7 @@ function bindDouyinCheck() {
   });
 }
 
-function settingsFormSignature() {
+function settingsFormSignature(includePersona = true) {
   const fields = [...document.querySelectorAll('#settingsBody [data-scope][data-key]')]
     .map((node) => [node.dataset.scope, node.dataset.key, node.value]);
   const endpoints = [...document.querySelectorAll('.ep-row')].map((row) => {
@@ -1992,11 +2035,12 @@ function settingsFormSignature() {
   return JSON.stringify({
     fields,
     endpoints,
-    persona: $('personaText') ? $('personaText').value : '',
+    persona: includePersona && $('personaText') ? $('personaText').value : '',
   });
 }
 
 async function saveSettings() {
+  if (!api || settingsLoading) return;
   const btn = $('btnSaveSettings');
   btn.disabled = true;
   const env = {};
@@ -2032,14 +2076,14 @@ async function saveSettings() {
       for (let i = 0; i < all.length; i += 1) {
         const item = all[i];
         if (!item.baseUrl || !item.model) continue;
-        const keyInput = epRows[i] ? epRows[i].querySelector('[data-ep="apiKey"]') : null;
-        const existing = Boolean(keyInput && (keyInput.placeholder || '').includes('已设置'));
+        const existing = item.apiKeySet;
         if (!item.apiKey && !existing) {
           appendLog(`第 ${i + 1} 个模型端点还没填 API Key`, 'bad');
           btn.disabled = false;
           return;
         }
-        items.push(item);
+        const { apiKeySet, apiKeyTail, ...payload } = item;
+        items.push(payload);
       }
       if (!items.length) {
         appendLog('至少要有一个填好接口地址和模型的端点', 'bad');
@@ -2088,7 +2132,7 @@ async function saveSettings() {
   } finally {
     btn.disabled = false;
     // 失败或保存期间又改了表单时不重读，避免清空当前输入。
-    if (reloadAfterSave) loadSettings(true);
+    if (reloadAfterSave) loadSettings(true, true);
   }
 }
 
@@ -2317,7 +2361,8 @@ function setEnvEditorStatus(text, tone) {
 function closeEnvEditor() {
   envEditorSeq += 1;
   const modal = $('envEditor');
-  if (modal) modal.hidden = true;
+  envEditorLoaded = false;
+  if (modal) closeModal(modal);
 }
 
 async function openEnvEditor(notice = '') {
@@ -2326,7 +2371,8 @@ async function openEnvEditor(notice = '') {
   const textarea = $('envEditorText');
   if (!modal || !textarea) return;
   const seq = ++envEditorSeq;
-  modal.hidden = false;
+  envEditorLoaded = false;
+  openModal(modal, $('envEditorClose'));
   $('envEditorHint').textContent = notice
     || '填写模型接口（OpenAI 兼容）和直播间号后保存；修改会先备份为 .env.bak。';
   textarea.value = '';
@@ -2337,6 +2383,7 @@ async function openEnvEditor(notice = '') {
     const data = await api.get_env_text();
     if (seq !== envEditorSeq) return;
     if (!data || !data.ok) throw new Error((data && data.message) || '读取失败');
+    envEditorLoaded = true;
     textarea.value = data.text || '';
     textarea.scrollTop = 0;
     textarea.setSelectionRange(0, 0);
@@ -2347,15 +2394,17 @@ async function openEnvEditor(notice = '') {
     if (seq === envEditorSeq) setEnvEditorStatus(`读取失败：${err}`, 'bad');
   } finally {
     if (seq === envEditorSeq) {
-      textarea.disabled = false;
-      $('envEditorSave').disabled = false;
-      textarea.focus();
+      textarea.disabled = !envEditorLoaded;
+      $('envEditorSave').disabled = !envEditorLoaded || envEditorBusy;
+      if (envEditorLoaded && modal.contains(document.activeElement)) textarea.focus();
     }
   }
 }
 
 async function saveEnvEditor() {
-  if (!api || envEditorBusy) return;
+  if (!api || envEditorBusy || !envEditorLoaded) return;
+  if (!$('envEditorText').value.trim()
+      && !window.confirm('确定清空 .env 配置？模型密钥和直播间等配置会被清除。')) return;
   envEditorBusy = true;
   const button = $('envEditorSave');
   const label = button.textContent;
@@ -2381,7 +2430,7 @@ async function saveEnvEditor() {
     appendLog(`保存 .env 失败：${err}`, 'bad');
   } finally {
     envEditorBusy = false;
-    button.disabled = false;
+    button.disabled = !envEditorLoaded;
     button.textContent = label;
   }
 }
@@ -2676,42 +2725,11 @@ async function installDependencies() {
 }
 
 async function makeObsScene() {
-  if (!api || toolBusy) return null;
-  toolBusy = true;
-  setToolBusy(true);
-  const button = $('btnGuideObsAction');
-  const label = button ? button.textContent : '';
-  if (button) button.textContent = '生成中…';
-  setProgress(2, '准备生成 OBS 场景…');
-  let result = null;
-  try {
-    result = await api.make_obs_scene();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
-    if (result.ok) {
-      setProgress(100, 'OBS 场景已生成');
-      hideProgress(1500);
-    } else {
-      hideProgress(0);
-    }
-  } catch (err) {
-    appendLog(`生成 OBS 场景失败：${err}`, 'bad');
-    hideProgress(0);
-  } finally {
-    if (button) button.textContent = label;
-    toolBusy = false;
-    setToolBusy(false);
-  }
-  return result;
+  return saveObs(true);
 }
 
 async function openObs() {
-  if (!api || toolBusy) return;
-  try {
-    const result = await api.open_obs();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
-  } catch (err) {
-    appendLog(`打开 OBS 失败：${err}`, 'bad');
-  }
+  return openObsFromPage();
 }
 
 async function loginBilibili() {
@@ -2734,13 +2752,13 @@ async function stopHostAction() {
     const result = await api.stop_host();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     stopPolling();
-    refresh();
   } catch (err) {
     appendLog(`停止失败：${err}`, 'bad');
   } finally {
     toolBusy = false;
     setToolBusy(false);
     setObsBusy(false);
+    refresh();
   }
 }
 
@@ -2760,7 +2778,6 @@ async function restartHostAction() {
       loadNetwork();
       loadObs();
       hideProgress(1200);
-      refresh();
     } else {
       hideProgress(0);
     }
@@ -2771,6 +2788,7 @@ async function restartHostAction() {
     toolBusy = false;
     setToolBusy(false);
     setObsBusy(false);
+    refresh();
   }
 }
 
@@ -2785,7 +2803,7 @@ const OBS_PRESETS = {
     components: {
       status: { left: 24, top: 24, width: 408, height: 258 },
       subtitle: { left: 456, top: 856, width: 1040, height: 200 },
-      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      avatar: { left: 1320, top: 360, width: 600, height: 720 },
       music: { left: 660, top: 24, width: 600, height: 220 },
     },
     delay: 0,
@@ -2799,7 +2817,7 @@ const OBS_PRESETS = {
     components: {
       status: { left: 1488, top: 24, width: 408, height: 258 },
       subtitle: { left: 24, top: 856, width: 1040, height: 200 },
-      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      avatar: { left: 1320, top: 360, width: 600, height: 720 },
       music: { left: 24, top: 24, width: 600, height: 220 },
     },
     delay: 0,
@@ -2813,7 +2831,7 @@ const OBS_PRESETS = {
     components: {
       status: { left: 24, top: 24, width: 408, height: 288 },
       subtitle: { left: 0, top: 890, width: 1520, height: 166 },
-      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      avatar: { left: 1320, top: 360, width: 600, height: 720 },
       music: { left: 660, top: 24, width: 600, height: 220 },
     },
     delay: 0,
@@ -2827,7 +2845,7 @@ const OBS_PRESETS = {
     components: {
       status: { left: 24, top: 24, width: 408, height: 258 },
       subtitle: { left: 456, top: 856, width: 1040, height: 200 },
-      avatar: { left: 1390, top: 370, width: 600, height: 720 },
+      avatar: { left: 1320, top: 360, width: 600, height: 720 },
       music: { left: 660, top: 24, width: 600, height: 220 },
     },
     delay: 0,
@@ -2858,6 +2876,7 @@ const OBS_PART_LABELS = {
 let obsBusy = false;
 let obsDirty = false;
 let obsLoadSeq = 0;
+let obsEditVersion = 0;
 let obsApplying = false;
 let obsCanvasState = { width: 1920, height: 1080 };
 // 没有真实布局、用户也还没选预设时，预览区显示空状态而不是一块黑画布
@@ -2964,8 +2983,16 @@ function fillObsForm(obs) {
   if (hint) hint.textContent = preset ? `当前预设：${OBS_PRESETS[preset].name}` : '当前是自定义布局；修改后点「应用并生成场景」。';
 }
 
+function showObsPending() {
+  $('obsSummaryDetail').textContent = '当前布局待应用；打开 OBS 时会先保存并生成场景。';
+  $('obsSummaryDot').dataset.tone = 'warn';
+  state.obsSceneOk = false;
+}
+
 function markObsCustom() {
+  obsEditVersion += 1;
   obsDirty = true;
+  showObsPending();
   document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => { radio.checked = false; });
   const hint = $('obsPresetHint');
   if (hint) hint.textContent = '当前是自定义布局；修改后点「应用并生成场景」。';
@@ -2974,7 +3001,9 @@ function markObsCustom() {
 function selectObsPreset(name) {
   const preset = OBS_PRESETS[name];
   if (!preset) return;
+  obsEditVersion += 1;
   obsDirty = true;
+  showObsPending();
   // 选了预设就有布局可看，空状态该让位
   obsPreviewReady = true;
   setObsFields({ ...preset, preset });
@@ -3192,11 +3221,15 @@ function setObsBusy(busy) {
 async function loadObs(force = false) {
   if (!api) return;
   if (!force && obsDirty) return;   // 保留还没保存的布局修改
+  if (force && obsDirty && !window.confirm('布局有未保存的修改，重新检测会丢弃这些修改，继续？')) return;
+  const version = obsEditVersion;
+  const signature = JSON.stringify(readObsForm());
   const seq = ++obsLoadSeq;
   try {
     const data = await api.get_obs_config();
     // OBS 探测可能要几秒；等待期间用户已经选预设/拖布局时，不能拿旧值盖掉。
-    if (seq !== obsLoadSeq || (!force && obsDirty)) return;
+    if (seq !== obsLoadSeq || version !== obsEditVersion
+        || signature !== JSON.stringify(readObsForm())) return;
     if (!data || !data.ok) {
       const hint = $('obsHint');
       if (hint) hint.textContent = (data && data.message) || '读不到 OBS 配置';
@@ -3214,15 +3247,18 @@ async function loadObs(force = false) {
     $('obsState').textContent = running ? '运行中（生成前请先退出）' : '未运行';
     $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
     $('obsScenePath').textContent = data.scenePath
-      ? `${data.scenePath}${data.sceneExists ? ' · 已生成' : ' · 还没生成'}`
+      ? `${data.scenePath}${data.sceneReady ? ' · 当前布局已应用' : data.sceneExists ? ' · 文件存在，待更新' : ' · 还没生成'}`
       : '—';
     $('obsProfilePath').textContent = data.profilePath || '—';
     $('obsExePath').textContent = data.obsPath || '没找到 OBS';
     $('obsSummaryState').textContent = running ? 'OBS 正在运行' : 'OBS 未运行';
-    let summary = data.sceneExists ? '场景已生成' : '场景还没生成，先选预设并应用';
-    if (data.sceneExists && running) summary += '；生成前请先退出 OBS';
+    let summary = data.sceneReady
+      ? '当前布局已应用，打开时不会重复生成场景'
+      : data.sceneExists ? '当前布局待应用，旧场景需要更新' : '场景还没生成，打开时会先应用当前布局';
+    if (!data.sceneReady && running) summary += '；请先退出 OBS';
     $('obsSummaryDetail').textContent = summary;
-    $('obsSummaryDot').dataset.tone = running ? 'ok' : 'warn';
+    $('obsSummaryDot').dataset.tone = data.sceneReady ? 'ok' : 'warn';
+    state.obsSceneOk = Boolean(data.sceneReady);
     fillObsForm(data.obs || {});
     obsDirty = false;
     obsPreviewReady = true;
@@ -3234,7 +3270,8 @@ async function loadObs(force = false) {
         : '主播程序未启动；布局和场景保存后，下次启动生效。生成场景前先退出 OBS。';
     }
   } catch (err) {
-    if (seq !== obsLoadSeq) return;
+    if (seq !== obsLoadSeq || version !== obsEditVersion
+        || signature !== JSON.stringify(readObsForm())) return;
     const hint = $('obsHint');
     if (hint) hint.textContent = `读取 OBS 配置失败：${err}`;
     $('obsSummaryState').textContent = '读取 OBS 配置失败';
@@ -3243,60 +3280,92 @@ async function loadObs(force = false) {
   }
 }
 
-async function saveObs(generate = false) {
-  if (!api || obsBusy || toolBusy) return;
-  const obs = readObsForm();
-  const error = validateObsForm(obs);
-  if (error) {
-    $('obsHint').textContent = error;
-    appendLog(error, 'bad');
-    return;
-  }
+async function saveObs(generate = false, openAfter = false) {
+  if (!api || obsBusy || toolBusy) return { ok: false };
   obsBusy = true;
   toolBusy = true;
+  if (generate) obsLoadSeq += 1;
   setObsBusy(true);
   setToolBusy(true);
-  const button = generate ? $('btnObsApply') : $('btnObsSave');
+  const button = openAfter ? $('btnObsOpen') : generate ? $('btnObsApply') : $('btnObsSave');
   const label = button.textContent;
-  button.textContent = generate ? '应用并生成中…' : '保存中…';
+  button.textContent = openAfter ? '准备场景并打开…' : generate ? '应用并生成中…' : '保存中…';
+  const fail = (message) => {
+    $('obsHint').textContent = message;
+    appendLog(message, 'bad');
+    hideProgress(0);
+    return { ok: false, message };
+  };
   try {
-    const saved = await api.save_obs_config({ obs });
-    appendLog(saved.message || '', saved.ok ? 'ok' : 'bad');
-    if (!saved.ok) {
-      $('obsHint').textContent = saved.message || '保存 OBS 布局失败';
-      return;
+    let current = null;
+    if (generate) {
+      current = await api.get_obs_config();
+      if (!current || !current.ok) return fail(current?.message || '读取 OBS 配置失败，未打开 OBS');
+      if (current.obsRunning) {
+        if (openAfter && current.sceneReady && !obsDirty) {
+          const message = 'OBS 已在运行，当前布局已应用，无需重复打开。';
+          $('obsHint').textContent = message;
+          appendLog(message, 'ok');
+          return { ok: true, alreadyRunning: true, message };
+        }
+        return fail('OBS 正在运行；请先完全退出 OBS，再应用布局或打开。');
+      }
+      if (openAfter && obsDirty && !window.confirm('当前布局有待应用的修改，保存并生成场景后打开 OBS？')) {
+        $('obsHint').textContent = '已取消打开 OBS，布局修改已保留。';
+        return { ok: false, cancelled: true };
+      }
+      if (!obsDirty) {
+        fillObsForm(current.obs || {});
+        obsPreviewReady = true;
+        renderObsPreview();
+      }
     }
-    if (!generate) {
-      obsDirty = false;
-      await loadObs();
-      $('obsHint').textContent = saved.hostRunning
-        ? '布局已保存；点「重启主播程序」后生效。'
-        : '布局已保存；下次启动主播程序生效。';
-      return;
-    }
-    if (saved.obsRunning) {
-      $('obsHint').textContent = '布局已保存，但 OBS 正在运行；先完全退出 OBS 再点「应用并生成场景」。';
-      return;
-    }
-    setProgress(3, '生成 OBS 场景…');
-    const result = await api.make_obs_scene();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
-    if (result.ok) {
+    const obs = readObsForm();
+    const error = validateObsForm(obs);
+    if (error) return fail(error);
+    if (!generate) obsLoadSeq += 1;
+    const needsApply = !openAfter || obsDirty || !current.sceneReady;
+    let result = { ok: true };
+    let hostRunning = Boolean(current?.hostRunning);
+    if (needsApply) {
+      const saved = await api.save_obs_config({ obs });
+      if (!saved || !saved.ok) return fail(saved?.message || '保存 OBS 布局失败');
+      appendLog(saved.message || 'OBS 布局已保存', 'ok');
+      hostRunning = Boolean(saved.hostRunning);
+      showObsPending();
+      if (!generate) {
+        obsDirty = false;
+        await loadObs();
+        $('obsHint').textContent = saved.hostRunning
+          ? '只保存了布局，OBS 场景尚未更新；先退出 OBS，点「应用并生成场景」，再重启主播程序。'
+          : '只保存了布局，OBS 场景尚未更新；先退出 OBS，点「应用并生成场景」，再启动主播程序。';
+        return saved;
+      }
+      if (saved.obsRunning) return fail('布局已保存，但 OBS 正在运行；先完全退出 OBS 再应用场景。');
+      setProgress(3, '生成 OBS 场景…');
+      result = await api.make_obs_scene();
+      if (!result || !result.ok) return fail(result?.message || '生成 OBS 场景失败，未打开 OBS');
+      appendLog(result.message || 'OBS 场景已生成', 'ok');
       setProgress(100, 'OBS 场景已生成');
       hideProgress(1400);
       obsDirty = false;
       await loadObs();
-      $('obsHint').textContent = saved.hostRunning
+    }
+    if (openAfter) {
+      button.textContent = '正在打开 OBS…';
+      result = await api.open_obs();
+      if (!result || !result.ok) return fail(result?.message || '打开 OBS 失败');
+      appendLog(result.message || '正在打开 OBS', 'ok');
+      $('obsHint').textContent = (result.message || '正在打开 OBS')
+        + (hostRunning ? '；布局有改动时，重启主播程序后生效。' : '；启动主播程序后可查看直播画面。');
+    } else {
+      $('obsHint').textContent = hostRunning
         ? '场景已生成；点「重启主播程序」后布局生效。'
         : '场景已生成；启动主播程序后布局生效。';
-    } else {
-      hideProgress(0);
-      $('obsHint').textContent = result.message || '生成 OBS 场景失败';
     }
+    return result;
   } catch (err) {
-    appendLog(`OBS 操作失败：${err}`, 'bad');
-    $('obsHint').textContent = `OBS 操作失败：${err}`;
-    hideProgress(0);
+    return fail(`OBS 操作失败：${err}`);
   } finally {
     button.textContent = label;
     obsBusy = false;
@@ -3307,19 +3376,7 @@ async function saveObs(generate = false) {
 }
 
 async function openObsFromPage() {
-  if (!api || obsBusy || toolBusy) return;
-  obsBusy = true;
-  setObsBusy(true);
-  try {
-    const result = await api.open_obs();
-    appendLog(result.message || '', result.ok ? 'ok' : 'bad');
-    $('obsHint').textContent = result.message || '';
-  } catch (err) {
-    $('obsHint').textContent = `打开 OBS 失败：${err}`;
-  } finally {
-    obsBusy = false;
-    setObsBusy(false);
-  }
+  return saveObs(true, true);
 }
 
 async function previewObs() {
@@ -3344,6 +3401,7 @@ let pluginItems = [];
 let pluginRemote = '';
 let pluginBusy = false;
 let pluginDetailId = '';
+let pluginLoadSeq = 0;
 
 function pluginTypeName(type) {
   return type === 'python' ? '运行时' : type === 'persona' ? '人设' : type === 'game' ? '游戏' : type;
@@ -3421,7 +3479,35 @@ function pluginPermissionLabel(perm) {
   return { speak: '发言', memory: '记忆', status: '读取状态' }[perm] || perm;
 }
 
-let pluginDetailReturnFocus = null;
+const modalStack = [];
+const modalReturnFocus = new Map();
+
+function modalFocusables(modal) {
+  return [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+    .filter((node) => !node.disabled && node.getAttribute('tabindex') !== '-1'
+      && !node.closest('[hidden]') && node.getClientRects().length);
+}
+
+function openModal(modal, initial) {
+  if (modal.hidden) {
+    modalReturnFocus.set(modal, document.activeElement);
+    modalStack.push(modal);
+  }
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  if (initial) initial.focus();
+}
+
+function closeModal(modal) {
+  if (modal.hidden) return;
+  modal.hidden = true;
+  const index = modalStack.indexOf(modal);
+  if (index >= 0) modalStack.splice(index, 1);
+  document.body.classList.toggle('modal-open', modalStack.length > 0);
+  const opener = modalReturnFocus.get(modal);
+  modalReturnFocus.delete(modal);
+  if (opener && document.contains(opener)) opener.focus();
+}
 
 function openPluginDetail(item) {
   if (!item) return;
@@ -3500,20 +3586,13 @@ function openPluginDetail(item) {
     if ((item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
-  pluginDetailReturnFocus = document.activeElement;
-  modal.hidden = false;
-  document.body.classList.add('modal-open');
-  const closeBtn = $('pdClose');
-  if (closeBtn) closeBtn.focus();
+  openModal(modal, $('pdClose'));
 }
 
 function closePluginDetail() {
   pluginDetailId = '';
   const modal = $('pluginDetail');
-  if (modal) modal.hidden = true;
-  document.body.classList.remove('modal-open');
-  if (pluginDetailReturnFocus && document.contains(pluginDetailReturnFocus)) pluginDetailReturnFocus.focus();
-  pluginDetailReturnFocus = null;
+  if (modal) closeModal(modal);
 }
 
 function renderPlugins() {
@@ -3650,8 +3729,12 @@ async function loadPlugins() {
   if (!api) return;
   const grid = $('pluginGrid');
   const count = $('pluginCount');
+  const seq = ++pluginLoadSeq;
+  const sourceBefore = $('pluginSource').value;
+  const sourceClean = sourceBefore === pluginRemote;
   try {
     const data = await api.list_plugins();
+    if (seq !== pluginLoadSeq) return;
     if (!data || !data.ok) {
       if (grid) grid.innerHTML = '<p class="empty-note">读不到插件列表</p>';
       if (count) count.textContent = '';
@@ -3660,7 +3743,7 @@ async function loadPlugins() {
     pluginItems = data.items || [];
     pluginRemote = data.remoteSource || '';
     const sourceInput = $('pluginSource');
-    if (sourceInput && document.activeElement !== sourceInput) sourceInput.value = pluginRemote;
+    if (sourceInput && sourceClean && sourceInput.value === sourceBefore) sourceInput.value = pluginRemote;
     const hint = $('pluginSourceHint');
     if (hint) hint.textContent = pluginRemote
       ? `当前：远程插件源 ${pluginRemote}`
@@ -3668,10 +3751,21 @@ async function loadPlugins() {
     renderPlugins();
     syncGameNav();
   } catch (err) {
+    if (seq !== pluginLoadSeq) return;
     if (grid) grid.innerHTML = '<p class="empty-note">读取插件列表失败</p>';
     if (count) count.textContent = '';
     appendLog(`读取插件列表失败：${err}`, 'bad');
   }
+}
+
+async function syncGameAdapters() {
+  const seq = ++gamesLoadSeq;
+  const data = await api.get_games().catch(() => null);
+  if (seq !== gamesLoadSeq || !data || !data.ok) return;
+  const draft = $('gamesBody').querySelector('.game-card') ? readGamesFromDom() : null;
+  gamesCache = { ...data, ...(draft || {}), kinds: data.kinds || {}, gameKinds: data.gameKinds || {} };
+  if (draft) renderGames(gamesCache);
+  await loadGameEnvironment();
 }
 
 async function runPluginAction(item, action) {
@@ -3686,6 +3780,7 @@ async function runPluginAction(item, action) {
   if (action === 'rollback' && !window.confirm(`把「${item.name}」回滚到上一个备份版本？`)) return;
 
   pluginBusy = true;
+  pluginLoadSeq += 1;
   renderPlugins();
   const labels = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖' };
   try {
@@ -3702,12 +3797,17 @@ async function runPluginAction(item, action) {
   } catch (err) {
     appendLog(`插件操作失败：${err}`, 'bad');
   } finally {
-    pluginBusy = false;
-    await loadPlugins();
-    if (pluginDetailId) {
-      const fresh = pluginItems.find((entry) => entry.id === pluginDetailId);
-      if (fresh) openPluginDetail(fresh);
-      else closePluginDetail();
+    try {
+      await loadPlugins();
+      await syncGameAdapters();
+    } finally {
+      pluginBusy = false;
+      renderPlugins();
+      if (pluginDetailId) {
+        const fresh = pluginItems.find((entry) => entry.id === pluginDetailId);
+        if (fresh) openPluginDetail(fresh);
+        else closePluginDetail();
+      }
     }
   }
 }
@@ -3720,6 +3820,7 @@ async function loadPluginSource() {
     return;
   }
   pluginBusy = true;
+  pluginLoadSeq += 1;
   renderPlugins();
   try {
     const result = await api.refresh_plugin_catalog(url);
@@ -3728,18 +3829,29 @@ async function loadPluginSource() {
   } catch (err) {
     $('pluginHint').textContent = `加载插件源失败：${err}`;
   } finally {
-    pluginBusy = false;
-    await loadPlugins();
+    try {
+      await loadPlugins();
+    } finally {
+      pluginBusy = false;
+      renderPlugins();
+    }
   }
 }
 
 async function clearPluginSource() {
   if (!api || pluginBusy) return;
+  pluginBusy = true;
+  pluginLoadSeq += 1;
   try {
     const result = await api.clear_plugin_source();
     appendLog((result && result.message) || '已清除远程插件源', result && result.ok ? 'ok' : 'bad');
   } finally {
-    await loadPlugins();
+    try {
+      await loadPlugins();
+    } finally {
+      pluginBusy = false;
+      renderPlugins();
+    }
   }
 }
 
@@ -3752,6 +3864,17 @@ async function openPluginDir() {
 /* ---------- 启动 ---------- */
 
 function bind() {
+  document.addEventListener('focusin', (event) => {
+    const modal = modalStack[modalStack.length - 1];
+    if (modal && !modal.contains(event.target)) {
+      const first = modalFocusables(modal)[0];
+      if (first) first.focus();
+    }
+  });
+  for (const event of ['input', 'change']) {
+    $('settingsBody').addEventListener(event, () => { settingsEditVersion += 1; });
+    $('personaText').addEventListener(event, () => { personaEditVersion += 1; });
+  }
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
@@ -3802,9 +3925,21 @@ function bind() {
     if (event.target === $('envEditor')) closeEnvEditor();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      if (pluginDetailId) closePluginDetail();
-      if (!$('envEditor').hidden) closeEnvEditor();
+    const modal = modalStack[modalStack.length - 1];
+    if (modal && event.key === 'Tab') {
+      const nodes = modalFocusables(modal);
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (first && ((event.shiftKey ? document.activeElement === first : document.activeElement === last)
+          || !modal.contains(document.activeElement))) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+    if (modal && event.key === 'Escape') {
+      event.preventDefault();
+      if (modal.id === 'pluginDetail') closePluginDetail();
+      else closeEnvEditor();
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's'
         && !$('envEditor').hidden) {
@@ -3905,11 +4040,7 @@ function bind() {
   $('btnSaveSettings').addEventListener('click', saveSettings);
   // 人格卡单独存：改完一大段角色卡，不该翻到页底去找「保存设置」
   $('btnSavePersona').addEventListener('click', (e) => withBusy(e.currentTarget, savePersona));
-  $('btnReloadSettings').addEventListener('click', (e) => withBusy(e.currentTarget, () => {
-    settingsCache = null;
-    personaCache = null;
-    return loadSettings(true);
-  }));
+  $('btnReloadSettings').addEventListener('click', (e) => withBusy(e.currentTarget, () => loadSettings(true)));
 
   // 启动就预取配置：等用户点开设置页时缓存已经就绪，连第一次都不会闪。
   // 放在 setTimeout 里避免和首屏渲染抢时间。

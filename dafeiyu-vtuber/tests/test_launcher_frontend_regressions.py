@@ -1,0 +1,471 @@
+"""Offline launcher behavior regressions. Python stdlib + installed Node, no npm/browser.
+
+The small DOM below implements only selectors/events used by the launcher. It executes
+unmodified app.js against real index.html and observes values, messages, API payloads,
+focus and rendered options. It deliberately does not claim CSS/layout/browser coverage.
+"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+NODE = shutil.which('node')
+
+HARNESS = r'''
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const root = process.argv[1];
+const html = fs.readFileSync(root + '/launcher_ui/index.html', 'utf8');
+const source = fs.readFileSync(root + '/launcher_ui/app.js', 'utf8');
+const decode = s => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+class Element {
+  constructor(tag, doc) {
+    this.tagName = tag.toUpperCase(); this.doc = doc; this.parentElement = null;
+    this.children = []; this.attrs = {}; this.dataset = {}; this.style = {};
+    this.events = {}; this._text = ''; this._value = null; this.hidden = false;
+    this.disabled = false; this.checked = false; this.clientWidth = 700;
+    this.classList = {
+      contains: x => this.className.split(/\s+/).includes(x),
+      add: (...xs) => this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...xs])].join(' '),
+      remove: (...xs) => this.className = this.className.split(/\s+/).filter(x => !xs.includes(x)).join(' '),
+      toggle: (x, on) => { const yes = on === undefined ? !this.classList.contains(x) : on;
+        if (yes) this.classList.add(x); else this.classList.remove(x); return yes; },
+    };
+  }
+  setAttribute(k, v) {
+    v = String(v); this.attrs[k] = v;
+    if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
+    if (['hidden', 'disabled', 'checked'].includes(k)) this[k] = true;
+    if (k === 'value') this._value = v;
+  }
+  getAttribute(k) {
+    if (k.startsWith('data-')) return this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] ?? null;
+    if (['hidden', 'disabled', 'checked'].includes(k)) return this[k] ? '' : null;
+    return this.attrs[k] ?? null;
+  }
+  removeAttribute(k) { delete this.attrs[k]; if (k === 'disabled') this.disabled = false; }
+  get id() { return this.attrs.id || ''; } set id(v) { this.attrs.id = v; }
+  get className() { return this.attrs.class || ''; } set className(v) { this.attrs.class = v; }
+  get type() { return this.attrs.type || ''; } set type(v) { this.attrs.type = v; }
+  get placeholder() { return this.attrs.placeholder || ''; } set placeholder(v) { this.attrs.placeholder = v; }
+  get value() {
+    if (this._value !== null) return this._value;
+    if (this.tagName === 'SELECT') { const o = this.options.find(x => x.attrs.selected !== undefined) || this.options[0]; return o ? o.value : ''; }
+    return this.tagName === 'OPTION' ? this._text.trim() : '';
+  }
+  set value(v) { this._value = String(v); }
+  get options() { return this.children.filter(x => x.tagName === 'OPTION'); }
+  get textContent() { return this._text + this.children.map(x => x.textContent).join(''); }
+  set textContent(v) { this._text = String(v); this.children = []; }
+  set innerHTML(v) { this.replaceChildren(); parse(v, this); }
+  get innerHTML() { return this.textContent; }
+  append(...xs) { for (const x of xs) { x.parentElement = this; this.children.push(x); } }
+  appendChild(x) { this.append(x); return x; }
+  replaceChildren(...xs) { for (const x of this.children) x.parentElement = null; this.children = []; this._text = ''; this.append(...xs); }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(x => x !== this); this.parentElement = null; }
+  get firstElementChild() { return this.children[0]; }
+  get isConnected() { return this.doc.contains(this); }
+  contains(el) { return this === el || this.children.some(x => x.contains(el)); }
+  matches(sel) {
+    return sel.split(',').some(raw => {
+      let s = raw.trim();
+      if (s.includes(':not(')) { let rejects = []; s = s.replace(/:not\(([^)]+)\)/g, (_, q) => { rejects.push(q); return ''; }); if (rejects.some(q => this.matches(q))) return false; }
+      if (s.includes(':checked')) { if (!this.checked) return false; s = s.replace(':checked', ''); }
+      if (s.includes(':disabled')) { if (!this.disabled) return false; s = s.replace(':disabled', ''); }
+      const attrs = [...s.matchAll(/\[([^\]=]+)(?:=["']?([^\]"']*)["']?)?\]/g)];
+      s = s.replace(/\[[^\]]+\]/g, '');
+      for (const [, k, v] of attrs) { const got = k === 'disabled' ? (this.disabled ? '' : null) : this.getAttribute(k); if (got === null || (v !== undefined && got !== v)) return false; }
+      const id = /#([\w-]+)/.exec(s); if (id && this.id !== id[1]) return false;
+      for (const [, c] of s.matchAll(/\.([\w-]+)/g)) if (!this.classList.contains(c)) return false;
+      const tag = /^[\w-]+/.exec(s); return !tag || this.tagName === tag[0].toUpperCase();
+    });
+  }
+  querySelectorAll(sel) {
+    const found = []; const parts = sel.split(',').map(x => x.trim().split(/\s+(?![^\[]*\])/).filter(x => x !== '>'));
+    const visit = n => { for (const el of n.children) { if (parts.some(ps => {
+      if (!el.matches(ps[ps.length - 1])) return false;
+      let parent = el.parentElement;
+      for (let i = ps.length - 2; i >= 0; --i) { while (parent && !parent.matches(ps[i])) parent = parent.parentElement; if (!parent) return false; parent = parent.parentElement; }
+      return true;
+    })) found.push(el); visit(el); } }; visit(this); return found;
+  }
+  querySelector(s) { return this.querySelectorAll(s)[0] || null; }
+  closest(s) { let n = this; while (n) { if (n.matches(s)) return n; n = n.parentElement; } return null; }
+  addEventListener(t, f) { (this.events[t] ||= []).push(f); }
+  removeEventListener() {}
+  async emit(t, extra = {}) {
+    const ev = { target: this, key: '', shiftKey: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra };
+    let n = this; while (n) { ev.currentTarget = n; for (const f of n.events[t] || []) await f(ev); if (n['on' + t]) await n['on' + t](ev); if (ev.stopped) break; n = n.parentElement; } return ev;
+  }
+  focus() { if (!this.disabled) { this.doc.activeElement = this; void this.emit('focusin'); } }
+  getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 700, height: 400 }; }
+  setSelectionRange() {} scrollIntoView() {} scrollTo() {}
+}
+function parse(text, parent) {
+  const stack = [parent];
+  for (const tok of String(text).match(/<!--[\s\S]*?-->|<[^>]+>|[^<]+/g) || []) {
+    if (/^<!--|^<!doctype/i.test(tok)) continue;
+    if (tok.startsWith('</')) { const tag = tok.slice(2, -1).toUpperCase().trim(); while (stack.length > 1) { if (stack.pop().tagName === tag) break; } continue; }
+    if (tok.startsWith('<')) { const m = /^<([\w-]+)/.exec(tok); if (!m) continue; const el = new Element(m[1], parent.doc);
+      const attrs = tok.slice(m[0].length, -1); for (const a of attrs.matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) el.setAttribute(a[1], decode(a[2] ?? a[3] ?? a[4] ?? ''));
+      stack[stack.length - 1].append(el); if (!/^(input|img|br|hr|meta|link|source)$/i.test(m[1])) stack.push(el);
+    } else stack[stack.length - 1]._text += decode(tok);
+  }
+}
+function fixture() {
+  const doc = new Element('document', null); doc.doc = doc; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
+  parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
+  const logs = []; const confirmations = []; const win = { innerHeight: 640, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
+  const sandbox = { document: doc, window: win, console, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
+  const ctx = vm.createContext(sandbox); vm.runInContext(source, ctx, { filename: 'app.js' });
+  const run = s => vm.runInContext(s, ctx);
+  ctx.logs = logs; run('appendLog = (text, tone) => logs.push({text, tone});');
+  const $ = id => doc.getElementById(id);
+  const api = { get_persona: async () => ({ ok: true, text: '', exists: true }), get_mod_config: async () => ({ ok: false }), save_env_config: async () => ({ ok: false, message: 'test keeps form visible' }), list_plugins: async () => ({ok: true, items: []}), get_games: async () => ({ok: true, games: [], kinds: {}}), get_game_environment: async () => ({ok: true, games: []}) };
+  ctx.bridge = api; run('api = bridge;');
+  const settings = (eps = [], value = 'saved') => ({ ok: true, endpoints: eps, groups: [{ id: 'ai', label: '主播 AI' }, { id: 'room', label: '直播间', fields: [{ key: 'ROOM', name: '直播间', value }] }] });
+  function render(env = settings()) { ctx.env = env; run('settingsCache = {env, mod: null}; renderSettingsBody(env, null);'); }
+  function bind() {
+    run('loadAvatarPacks = loadEnvForm = loadPaths = loadNetwork = refresh = async () => {};');
+    run('bind();');
+  }
+  return { ctx, run, doc, $, api, logs, confirmations, settings, render, bind };
+}
+const deferred = () => { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; }); return {promise, resolve, reject}; };
+const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+const endpoint = { id: 'stable-A', name: 'saved', baseUrl: 'https://model.invalid/v1', model: 'm', apiKeySet: true, apiKeyTail: '…abcd' };
+const tests = {};
+tests.endpoint_keeps_key_after_add_delete = async h => {
+  h.render(h.settings([endpoint])); await h.$('epAdd').emit('click');
+  const rows = h.doc.querySelectorAll('.ep-row'); await rows[1].querySelector('[data-ep-del]').emit('click');
+  let sent; h.api.save_env_config = async data => { sent = data; return {ok: false}; };
+  await h.run('saveSettings()');
+  assert.ok(sent, 'saving existing endpoint with blank key must reach backend');
+  assert.equal(sent.endpoints[0].id, endpoint.id); assert.equal(sent.endpoints[0].apiKey, '');
+  assert.ok(!h.logs.some(x => x.text.includes('还没填 API Key')));
+};
+tests.new_endpoint_requires_key_despite_placeholder = async h => {
+  h.render(h.settings([{...endpoint, id: '', apiKeySet: false}]));
+  h.doc.querySelector('[data-ep="apiKey"]').placeholder = '已设置'; let writes = 0;
+  h.api.save_env_config = async () => { writes++; return {ok: false}; }; await h.run('saveSettings()');
+  assert.equal(writes, 0); assert.ok(h.logs.some(x => x.text.includes('还没填 API Key')));
+};
+tests.new_endpoint_payload_has_blank_id = async h => {
+  h.render(h.settings([{...endpoint, id: '', apiKeySet: false}])); h.doc.querySelector('[data-ep="apiKey"]').value = 'new-key';
+  let sent; h.api.save_env_config = async data => { sent = data; return {ok: false}; }; await h.run('saveSettings()');
+  assert.equal(sent.endpoints[0].id, ''); assert.equal(sent.endpoints[0].apiKey, 'new-key');
+};
+tests.env_read_failure_keeps_save_disabled = async h => {
+  h.api.get_env_text = async () => ({ok: false, message: 'denied'}); let writes = 0; h.api.save_env_text = async () => { writes++; return {ok: false}; };
+  await h.run('openEnvEditor()'); assert.equal(h.$('envEditorSave').disabled, true);
+  await h.run('saveEnvEditor()'); assert.equal(writes, 0); assert.match(h.$('envEditorStatus').textContent, /读取失败/);
+};
+tests.env_read_success_allows_save = async h => {
+  h.api.get_env_text = async () => ({ok: true, text: 'KEY=secret', missing: []}); await h.run('openEnvEditor()');
+  assert.equal(h.$('envEditorSave').disabled, false); assert.equal(h.$('envEditorText').value, 'KEY=secret');
+};
+tests.persona_late_response_preserves_edit = async h => {
+  const d = deferred(); h.api.get_persona = () => d.promise; const p = h.run('loadPersona()'); h.$('personaText').value = 'new draft';
+  await h.$('personaText').emit('input'); d.resolve({ok: true, text: 'old server', exists: true}); await p;
+  assert.equal(h.$('personaText').value, 'new draft');
+};
+tests.persona_newest_request_wins = async h => {
+  const a = deferred(), b = deferred(); let n = 0; h.api.get_persona = () => ++n === 1 ? a.promise : b.promise;
+  const pa = h.run('loadPersona()'), pb = h.run('loadPersona()'); b.resolve({ok: true, text: 'newer'}); await pb; a.resolve({ok: true, text: 'older'}); await pa;
+  assert.equal(h.$('personaText').value, 'newer');
+};
+tests.settings_late_response_preserves_edit = async h => {
+  h.render(); const d = deferred(); h.api.get_env_config = () => d.promise; const p = h.run('loadSettings(true)');
+  h.$('set-env-ROOM').value = 'draft'; await h.$('set-env-ROOM').emit('input'); d.resolve(h.settings([], 'old')); await p;
+  assert.equal(h.$('set-env-ROOM').value, 'draft');
+};
+tests.settings_dirty_reload_can_cancel = async h => {
+  h.render(); h.$('set-env-ROOM').value = 'draft'; let reads = 0; h.api.get_env_config = async () => { reads++; return h.settings(); };
+  h.ctx.window.confirm = text => { h.confirmations.push(text); return false; }; await h.run('loadSettings(true)');
+  assert.equal(reads, 0); assert.equal(h.$('set-env-ROOM').value, 'draft'); assert.ok(h.confirmations.length);
+};
+tests.settings_actions_are_outside_persona = async h => {
+  assert.ok(!h.$('btnSaveSettings').closest('#settingsEditor'), 'settings actions must not be constrained by the persona container');
+  assert.equal(h.$('btnSaveSettings').closest('#panel-settings').id, 'panel-settings');
+};
+tests.obs_presets_fit_canvas = async h => {
+  for (const name of ['standard', 'right', 'fullscreen', 'minimal', 'portrait']) {
+    h.ctx.name = name; h.run('selectObsPreset(name)'); assert.equal(h.run('validateObsForm(readObsForm())'), '', name + ' must be saveable');
+  }
+};
+tests.obs_inputs_have_independent_names = async h => {
+  const fields = h.$('obsCustom').querySelectorAll('input[type="number"]'); const names = fields.map(e => e.getAttribute('aria-label'));
+  assert.equal(names.length, 25); assert.ok(names.every(Boolean), 'every coordinate/delay needs its own accessible name'); assert.equal(new Set(names).size, names.length);
+};
+tests.obs_forced_response_preserves_edit = async h => {
+  h.run("selectObsPreset('portrait')"); const d = deferred(); h.api.get_obs_config = () => d.promise; const p = h.run('loadObs(true)');
+  h.$('ogL').value = '31'; h.run('markObsCustom()'); d.resolve({ok: true, obs: {canvas: {width: 1920, height: 1080}}}); await p;
+  assert.equal(h.$('ogL').value, '31'); assert.equal(h.$('obsCanvas').value, '1080x1920');
+};
+tests.obs_dirty_refresh_can_cancel = async h => {
+  h.run("selectObsPreset('portrait')"); let reads = 0; h.api.get_obs_config = async () => { reads++; return {ok: false}; };
+  h.ctx.window.confirm = () => false; await h.run('loadObs(true)'); assert.equal(reads, 0);
+};
+tests.obs_save_only_explains_regenerate = async h => {
+  h.run("selectObsPreset('portrait')"); h.api.save_obs_config = async () => ({ok: true, hostRunning: true});
+  h.api.get_obs_config = async () => ({ok: true, obs: h.run('readObsForm()')}); await h.run('saveObs(false)');
+  assert.match(h.$('obsHint').textContent, /应用并生成场景/); assert.match(h.$('obsHint').textContent, /OBS|场景/);
+};
+tests.plugins_newest_list_wins = async h => {
+  const a = deferred(), b = deferred(); let n = 0; h.api.list_plugins = () => ++n === 1 ? a.promise : b.promise;
+  const pa = h.run('loadPlugins()'), pb = h.run('loadPlugins()');
+  b.resolve({ok: true, items: [{id: 'new', name: 'new plugin'}]}); await pb;
+  a.resolve({ok: true, items: [{id: 'old', name: 'old plugin'}]}); await pa;
+  assert.match(h.$('pluginGrid').textContent, /new plugin/); assert.doesNotMatch(h.$('pluginGrid').textContent, /old plugin/);
+};
+tests.plugins_source_draft_survives_blur = async h => {
+  h.$('pluginSource').value = 'before'; const d = deferred(); h.api.list_plugins = () => d.promise; const p = h.run('loadPlugins()');
+  h.$('pluginSource').value = 'draft source'; await h.$('pluginSource').emit('input'); h.$('btnPluginRefresh').focus(); d.resolve({ok: true, items: [], remoteSource: 'server source'}); await p;
+  assert.equal(h.$('pluginSource').value, 'draft source');
+};
+tests.plugin_action_syncs_adapter_options_without_losing_game_draft = async h => {
+  h.ctx.games = {ok: true, active: 'g1', games: [{id: 'g1', name: 'saved game', kind: 'old', baseUrl: 'local', note: ''}], kinds: {old: 'Old'}};
+  h.run('gamesCache = games; renderGames(games)'); h.doc.querySelector('[data-g="name"]').value = 'draft game';
+  h.api.get_games = async () => ({ok: true, games: [], kinds: {old: 'Old', added: 'New adapter'}, gameKinds: {added: {name: 'New adapter'}}});
+  h.api.set_plugin_enabled = async () => ({ok: true}); await h.run("runPluginAction({id:'p', name:'plugin'}, 'enable')");
+  assert.equal(h.doc.querySelector('[data-g="name"]').value, 'draft game');
+  assert.ok(h.doc.querySelector('[data-g="kind"]').options.some(x => x.value === 'added'));
+};
+tests.env_modal_returns_focus_and_traps_tab = async h => {
+  h.bind(); h.$('btnEditEnv').focus(); h.api.get_env_text = async () => ({ok: true, text: 'KEY=x'}); await h.run('openEnvEditor()');
+  h.$('envEditorSave').focus(); const ev = await h.$('envEditorSave').emit('keydown', {key: 'Tab'});
+  assert.equal(h.doc.activeElement.id, 'envEditorClose'); assert.equal(ev.defaultPrevented, true);
+  await h.doc.activeElement.emit('keydown', {key: 'Tab', shiftKey: true}); assert.equal(h.doc.activeElement.id, 'envEditorSave');
+  await h.doc.activeElement.emit('keydown', {key: 'Escape'}); assert.equal(h.$('envEditor').hidden, true); assert.equal(h.doc.activeElement.id, 'btnEditEnv');
+};
+tests.plugin_modal_refresh_keeps_original_focus_return = async h => {
+  h.bind(); h.$('btnPluginRefresh').focus(); h.run("openPluginDetail({id:'p', name:'plugin', installed:true})");
+  const last = h.$('pdActions').children.at(-1); last.focus(); await last.emit('keydown', {key: 'Tab'}); assert.equal(h.doc.activeElement.id, 'pdClose');
+  h.run("openPluginDetail({id:'p', name:'plugin', installed:true}); closePluginDetail();"); assert.equal(h.doc.activeElement.id, 'btnPluginRefresh');
+};
+tests.stop_and_restart_refresh_after_unlock = async h => {
+  h.run('renderCheck = d => { document.getElementById("statusText").textContent = d.status; }; loadAvatarPacks = loadNetwork = loadObs = async () => {};');
+  h.api.check = async () => ({status: 'fresh'}); h.api.stop_host = h.api.restart_host = async () => ({ok: true});
+  await h.run('stopHostAction()'); await tick(); assert.equal(h.$('statusText').textContent, 'fresh', 'stop refresh');
+  h.$('statusText').textContent = 'stale'; await h.run('restartHostAction()'); await tick(); assert.equal(h.$('statusText').textContent, 'fresh', 'restart refresh');
+};
+tests.game_start_respects_global_busy = async h => {
+  h.run('toolBusy = true; renderGameEnvironment({hostRunning:false, games:[], game:{kind:"other"}, plugin:{}})');
+  let starts = 0; h.api.start_host = async () => { starts++; return {ok: true}; };
+  const button = h.$('gameEnvGrid').children.at(-1).querySelector('button'); await button.emit('click'); assert.equal(starts, 0);
+};
+tests.plugin_cleanup_remains_exclusive = async h => {
+  const list = deferred(), adapters = deferred(); let actions = 0;
+  h.api.list_plugins = () => list.promise; h.api.get_games = () => adapters.promise;
+  h.api.set_plugin_enabled = async () => { actions++; return {ok: true}; };
+  const pending = h.run("runPluginAction({id:'p', name:'plugin'}, 'enable')"); await tick();
+  void h.run("runPluginAction({id:'p', name:'plugin'}, 'disable')"); await tick();
+  assert.equal(actions, 1, 'second action must stay blocked during list reload');
+  list.resolve({ok:true, items:[{id:'p', name:'plugin', installed:true}]}); await tick();
+  void h.run("runPluginAction({id:'p', name:'plugin'}, 'disable')"); await tick();
+  assert.equal(actions, 1, 'second action must stay blocked during adapter synchronization');
+  adapters.resolve({ok:true, games:[], kinds:{}}); await pending;
+  assert.ok(h.$('pluginGrid').querySelectorAll('button').every(b => !b.disabled));
+};
+tests.settings_loading_disables_save_until_result = async h => {
+  h.render(); const d = deferred(); h.api.get_env_config = () => d.promise;
+  const pending = h.run('loadSettings(true)'); assert.equal(h.$('btnSaveSettings').disabled, true);
+  d.resolve({ok:false}); await pending; assert.equal(h.$('btnSaveSettings').disabled, true);
+};
+tests.empty_env_save_can_be_cancelled = async h => {
+  h.api.get_env_text = async () => ({ok:true, text:'KEY=secret'}); await h.run('openEnvEditor()');
+  h.$('envEditorText').value = ''; h.ctx.window.confirm = () => false; let writes = 0;
+  h.api.save_env_text = async () => { writes++; return {ok:false}; }; await h.run('saveEnvEditor()');
+  assert.equal(writes, 0); assert.equal(h.$('envEditor').hidden, false);
+};
+tests.persona_save_resets_dirty_baseline = async h => {
+  h.$('personaText').value = 'new persona'; h.api.get_persona = async () => ({ok:true, text:'old'});
+  h.api.save_persona = async () => ({ok:true}); await h.run('savePersona()');
+  h.api.get_env_config = async () => h.settings(); await h.run('loadSettings(true)');
+  assert.equal(h.confirmations.length, 0, 'a saved persona is not an unsaved draft');
+};
+function obsFlow(h, options = {}) {
+  h.bind(); h.run("selectObsPreset('portrait'); obsDirty = false;");
+  const calls = [];
+  h.api.get_obs_config = async () => ({ok:true, obs:h.run('readObsForm()'),
+    sceneExists:true, profileExists:true, sceneReady:false, obsRunning:false, ...options});
+  h.api.save_obs_config = async () => { calls.push('save'); return {ok:true, obsRunning:false}; };
+  h.api.make_obs_scene = async () => { calls.push('generate'); options.sceneReady = true; return {ok:true}; };
+  h.api.open_obs = async () => { calls.push('open'); return {ok:true, message:'正在打开 OBS'}; };
+  return calls;
+}
+tests.obs_open_applies_before_launch = async h => {
+  const calls = obsFlow(h); await h.$('btnObsOpen').emit('click');
+  assert.deepEqual(calls, ['save', 'generate', 'open']);
+};
+tests.obs_open_stops_on_save_or_generation_failure = async h => {
+  const calls = obsFlow(h);
+  h.api.save_obs_config = async () => { calls.push('save'); return {ok:false, message:'save failed'}; };
+  await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, ['save']);
+  calls.length = 0;
+  h.api.save_obs_config = async () => { calls.push('save'); return {ok:true}; };
+  h.api.make_obs_scene = async () => { calls.push('generate'); return {ok:false, message:'generation failed'}; };
+  await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, ['save', 'generate']);
+  assert.equal(h.$('btnObsOpen').disabled, false);
+};
+tests.obs_open_validates_layout_and_read_errors = async h => {
+  const calls = obsFlow(h); h.run('obsDirty = true;'); h.$('ogW').value = '3000';
+  await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, []);
+  h.run("selectObsPreset('portrait'); obsDirty = false;");
+  h.api.get_obs_config = async () => ({ok:false, message:'read failed'});
+  await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, []);
+};
+tests.obs_open_running_does_not_overwrite_or_relaunch = async h => {
+  const calls = obsFlow(h, {obsRunning:true}); await h.$('btnObsOpen').emit('click');
+  assert.deepEqual(calls, []); assert.match(h.$('obsHint').textContent, /退出 OBS/);
+};
+tests.obs_open_unchanged_scene_is_not_regenerated = async h => {
+  const calls = obsFlow(h, {sceneReady:true}); await h.$('btnObsOpen').emit('click');
+  assert.deepEqual(calls, ['open']);
+};
+tests.obs_open_dirty_scene_can_cancel_or_apply = async h => {
+  const calls = obsFlow(h, {sceneReady:true}); h.run('markObsCustom();');
+  h.ctx.window.confirm = () => false; await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, []);
+  assert.equal(h.run('obsDirty'), true);
+  h.ctx.window.confirm = () => true; await h.$('btnObsOpen').emit('click');
+  assert.deepEqual(calls, ['save', 'generate', 'open']);
+};
+tests.obs_open_repeated_click_stays_exclusive_through_generation = async h => {
+  const calls = obsFlow(h), pending = deferred();
+  h.api.make_obs_scene = async () => { calls.push('generate'); await pending.promise; return {ok:true}; };
+  const first = h.$('btnObsOpen').emit('click'); await tick();
+  await h.$('btnObsOpen').emit('click'); assert.deepEqual(calls, ['save', 'generate']);
+  pending.resolve(); await first; assert.deepEqual(calls, ['save', 'generate', 'open']);
+  assert.equal(h.$('btnObsOpen').disabled, false); assert.equal(h.run('toolBusy || obsBusy'), false);
+};
+tests.obs_guide_uses_same_prepare_and_open_flow = async h => {
+  const calls = obsFlow(h); await h.run('openObs()');
+  assert.deepEqual(calls, ['save', 'generate', 'open']);
+};
+tests.obs_edit_clears_ready_summary = async h => {
+  obsFlow(h, {sceneReady:true}); await h.run('loadObs()');
+  h.run('markObsCustom();'); assert.match(h.$('obsSummaryDetail').textContent, /待应用|未应用/);
+};
+tests.obs_open_running_ready_does_not_request_restart = async h => {
+  const calls = obsFlow(h, {sceneReady:true, obsRunning:true});
+  const result = await h.run('openObsFromPage()');
+  assert.deepEqual(calls, []); assert.equal(result.ok, true);
+  assert.match(h.$('obsHint').textContent, /无需重复打开/);
+  assert.doesNotMatch(h.$('obsHint').textContent, /退出|重启/);
+};
+tests.obs_invalid_save_does_not_discard_initial_load = async h => {
+  h.bind(); const pending = deferred();
+  const saved = h.run('OBS_PRESETS.portrait');
+  h.api.get_obs_config = () => pending.promise;
+  h.api.save_obs_config = async () => { throw new Error('invalid form must not save'); };
+  const loading = h.run('loadObs()');
+  assert.ok(h.run('validateObsForm(readObsForm())'));
+  await h.$('btnObsSave').emit('click');
+  pending.resolve({ok:true, obs:saved, sceneReady:true}); await loading;
+  assert.equal(h.$('obsCanvas').value, '1080x1920');
+};
+tests.obs_readiness_does_not_trust_existing_files = async h => {
+  obsFlow(h); await h.run('loadObs()');
+  assert.match(h.$('obsSummaryDetail').textContent, /待应用/);
+  assert.equal(h.$('obsSummaryDot').dataset.tone, 'warn');
+};
+tests.obs_open_is_exclusive_during_check_and_launch = async h => {
+  const calls = obsFlow(h, {sceneReady:true}), check = deferred(), launch = deferred();
+  const config = await h.api.get_obs_config();
+  h.api.get_obs_config = () => check.promise;
+  h.api.open_obs = async () => { calls.push('open'); await launch.promise; return {ok:true}; };
+  const first = h.$('btnObsOpen').emit('click'); await tick();
+  await h.run('openObs()'); assert.deepEqual(calls, []);
+  check.resolve(config); await tick();
+  await h.run('openObs()'); assert.deepEqual(calls, ['open']);
+  assert.equal(h.$('btnGuideObsSecondary').disabled, true);
+  launch.resolve(); await first; assert.equal(h.run('toolBusy || obsBusy'), false);
+};
+tests.obs_open_exceptions_release_all_controls = async () => {
+  for (const phase of ['get_obs_config', 'save_obs_config', 'make_obs_scene', 'open_obs']) {
+    const h = fixture(), calls = obsFlow(h);
+    h.api[phase] = async () => { throw new Error('fixture ' + phase); };
+    await h.$('btnObsOpen').emit('click');
+    assert.equal(h.run('toolBusy || obsBusy'), false, phase);
+    assert.equal(h.$('btnObsOpen').disabled, false, phase);
+    assert.equal(h.$('btnGuideObsSecondary').disabled, false, phase);
+    assert.match(h.$('obsHint').textContent, /fixture/);
+    assert.ok(!calls.includes('open'), phase);
+  }
+};
+tests.obs_guide_buttons_use_saved_layout_before_generation = async h => {
+  const calls = obsFlow(h), saved = h.run('OBS_PRESETS.standard'); let payload;
+  h.run('state.obsOk = true;');
+  h.api.get_obs_config = async () => ({ok:true, obs:saved, obsRunning:false, sceneReady:false});
+  h.api.save_obs_config = async data => { calls.push('save'); payload = data.obs; return {ok:true}; };
+  await h.$('btnGuideObsSecondary').emit('click');
+  assert.deepEqual(calls, ['save', 'generate', 'open']);
+  assert.equal(JSON.stringify(payload.canvas), JSON.stringify(saved.canvas));
+  calls.length = 0; await h.$('btnGuideObsAction').emit('click');
+  assert.deepEqual(calls, ['save', 'generate']);
+};
+tests.obs_guide_remains_pending_with_local_draft = async h => {
+  obsFlow(h); h.run('markObsCustom(); renderGuide({items:{obs:{ok:true},obsScene:{ok:true}}});');
+  assert.equal(h.run('state.obsSceneOk'), false);
+};
+(async () => {
+  const results = [];
+  for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
+  console.log(JSON.stringify(results));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+'''
+
+
+@unittest.skipUnless(NODE, 'installed Node is required; no npm packages are needed')
+class LauncherFrontendBehaviorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        result = subprocess.run([NODE, '-e', HARNESS, str(ROOT)], capture_output=True,
+                                text=True, encoding='utf-8', timeout=45, cwd=ROOT)
+        if result.returncode:
+            raise AssertionError(result.stderr)
+        cls.results = {x['name']: x for x in json.loads(result.stdout)}
+
+
+def _behavior(name):
+    def test(self):
+        result = self.results[name]
+        self.assertTrue(result['ok'], result.get('error', name))
+    return test
+
+
+for _name in (
+    'endpoint_keeps_key_after_add_delete', 'new_endpoint_requires_key_despite_placeholder',
+    'new_endpoint_payload_has_blank_id', 'env_read_failure_keeps_save_disabled',
+    'env_read_success_allows_save', 'persona_late_response_preserves_edit',
+    'persona_newest_request_wins', 'settings_late_response_preserves_edit',
+    'settings_dirty_reload_can_cancel', 'settings_actions_are_outside_persona',
+    'obs_presets_fit_canvas', 'obs_inputs_have_independent_names',
+    'obs_forced_response_preserves_edit', 'obs_dirty_refresh_can_cancel',
+    'obs_save_only_explains_regenerate', 'plugins_newest_list_wins',
+    'plugins_source_draft_survives_blur',
+    'plugin_action_syncs_adapter_options_without_losing_game_draft',
+    'env_modal_returns_focus_and_traps_tab',
+    'plugin_modal_refresh_keeps_original_focus_return',
+    'stop_and_restart_refresh_after_unlock', 'game_start_respects_global_busy',
+    'plugin_cleanup_remains_exclusive', 'settings_loading_disables_save_until_result',
+    'empty_env_save_can_be_cancelled', 'persona_save_resets_dirty_baseline',
+    'obs_open_applies_before_launch', 'obs_open_stops_on_save_or_generation_failure',
+    'obs_open_validates_layout_and_read_errors', 'obs_open_running_does_not_overwrite_or_relaunch',
+    'obs_open_unchanged_scene_is_not_regenerated', 'obs_open_dirty_scene_can_cancel_or_apply',
+    'obs_open_repeated_click_stays_exclusive_through_generation',
+    'obs_guide_uses_same_prepare_and_open_flow', 'obs_edit_clears_ready_summary',
+    'obs_open_running_ready_does_not_request_restart', 'obs_invalid_save_does_not_discard_initial_load',
+    'obs_readiness_does_not_trust_existing_files', 'obs_open_is_exclusive_during_check_and_launch',
+    'obs_open_exceptions_release_all_controls', 'obs_guide_buttons_use_saved_layout_before_generation',
+    'obs_guide_remains_pending_with_local_draft',
+):
+    setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
+
+
+if __name__ == '__main__':
+    unittest.main()

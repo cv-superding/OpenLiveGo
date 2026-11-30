@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import uuid
 
 from . import endpoints
 from pathlib import Path
@@ -123,35 +125,47 @@ def write(payload: dict) -> dict:
 
     payload = dict(payload)
 
-    # 多端点列表单独处理：界面传的是「key 留空 = 不改」，
-    # 而显示出来的是掩码（…f9a2），绝不能把掩码当真实 key 写回去。
-    if 'endpoints' in payload:
-        incoming = payload.pop('endpoints')
-        if isinstance(incoming, list):
-            old = endpoints.parse(_parse())
-            by_sig = {(e['baseUrl'], e['model']): e['apiKey'] for e in old}
-            # 用户只改了模型名时，签名对不上；按 baseUrl 兜底复用原 key，
-            # 否则这条端点会因为「空 key」被 dump 掉，看起来像是被删了。
-            by_base, by_model, by_name = {}, {}, {}
-            for endpoint in old:
-                by_base.setdefault(endpoint['baseUrl'], endpoint['apiKey'])
-                by_model.setdefault(endpoint['model'], endpoint['apiKey'])
-                by_name.setdefault(endpoint['name'], endpoint['apiKey'])
-            merged = []
-            for ep in incoming:
-                if not isinstance(ep, dict):
-                    continue
-                item = dict(ep)
-                key = str(item.get('apiKey') or '').strip()
-                # 空值或以省略号开头的都是「没改」
-                if not key or key.startswith(('…', '...')):
-                    base = str(item.get('baseUrl') or '').rstrip('/')
-                    model = str(item.get('model') or '').strip()
-                    name = str(item.get('name') or '').strip()
-                    item['apiKey'] = (by_sig.get((base, model)) or by_base.get(base, '')
-                                      or by_model.get(model, '') or by_name.get(name, ''))
-                merged.append(item)
-            payload['DEEPSEEK_ENDPOINTS'] = endpoints.dump(merged)
+    # 已有端点必须原样带回读接口的 id；名称、模型和地址均不是身份。
+    # 空值/省略号只能继承该 id 的 key，新端点必须显式提交真实 key。
+    if 'endpoints' in payload or endpoints.KEY in payload:
+        if 'endpoints' in payload and endpoints.KEY in payload:
+            return {'ok': False, 'message': '端点列表不能重复提交'}
+        if 'endpoints' in payload:
+            incoming = payload.pop('endpoints')
+        else:
+            try:
+                incoming = json.loads(payload.pop(endpoints.KEY))
+            except (TypeError, ValueError):
+                return {'ok': False, 'message': 'DEEPSEEK_ENDPOINTS 必须是合法 JSON 数组'}
+        if not isinstance(incoming, list):
+            return {'ok': False, 'message': '端点列表必须是数组'}
+        old = endpoints.parse(_parse())
+        by_id = {}
+        for endpoint in old:
+            identity = endpoint['id']
+            # 手工编辑的旧数据可能已有重复 id，身份有歧义时不能猜选哪个 key。
+            by_id[identity] = endpoint['apiKey'] if identity not in by_id else ''
+        merged, seen_ids = [], set()
+        for pos, ep in enumerate(incoming):
+            if not isinstance(ep, dict):
+                return {'ok': False, 'message': f'第 {pos + 1} 个端点格式不正确'}
+            item = dict(ep)
+            identity = str(item.get('id') or '').strip()
+            key = str(item.get('apiKey') or '').strip()
+            if not key or key.startswith(('…', '...')):
+                key = by_id.get(identity, '')
+                if not key:
+                    return {'ok': False, 'message': f'第 {pos + 1} 个端点缺少 API Key；保留原密钥须提供已有端点 id'}
+            item['id'] = identity or str(uuid.uuid4())
+            item['apiKey'] = key
+            if item['id'] in seen_ids:
+                return {'ok': False, 'message': '端点 id 不能重复'}
+            clean = endpoints._clean(item, pos)
+            if clean is None:
+                return {'ok': False, 'message': f'第 {pos + 1} 个端点需要有效地址、模型和 API Key'}
+            seen_ids.add(item['id'])
+            merged.append(clean)
+        payload[endpoints.KEY] = endpoints.dump(merged)
 
     # 值校验：选择型字段必须是允许的选项，别让手滑写坏配置
     for key, allowed in CHOICES.items():

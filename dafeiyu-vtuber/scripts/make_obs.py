@@ -12,13 +12,15 @@
 import argparse
 import configparser
 from datetime import datetime
+import hashlib
+import io
 import json
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
 import sys
+import tempfile
 import uuid
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'DaFeiYu'  # 配置文件和场景集合名；用英文是因为中文命令行参数传给 OBS 会乱码
@@ -28,6 +30,144 @@ CANVAS = '6c69626f-6273-4c00-9d88-c5136d61696e'  # OBS 主画布固定的 uuid
 GAME_WINDOW = 'Slay the Spire 2:Engine:SlayTheSpire2.exe'  # priority 2：按 exe 匹配，标题/类名对不上也能找到
 OBS_EXES = [r'C:\Program Files\obs-studio\bin\64bit\obs64.exe',
             r'C:\Program Files (x86)\Steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe']
+
+
+def atomic_write_text(path, text, encoding='utf-8'):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding=encoding, newline='',
+                                         dir=path.parent, prefix=f'.{path.name}.', delete=False) as output:
+            temp = Path(output.name)
+            output.write(text)
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def file_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def generation_fingerprint(obs_dir, exe, settings_path=None, root=None):
+    """只记录摘要，不把配置或密钥复制到生成记录；启动器无需依赖 PyYAML。"""
+    root = Path(root or ROOT)
+    settings_path = Path(settings_path or root.parent / 'launcher_settings.json')
+    settings = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.exists() else {}
+    inputs = {
+        'version': 1, 'root': str(root.resolve()), 'obsDir': str(Path(obs_dir).resolve()),
+        'obsExe': str(Path(exe).resolve()),
+        'config': file_hash(root / 'config.yaml'),
+        'generator': file_hash(root / 'scripts' / 'make_obs.py'),
+        'obs': settings.get('obs'),
+        'port': (settings.get('server') or {}).get('port'),
+    }
+    raw = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def semantic_hash(value):
+    # OBS 会改写缩进、键序和浮点格式；这些不是预设变化。
+    def normalize(item):
+        if isinstance(item, dict):
+            return {key: normalize(value) for key, value in item.items()}
+        if isinstance(item, list):
+            return [normalize(value) for value in item]
+        if isinstance(item, (int, float)) and not isinstance(item, bool):
+            return float(item)
+        return item
+    raw = json.dumps(normalize(value), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def managed_source(src):
+    """只比较生成器管理的源/布局，容忍 OBS 添加元数据或改写 UUID。"""
+    kind = src['id']
+    keys = {
+        'game_capture': ('capture_mode', 'window', 'priority', 'capture_cursor', 'capture_audio'),
+        'wasapi_process_output_capture': ('window', 'priority'),
+        'browser_source': ('is_local_file', 'local_file', 'width', 'height', 'reroute_audio', 'shutdown', 'restart_when_active'),
+        'dshow_input': ('video_device_id', 'res_type', 'active', 'deactivate_when_not_showing'),
+        'async_delay_filter': ('delay_ms',),
+    }
+    settings = src.get('settings') or {}
+    managed = {key: settings.get(key) for key in keys.get(kind, ())}
+    if kind == 'scene':
+        fields = ('name', 'visible', 'pos', 'scale', 'rot', 'align', 'bounds_type', 'bounds_align',
+                  'bounds', 'crop_left', 'crop_top', 'crop_right', 'crop_bottom')
+        managed['items'] = [{key: item.get(key) for key in fields} for item in settings['items']]
+    return {'name': src['name'], 'id': kind, 'settings': managed,
+            'sync': src.get('sync', 0), 'mixers': src.get('mixers', 0),
+            'filters': [managed_source(f) for f in src.get('filters', [])]}
+
+
+def artifact_hashes(obs_dir, root=None):
+    """校验必需结构和本地浏览器页面，再返回完整产物摘要。"""
+    root = Path(root or ROOT)
+    scene_path = Path(obs_dir) / 'basic' / 'scenes' / f'{NAME}.json'
+    profile_path = Path(obs_dir) / 'basic' / 'profiles' / NAME / 'basic.ini'
+    data = json.loads(scene_path.read_text(encoding='utf-8'))
+    sources = data.get('sources') or []
+    if (data.get('name') != NAME
+            or not any(s.get('id') == 'scene' and s.get('name') == STAGE for s in sources)):
+        raise ValueError('场景集合不完整')
+    names = {s['name'] for s in sources}
+    by_uuid = {s.get('uuid'): s['name'] for s in sources}
+    if len(names) != len(sources):
+        raise ValueError('场景源名称重复')
+    for src in sources:
+        if src.get('id') == 'scene':
+            for entry in src['settings']['items']:
+                if (entry.get('name') not in names or (entry.get('source_uuid')
+                        and by_uuid.get(entry['source_uuid']) != entry['name'])):
+                    raise ValueError('场景源链接不匹配')
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read_string(profile_path.read_text(encoding='utf-8-sig'))
+    if ini.get('General', 'Name') != NAME:
+        raise ValueError('配置文件名称不匹配')
+    width, height = ini.getint('Video', 'BaseCX'), ini.getint('Video', 'BaseCY')
+    if (width < 320 or height < 320 or ini.getint('Video', 'OutputCX') != width
+            or ini.getint('Video', 'OutputCY') != height):
+        raise ValueError('配置文件画布不完整')
+    profile_keys = ('BaseCX', 'BaseCY', 'OutputCX', 'OutputCY', 'FPSType', 'FPSCommon')
+    virtual = data.get('virtual-camera') or {}
+    hashes = {
+        str(scene_path.resolve()): semantic_hash({
+            'sources': sorted((managed_source(s) for s in sources), key=lambda s: s['name']),
+            'virtual-camera': ({key: virtual.get(key) for key in ('type2', 'scene')}
+                               if any(s.get('id') == 'dshow_input' for s in sources) else None),
+        }),
+        str(profile_path.resolve()): semantic_hash({key: ini.get('Video', key) for key in profile_keys}),
+    }
+    paths = [root / 'obs.bat']
+    for src in sources:
+        if src.get('id') != 'browser_source':
+            continue
+        settings = src['settings']
+        path = Path(settings['local_file'])
+        if (not settings.get('is_local_file') or path.resolve().parent != (root / 'runtime' / 'obs').resolve()
+                or settings.get('width') != width or settings.get('height') != height):
+            raise ValueError('浏览器源页面或画布不匹配')
+        paths.append(path)
+    hashes.update({str(path.resolve()): file_hash(path) for path in paths})
+    return hashes
+
+
+def scene_status(obs_dir, exe, settings_path=None, root=None):
+    """生成、环境检查和打开 OBS 使用同一就绪契约。任何损坏都按未就绪处理。"""
+    root = Path(root or ROOT)
+    try:
+        record = json.loads((root / 'runtime' / 'obs' / 'manifest.json').read_text(encoding='utf-8'))
+        if record.get('version') != 1 or not isinstance(record.get('startVirtualCam'), bool):
+            raise ValueError('生成记录版本或结构不匹配')
+        if record.get('fingerprint') != generation_fingerprint(obs_dir, exe, settings_path, root):
+            return {'sceneReady': False, 'sceneReason': '配置已变化，需要重新生成 OBS 场景'}
+        if record.get('artifacts') != artifact_hashes(obs_dir, root):
+            return {'sceneReady': False, 'sceneReason': 'OBS 产物已修改或不完整，需要重新生成'}
+        return {'sceneReady': True, 'sceneReason': '', 'startVirtualCam': bool(record.get('startVirtualCam'))}
+    except Exception as exc:
+        return {'sceneReady': False, 'sceneReason': f'OBS 场景未就绪：{type(exc).__name__}: {exc}'}
 
 
 def source(kind, name, settings, **extra):
@@ -84,17 +224,17 @@ def windows_path(path):
 def browser(name, page, port, canvas, audio=False):
     wait = ROOT / 'runtime' / 'obs' / f'{page}.html'
     wait.parent.mkdir(parents=True, exist_ok=True)
-    wait.write_text(WAIT_PAGE.format(port=port, page=page), encoding='utf-8')
+    atomic_write_text(wait, WAIT_PAGE.format(port=port, page=page))
     return source('browser_source', name, {'is_local_file': True, 'local_file': windows_path(wait),
                                            'width': canvas['width'], 'height': canvas['height'], 'fps_custom': False,
                                            'reroute_audio': audio, 'shutdown': False, 'restart_when_active': False},
                   mixers=255 if audio else 0, monitoring_type=2 if audio else 0)  # 她的声音：推流 + 本机监听
 
 
-def configured_obs_exe() -> str | None:
+def configured_obs_exe(settings_path=None) -> str | None:
     """启动器可能把 OBS 装在非默认目录，优先用 launcher_settings.paths.obs。"""
     try:
-        settings = json.loads((ROOT.parent / 'launcher_settings.json').read_text(encoding='utf-8'))
+        settings = json.loads(Path(settings_path or ROOT.parent / 'launcher_settings.json').read_text(encoding='utf-8'))
         raw = (settings.get('paths') or {}).get('obs')
     except (OSError, ValueError, TypeError):
         return None
@@ -107,9 +247,9 @@ def configured_obs_exe() -> str | None:
     return str(exe) if exe.is_file() else None
 
 
-def apply_runtime_obs(cfg):
+def apply_runtime_obs(cfg, settings_path=None):
     """启动器「OBS 预设」页把布局写到 launcher_settings.json，优先于 config.yaml。"""
-    path = ROOT.parent / 'launcher_settings.json'
+    path = Path(settings_path or ROOT.parent / 'launcher_settings.json')
     try:
         settings = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -210,7 +350,12 @@ def profile(obs_dir, canvas):
     if path.exists():
         if not fresh:
             backup(path)
-        ini.read(path, encoding='utf-8-sig')
+        try:
+            ini.read(path, encoding='utf-8-sig')
+        except configparser.Error:
+            # 损坏文件已备份；不要让它阻止重新生成必需配置。
+            ini.clear()
+            ini.defaults().clear()
     width, height = str(canvas['width']), str(canvas['height'])
     for section, values in {'General': {'Name': NAME},
                             'Video': {'BaseCX': width, 'BaseCY': height, 'OutputCX': width, 'OutputCY': height,
@@ -219,8 +364,9 @@ def profile(obs_dir, canvas):
             ini.add_section(section)
         for key, value in values.items():
             ini[section][key] = value
-    with open(path, 'w', encoding='utf-8-sig', newline='\r\n') as f:
-        ini.write(f, space_around_delimiters=False)
+    output = io.StringIO(newline='\r\n')
+    ini.write(output, space_around_delimiters=False)
+    atomic_write_text(path, output.getvalue(), encoding='utf-8-sig')
     return path
 
 
@@ -229,30 +375,44 @@ def launcher(exe, delay):
             'rem 用大肥鱼的配置和场景打开 OBS；画面要延迟时顺便开虚拟摄像机（延迟靠它）。\r\n'
             f'cd /d "{PureWindowsPath(exe).parent}"\r\n'
             f'start "" obs64.exe --profile "{NAME}" --collection "{NAME}"{" --startvirtualcam" if delay else ""}\r\n')
-    (ROOT / 'obs.bat').write_text(text, encoding='utf-8')
+    atomic_write_text(ROOT / 'obs.bat', text)
 
 
 def main():
+    import yaml  # 启动器只导入就绪校验函数，不要求它自身安装 PyYAML。
+
     parser = argparse.ArgumentParser()
-    parser.add_argument('--obs-dir', default=os.path.join(os.environ.get('APPDATA', ''), 'obs-studio'))
-    parser.add_argument('--obs-exe', default=(configured_obs_exe()
-                                            or next((p for p in OBS_EXES if Path(p).exists()), OBS_EXES[0])))
+    appdata = os.environ.get('APPDATA')
+    parser.add_argument('--obs-dir', default=str(Path(appdata) / 'obs-studio') if appdata else None)
+    parser.add_argument('--obs-exe')
+    parser.add_argument('--settings', default=str(ROOT.parent / 'launcher_settings.json'))
     args = parser.parse_args()
+    if not args.obs_dir:
+        parser.error('APPDATA 未设置，请用 --obs-dir 指定 OBS 配置目录')
+    args.obs_exe = (args.obs_exe or configured_obs_exe(args.settings)
+                    or next((p for p in OBS_EXES if Path(p).exists()), OBS_EXES[0]))
     obs_dir = Path(args.obs_dir)
-    if not (obs_dir / 'basic').is_dir():
-        sys.exit(f'没找到 OBS 配置目录：{obs_dir}（先打开过一次 OBS，或用 --obs-dir 指定）')
+    fingerprint = generation_fingerprint(obs_dir, args.obs_exe, args.settings)
     cfg = yaml.safe_load((ROOT / 'config.yaml').read_text(encoding='utf-8'))
-    cfg = apply_runtime_obs(cfg)
+    cfg = apply_runtime_obs(cfg, args.settings)
     scenes = obs_dir / 'basic' / 'scenes' / f'{NAME}.json'
     scenes.parent.mkdir(parents=True, exist_ok=True)
     backup(scenes)
-    scenes.write_text(json.dumps(collection(cfg), ensure_ascii=False, indent=1), encoding='utf-8')
+    atomic_write_text(scenes, json.dumps(collection(cfg), ensure_ascii=False, indent=1))
     canvas = canvas_size(cfg['overlay'].get('canvas'))
     ini = profile(obs_dir, canvas)
-    launcher(args.obs_exe, cfg['overlay'].get('game_delay_seconds'))
+    delay = float(cfg['overlay'].get('game_delay_seconds') or 0)
+    launcher(args.obs_exe, delay)
+    artifacts = artifact_hashes(obs_dir)
+    if fingerprint != generation_fingerprint(obs_dir, args.obs_exe, args.settings):
+        raise ValueError('生成期间配置已变化，请重新生成')
+    record = {'version': 1, 'fingerprint': fingerprint, 'artifacts': artifacts,
+              'startVirtualCam': bool(delay)}
+    atomic_write_text(ROOT / 'runtime' / 'obs' / 'manifest.json',
+                      json.dumps(record, ensure_ascii=False, indent=2))
     print(f'场景集合：{scenes}\n配置文件：{ini}\n启动脚本：{ROOT / "obs.bat"}\n'
           f'画布 {canvas.get("width")}×{canvas.get("height")}，'
-          f'游戏画面和游戏声音延迟 {cfg["overlay"].get("game_delay_seconds") or 0} 秒')
+          f'游戏画面和游戏声音延迟 {delay or 0} 秒')
 
 
 if __name__ == '__main__':

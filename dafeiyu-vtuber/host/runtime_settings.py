@@ -137,6 +137,8 @@ def _clean_rect(value, fallback, canvas: dict) -> dict:
         result[key] = max(0, min(limit, number))
     result['width'] = max(1, result['width'])
     result['height'] = max(1, result['height'])
+    result['left'] = min(result['left'], canvas['width'] - result['width'])
+    result['top'] = min(result['top'], canvas['height'] - result['height'])
     return result
 
 
@@ -155,9 +157,9 @@ def auto_components(canvas: dict, game: dict, danmaku: dict) -> dict:
             'width': max(480, game['width'] - 400),
             'height': max(110, height - 24 - subtitle_top),
         }
-        # 形象锚在右下角并按画布比例取尺寸，保证任何横屏画布都不越界。
-        avatar_width = round(width * 600 / 1920)
-        avatar_height = round(height * 720 / 1080)
+        # 形象等比缩放并锚在右下角，保持与启动器一致且不拉伸。
+        scale = min(width / 1920, height / 1080)
+        avatar_width, avatar_height = round(600 * scale), round(720 * scale)
         avatar = {'left': width - avatar_width, 'top': height - avatar_height,
                   'width': avatar_width, 'height': avatar_height}
         music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}

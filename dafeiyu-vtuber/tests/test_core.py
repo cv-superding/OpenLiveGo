@@ -590,7 +590,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([p.name for p in Path(tmp).iterdir() if p.name.endswith('.tmp')], [])
 
     async def test_envconfig_keeps_key_when_only_model_changes(self):
-        """改模型名时界面拿不到旧 key，服务端要按 baseUrl 复用，不能把端点写没。"""
+        """改模型名时界面原样回传端点 ID，空 Key 保留同一端点的凭据。"""
         from host import envconfig
 
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
@@ -600,8 +600,9 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 '"apiKey":"sk-old-key-1234","model":"deepseek-chat"}]\n',
                 encoding='utf-8')
             with patch.object(envconfig, 'ENV_PATH', target):
+                endpoint_id = envconfig.read()['endpoints'][0]['id']
                 result = envconfig.write({'endpoints': [
-                    {'name': '主号', 'baseUrl': 'https://api.deepseek.com/v1',
+                    {'id': endpoint_id, 'name': '主号', 'baseUrl': 'https://api.deepseek.com/v1',
                      'apiKey': '', 'model': 'deepseek-reasoner'},
                 ]})
                 self.assertTrue(result['ok'], result)

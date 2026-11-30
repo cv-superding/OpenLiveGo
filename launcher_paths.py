@@ -179,7 +179,7 @@ PRESET_LAYOUTS = {
 DEFAULT_COMPONENTS = {
     'status': {'left': 24, 'top': 24, 'width': 408, 'height': 258},
     'subtitle': {'left': 456, 'top': 856, 'width': 1040, 'height': 200},
-    'avatar': {'left': 1390, 'top': 370, 'width': 600, 'height': 720},
+    'avatar': {'left': 1320, 'top': 360, 'width': 600, 'height': 720},
     'music': {'left': 660, 'top': 24, 'width': 600, 'height': 220},
 }
 DEFAULT_OBS = {
@@ -223,6 +223,8 @@ def _clean_obs_rect(value, fallback, canvas: dict) -> dict:
         result[key] = max(0, min(limit, number))
     result['width'] = max(1, result['width'])
     result['height'] = max(1, result['height'])
+    result['left'] = min(result['left'], canvas['width'] - result['width'])
+    result['top'] = min(result['top'], canvas['height'] - result['height'])
     return result
 
 
@@ -240,10 +242,11 @@ def _auto_obs_components(canvas: dict, game: dict, danmaku: dict) -> dict:
             'width': max(480, game['width'] - 400),
             'height': max(110, height - 24 - subtitle_top),
         }
-        scale = width / 1920
+        scale = min(width / 1920, height / 1080)
+        avatar_width, avatar_height = round(600 * scale), round(720 * scale)
         avatar = {
-            'left': round(1390 * scale), 'top': round(370 * scale),
-            'width': round(600 * scale), 'height': round(720 * scale),
+            'left': width - avatar_width, 'top': height - avatar_height,
+            'width': avatar_width, 'height': avatar_height,
         }
         music = {'left': max(0, width // 2 - 300), 'top': 24, 'width': 600, 'height': 220}
         return {'status': status, 'subtitle': subtitle, 'avatar': avatar, 'music': music}

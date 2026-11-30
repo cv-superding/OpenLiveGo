@@ -206,7 +206,7 @@ def find_game() -> Path | None:
 
 
 _state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock(),
-          'host_mode': None}
+          'host_mode': None, 'obs_proc': None}
 
 
 def icon_path() -> Path:
@@ -329,7 +329,12 @@ class Api:
             if not line or line.startswith('#') or '=' not in line:
                 continue
             key, value = line.split('=', 1)
-            values[key.strip()] = value.strip()
+            key, value = key.strip(), value.strip()
+            if key.startswith('export '):
+                key = key[7:].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '\"\'':
+                value = value[1:-1]
+            values[key] = value
         return values
 
     def _env_missing(self, mode: str = 'live') -> list[str]:
@@ -339,7 +344,8 @@ class Api:
             return []
         values = self._read_env_values()
         missing = []
-        if not values.get('DEEPSEEK_HOST_API_KEY'):
+        from host import endpoints
+        if not endpoints.parse(values):
             missing.append('模型 API Key')
         provider = (values.get('TTS_PROVIDER') or 'elevenlabs').strip().lower()
         if provider == 'elevenlabs':
@@ -352,9 +358,10 @@ class Api:
         return missing
 
     def _env_flags(self) -> dict:
+        from host import endpoints
         values = self._read_env_values()
         return {
-            'hasDeepseek': bool(values.get('DEEPSEEK_HOST_API_KEY')),
+            'hasDeepseek': bool(endpoints.parse(values)),
             'hasDouyinRoom': bool(values.get('DOUYIN_ROOM_ID')),
             'hasBiliRoom': bool(values.get('BILI_ROOM_ID')),
             'hasRoom': bool(values.get('DOUYIN_ROOM_ID') or values.get('BILI_ROOM_ID')),
@@ -426,14 +433,9 @@ class Api:
             except Exception:
                 items['obs'] = {'ok': False, 'text': '检测失败'}
 
-            try:
-                appdata = os.environ.get('APPDATA')
-                scene_path = (Path(appdata) / 'obs-studio' / 'basic' / 'scenes' / 'DaFeiYu.json'
-                              if appdata else None)
-                scene_ok = bool(scene_path and scene_path.is_file())
-                items['obsScene'] = {'ok': scene_ok, 'text': '场景已生成' if scene_ok else '场景未生成'}
-            except Exception:
-                items['obsScene'] = {'ok': False, 'text': '场景检测失败'}
+            scene = self._obs_scene_status()
+            items['obsScene'] = {'ok': scene['sceneReady'],
+                                 'text': '场景已就绪' if scene['sceneReady'] else scene['sceneReason']}
 
             # 只检查配置项是否存在，不读取/回显任何密钥值。
             env_path = PROJECT / '.env'
@@ -507,22 +509,38 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': f'安装失败：{type(exc).__name__}: {exc}'}
 
-    def start_host(self, mode: str = 'live') -> dict:
-        """mode='preview' 以 host --offline 启动：不连直播间、零付费，
-        overlay/形象/语音链路照常可验；mode='live' 维持原有正式开播行为。"""
-        global HOST_PORT
-        if mode not in ('live', 'preview'):
-            return {'ok': False, 'message': f'未知的启动模式：{mode}'}
+    def _host_action(self, action, *args) -> dict:
         with _state['lock']:
             if _state['busy']:
-                return {'ok': False, 'message': '正在安装/处理其他任务，完成后再启动'}
+                return {'ok': False, 'message': '正在安装/处理其他任务，完成后再操作'}
+            _state['busy'] = True
+        try:
+            return action(*args)
+        finally:
+            with _state['lock']:
+                _state['busy'] = False
+
+    def start_host(self, mode: str = 'live') -> dict:
+        """preview 不连直播间；所有页面入口共用同一生命周期锁。"""
+        if mode not in ('live', 'preview'):
+            return {'ok': False, 'message': f'未知的启动模式：{mode}'}
+        return self._host_action(self._start_host, mode)
+
+    def _start_host(self, mode: str) -> dict:
+        global HOST_PORT
+        proc = _state.get('host_proc')
+        if proc is not None and proc.poll() is None and not host_alive(0.7):
+            return {'ok': False, 'message': '主播进程仍在运行但服务未就绪，请先停止或重启'}
         new_port = _read_host_port()
         if new_port != HOST_PORT:
             if host_alive():   # 旧端口还有进程：先重启，别起两个
                 return {'ok': False, 'message': f'端口已改为 {new_port}，先点「重启主播程序」'}
             HOST_PORT = new_port
         if host_alive(0.7):
-            return {'ok': True, 'mode': _state.get('host_mode') or mode,
+            actual_mode = self._current_host_mode()
+            if actual_mode is not None:
+                _state['host_mode'] = actual_mode
+            return {'ok': True, 'mode': actual_mode,
                     'message': '主播程序已经在运行了'}
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -553,6 +571,7 @@ class Api:
                 _state['host_proc'] = subprocess.Popen(
                     cmd, cwd=str(PROJECT), env=env,
                     stdout=log_file, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+            _state['host_mode'] = mode
         except Exception as exc:
             _state['host_mode'] = None
             return {'ok': False, 'message': f'启动失败：{exc}'}
@@ -581,37 +600,41 @@ class Api:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=3)
                 except Exception:
                     pass
+        if proc is not None and proc.poll() is None:
+            return {'ok': False, 'mode': mode,
+                    'message': '20 秒内没有就绪，结束进程失败，请先点「停止」再重试',
+                    'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
         _state['host_proc'] = None
         _state['host_mode'] = None
         return {'ok': False, 'message': '20 秒内没有就绪，已结束这次启动；原因见下方日志',
                 'detail': _tail_text(HOST_LOG), 'logPath': str(HOST_LOG)}
 
     def stop_host(self) -> dict:
-        """先让主播程序自己优雅退出；失败再终止启动器拉起的那个进程。"""
-        global HOST_PORT
-        if not host_alive():
-            _state['host_proc'] = None
-            _state['host_mode'] = None
-            return {'ok': True, 'message': '主播程序本来就没在运行'}
-        base = f'http://127.0.0.1:{HOST_PORT}'
-        try:
-            req = urllib.request.Request(
-                base + '/api/shutdown', data=b'{}',
-                headers={'Content-Type': 'application/json', 'Origin': base},
-                method='POST')
-            with local_open(req, timeout=5):
-                pass
-        except Exception:
-            pass
-        for _ in range(16):
-            if not host_alive():
-                _state['host_proc'] = None
-                _state['host_mode'] = None
-                return {'ok': True, 'message': '主播程序已停止'}
-            time.sleep(0.5)
+        return self._host_action(self._stop_host)
+
+    def _stop_host(self) -> dict:
+        """HTTP 探活失败不代表退出；自有进程必须等待 poll/wait 确认。"""
         proc = _state.get('host_proc')
+        healthy = host_alive()
+        if healthy:
+            base = f'http://127.0.0.1:{HOST_PORT}'
+            try:
+                req = urllib.request.Request(
+                    base + '/api/shutdown', data=b'{}',
+                    headers={'Content-Type': 'application/json', 'Origin': base},
+                    method='POST')
+                with local_open(req, timeout=5):
+                    pass
+            except Exception:
+                pass
+            for _ in range(16):
+                exited = proc.poll() is not None if proc is not None else not host_alive()
+                if exited:
+                    break
+                time.sleep(0.5)
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -619,24 +642,45 @@ class Api:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=3)
                 except Exception:
                     pass
+            if proc.poll() is None:
+                return {'ok': False, 'message': '停止失败：主播进程仍在运行，请重试'}
+        if proc is None and healthy and host_alive():
+            return {'ok': False, 'message': '停止超时，请手动关闭主播程序'}
+        if _state.get('host_proc') is proc:
             _state['host_proc'] = None
             _state['host_mode'] = None
-            if not host_alive():
-                return {'ok': True, 'message': '主播程序已停止'}
-        return {'ok': False, 'message': '停止超时，请手动关闭主播程序窗口'}
+        return {'ok': True, 'message': '主播程序已停止' if proc is not None or healthy else '主播程序本来就没在运行'}
+
+    def _current_host_mode(self) -> str | None:
+        mode = _state.get('host_mode')
+        if mode in ('preview', 'live'):
+            return mode
+        try:
+            with local_open(f'http://127.0.0.1:{HOST_PORT}/health', timeout=2) as response:
+                mode = json.loads(response.read().decode('utf-8')).get('mode')
+            return {'offline': 'preview', 'live': 'live'}.get(mode)
+        except Exception:
+            return None
 
     def restart_host(self) -> dict:
+        return self._host_action(self._restart_host)
+
+    def _restart_host(self) -> dict:
         global HOST_PORT
-        stopped = self.stop_host()
+        mode = self._current_host_mode()
+        if mode is None:
+            return {'ok': False, 'message': '无法确认主播运行模式，请先停止，再选择本地预览或正式启动'}
+        stopped = self._stop_host()
         if not stopped.get('ok'):
             return stopped
         HOST_PORT = _read_host_port()
-        time.sleep(0.4)
-        started = self.start_host()
+        started = self._start_host(mode)
         if started.get('ok'):
-            started['message'] = f'主播程序已重启，端口 {HOST_PORT}'
+            label = '本地预览' if mode == 'preview' else '主播程序'
+            started['message'] = f'{label}已重启，端口 {HOST_PORT}'
         return started
 
     # ---------- 运行设置 / 网络 ----------
@@ -838,25 +882,52 @@ class Api:
 
     # ---------- OBS 预设 ----------
 
+    def _obs_active(self) -> bool:
+        # tasklist 在刚创建进程时可能还看不到它；保留自有句柄防止快速连点重复打开。
+        proc = _state.get('obs_proc')
+        return (proc is not None and proc.poll() is None) or obs_running()
+
+    def _obs_scene_status(self, hit=None) -> dict:
+        try:
+            from scripts import make_obs
+            appdata = os.environ.get('APPDATA')
+            if not appdata:
+                return {'sceneReady': False, 'sceneReason': 'APPDATA 未设置，无法定位 OBS 配置目录'}
+            hit = hit if hit is not None else launcher_paths.detect('obs')
+            if not hit.get('ok'):
+                return {'sceneReady': False, 'sceneReason': '没找到 OBS，先在环境页选择安装目录'}
+            exe = Path(hit['path']) / 'obs64.exe'
+            if not exe.is_file():
+                return {'sceneReady': False, 'sceneReason': '没找到 obs64.exe'}
+            return make_obs.scene_status(Path(appdata) / 'obs-studio', exe,
+                                         launcher_paths.CONFIG_PATH, PROJECT)
+        except Exception as exc:
+            return {'sceneReady': False, 'sceneReason': f'OBS 场景检测失败：{type(exc).__name__}: {exc}'}
+
     def get_obs_config(self) -> dict:
-        appdata = os.environ.get('APPDATA')
-        obs_dir = Path(appdata) / 'obs-studio' if appdata else None
-        scene_path = obs_dir / 'basic' / 'scenes' / 'DaFeiYu.json' if obs_dir else None
-        profile_path = obs_dir / 'basic' / 'profiles' / 'DaFeiYu' / 'basic.ini' if obs_dir else None
-        hit = launcher_paths.detect('obs')
-        host_running = host_alive()
-        return {
-            'ok': True,
-            'obs': launcher_paths.obs_settings(),
-            'obsRunning': obs_running(),
-            'hostRunning': host_running,
-            'obsPath': hit.get('path') if hit.get('ok') else '',
-            'scenePath': str(scene_path) if scene_path else '',
-            'sceneExists': bool(scene_path and scene_path.is_file()),
-            'profilePath': str(profile_path) if profile_path else '',
-            'profileExists': bool(profile_path and profile_path.is_file()),
-            'previewUrl': f'http://127.0.0.1:{HOST_PORT}/overlay/preview/' if host_running else '',
-        }
+        try:
+            appdata = os.environ.get('APPDATA')
+            obs_dir = Path(appdata) / 'obs-studio' if appdata else None
+            scene_path = obs_dir / 'basic' / 'scenes' / 'DaFeiYu.json' if obs_dir else None
+            profile_path = obs_dir / 'basic' / 'profiles' / 'DaFeiYu' / 'basic.ini' if obs_dir else None
+            hit = launcher_paths.detect('obs')
+            host_running = host_alive()
+            return {
+                'ok': True,
+                'obs': launcher_paths.obs_settings(),
+                'obsRunning': self._obs_active(),
+                'hostRunning': host_running,
+                'obsPath': hit.get('path') if hit.get('ok') else '',
+                'scenePath': str(scene_path) if scene_path else '',
+                'sceneExists': bool(scene_path and scene_path.is_file()),
+                'profilePath': str(profile_path) if profile_path else '',
+                'profileExists': bool(profile_path and profile_path.is_file()),
+                **self._obs_scene_status(hit),
+                'previewUrl': f'http://127.0.0.1:{HOST_PORT}/overlay/preview/' if host_running else '',
+            }
+        except Exception as exc:
+            return {'ok': False, 'sceneReady': False,
+                    'message': f'OBS 配置检测失败：{type(exc).__name__}: {exc}'}
 
     def save_obs_config(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
@@ -920,11 +991,14 @@ class Api:
             return {'ok': False, 'message': f'读取 .env 失败：{exc}'}
 
     def get_env_form(self) -> dict:
+        from host import endpoints
         values = self._read_env_values()
+        items = endpoints.parse(values)
+        primary = items[0] if items else {}
         return {'ok': True,
-                'deepseekKey': values.get('DEEPSEEK_HOST_API_KEY', ''),
-                'llmBaseUrl': values.get('DEEPSEEK_BASE_URL', ''),
-                'llmModel': values.get('DEEPSEEK_HOST_MODEL', ''),
+                'deepseekKey': primary.get('apiKey', ''),
+                'llmBaseUrl': primary.get('baseUrl', values.get('DEEPSEEK_BASE_URL', '')),
+                'llmModel': primary.get('model', values.get('DEEPSEEK_HOST_MODEL', '')),
                 'douyinRoom': values.get('DOUYIN_ROOM_ID', ''),
                 'biliRoom': values.get('BILI_ROOM_ID', ''),
                 'missing': self._env_missing(),
@@ -947,10 +1021,26 @@ class Api:
             value = value.strip()
             if '\n' in value or '\r' in value:
                 return {'ok': False, 'message': '填写内容里不能换行'}
+            if key == 'DEEPSEEK_HOST_API_KEY' and not value:
+                continue
             updates[key] = value
         if not updates:
             return {'ok': False, 'message': '没有要保存的内容'}
         try:
+            from host import endpoints
+            values = self._read_env_values()
+            items = endpoints.parse(values)
+            model_keys = {'DEEPSEEK_HOST_API_KEY': 'apiKey',
+                          'DEEPSEEK_BASE_URL': 'baseUrl', 'DEEPSEEK_HOST_MODEL': 'model'}
+            if values.get(endpoints.KEY) and items and model_keys.keys() & updates.keys():
+                primary = dict(items[0])
+                for key, field in model_keys.items():
+                    if key in updates:
+                        primary[field] = updates[key]
+                if not endpoints.parse({endpoints.KEY: json.dumps([primary])}):
+                    return {'ok': False, 'message': '模型接口、Key 和模型名不能为空，地址须为 http/https'}
+                items[0] = primary
+                updates[endpoints.KEY] = endpoints.dump(items)
             env_path = self._update_env_values(updates)
             missing = self._env_missing()
             running = host_alive(0.6)
@@ -1192,13 +1282,22 @@ class Api:
             _state['busy'] = False
 
     def make_obs_scene(self) -> dict:
-        with _state['lock']:
-            if _state['busy']:
-                return {'ok': False, 'message': '正在处理其他任务，请稍候'}
-            _state['busy'] = True
+        return self._host_action(self._make_obs_scene)
+
+    def _make_obs_scene(self, hit=None) -> dict:
+        # 内部方法不再次拿锁，open_obs 的判断→生成→校验→启动由同一 busy guard 保护。
         try:
-            if obs_running():
+            if self._obs_active():
                 return {'ok': False, 'message': '先完全退出 OBS，再生成场景配置'}
+            appdata = os.environ.get('APPDATA')
+            if not appdata:
+                return {'ok': False, 'message': 'APPDATA 未设置，无法定位 OBS 配置目录'}
+            hit = hit if hit is not None else launcher_paths.detect('obs')
+            if not hit.get('ok'):
+                return {'ok': False, 'message': '没找到 OBS，先在环境页选择安装目录'}
+            exe = Path(hit['path']) / 'obs64.exe'
+            if not exe.is_file():
+                return {'ok': False, 'message': '没找到 obs64.exe'}
             py = self._venv_python()
             script = PROJECT / 'scripts' / 'make_obs.py'
             if not py.is_file():
@@ -1208,37 +1307,52 @@ class Api:
             env = dict(os.environ)
             env['PYTHONUTF8'] = '1'
             self._push('setProgress', 5, '生成 OBS 场景…')
-            try:
-                code, lines = self._stream_process([str(py), str(script)], env, 8, 96, '生成 OBS 场景')
-            except (OSError, subprocess.SubprocessError) as exc:
-                return {'ok': False, 'message': f'启动脚本失败：{exc}'}
+            command = [str(py), str(script), '--obs-dir', str(Path(appdata) / 'obs-studio'),
+                       '--obs-exe', str(exe), '--settings', str(launcher_paths.CONFIG_PATH)]
+            code, lines = self._stream_process(command, env, 8, 96, '生成 OBS 场景')
             if code != 0:
                 tail = ' / '.join(line.strip() for line in (lines or [])[-2:] if line.strip())
                 return {'ok': False, 'message': f'生成失败：{tail or "看日志"}'}
+            status = self._obs_scene_status(hit)
+            if not status['sceneReady']:
+                return {'ok': False, **status, 'message': '生成后校验失败：' + status['sceneReason']}
             self._push('setProgress', 100, 'OBS 场景已生成')
-            return {'ok': True, 'message': 'OBS 场景已生成，现在可以打开 OBS'}
-        finally:
-            _state['busy'] = False
+            return {'ok': True, **status, 'message': 'OBS 场景已生成，现在可以打开 OBS'}
+        except Exception as exc:
+            return {'ok': False, 'message': f'生成 OBS 场景失败：{type(exc).__name__}: {exc}'}
 
     def open_obs(self) -> dict:
-        hit = launcher_paths.detect('obs')
-        if not hit.get('ok'):
-            return {'ok': False, 'message': '没找到 OBS，先在环境页选择安装目录'}
-        bat = BASE / 'obs.bat'
-        if not bat.is_file():
-            bat = PROJECT / 'obs.bat'
+        return self._host_action(self._open_obs)
+
+    def _open_obs(self) -> dict:
         try:
-            if bat.is_file():
-                subprocess.Popen(['cmd', '/c', str(bat)], cwd=str(BASE),
-                                 creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
-            else:
-                exe = Path(hit['path']) / 'obs64.exe'
-                if not exe.is_file():
-                    return {'ok': False, 'message': '没找到 obs64.exe'}
-                subprocess.Popen([str(exe)], cwd=str(exe.parent))
-            return {'ok': True, 'message': '正在打开 OBS'}
+            if self._obs_active():
+                return {'ok': True, 'alreadyRunning': True, 'obsRunning': True,
+                        'message': 'OBS 已在运行，未覆盖配置或重复打开；应用新配置前请先退出 OBS'}
+            hit = launcher_paths.detect('obs')
+            if not hit.get('ok'):
+                return {'ok': False, 'message': '没找到 OBS，先在环境页选择安装目录'}
+            exe = Path(hit['path']) / 'obs64.exe'
+            if not exe.is_file():
+                return {'ok': False, 'message': '没找到 obs64.exe'}
+            status = self._obs_scene_status(hit)
+            if not status['sceneReady']:
+                generated = self._make_obs_scene(hit)
+                if not generated.get('ok'):
+                    return generated
+                status = self._obs_scene_status(hit)
+            if not status['sceneReady']:
+                return {'ok': False, **status, 'message': status['sceneReason']}
+            if self._obs_active():
+                return {'ok': True, 'alreadyRunning': True, 'obsRunning': True,
+                        'message': 'OBS 已在运行，未重复打开'}
+            command = [str(exe), '--profile', 'DaFeiYu', '--collection', 'DaFeiYu']
+            if status.get('startVirtualCam'):
+                command.append('--startvirtualcam')
+            _state['obs_proc'] = subprocess.Popen(command, cwd=str(exe.parent))
+            return {'ok': True, 'sceneReady': True, 'message': '正在打开 OBS'}
         except Exception as exc:
-            return {'ok': False, 'message': f'打开 OBS 失败：{exc}'}
+            return {'ok': False, 'message': f'打开 OBS 失败：{type(exc).__name__}: {exc}'}
 
     def login_bilibili(self) -> dict:
         py = self._venv_python()

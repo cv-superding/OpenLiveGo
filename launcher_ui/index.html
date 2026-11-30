@@ -495,7 +495,7 @@
       <section class="panel" id="panel-obs">
         <header class="page-head">
           <h1>OBS 预设</h1>
-          <p>选横屏或竖屏，拖动组件调位置，再一键写入 OBS 场景</p>
+          <p>选横屏或竖屏，调整布局；打开 OBS 时会先保存并生成场景，再启动 OBS</p>
         </header>
 
         <div class="obs-summary">
@@ -507,7 +507,7 @@
             </div>
           </div>
           <div class="obs-summary-actions">
-            <button class="btn btn-ghost" id="btnObsOpen" type="button">打开 OBS</button>
+            <button class="btn btn-ghost" id="btnObsOpen" type="button" title="场景未就绪时，先保存布局并生成场景，成功后再打开 OBS">打开 OBS</button>
             <button class="btn btn-ghost" id="btnObsRefresh" type="button">重新检测</button>
           </div>
         </div>
@@ -607,54 +607,54 @@
                 <option value="720x1280">720 × 1280（竖屏）</option>
               </select>
             </label>
-            <label class="set-field"><span>游戏区域</span>
+            <div class="set-field"><span>游戏区域</span>
               <div class="obs-quad">
-                <input id="ogL" type="number" min="0" placeholder="左">
-                <input id="ogT" type="number" min="0" placeholder="上">
-                <input id="ogW" type="number" min="1" placeholder="宽">
-                <input id="ogH" type="number" min="1" placeholder="高">
+                <input id="ogL" aria-label="游戏区域 左" type="number" min="0" placeholder="左">
+                <input id="ogT" aria-label="游戏区域 上" type="number" min="0" placeholder="上">
+                <input id="ogW" aria-label="游戏区域 宽" type="number" min="1" placeholder="宽">
+                <input id="ogH" aria-label="游戏区域 高" type="number" min="1" placeholder="高">
               </div>
-            </label>
-            <label class="set-field"><span>弹幕区域</span>
+            </div>
+            <div class="set-field"><span>弹幕区域</span>
               <div class="obs-quad">
-                <input id="odL" type="number" min="0" placeholder="左">
-                <input id="odT" type="number" min="0" placeholder="上">
-                <input id="odW" type="number" min="1" placeholder="宽">
-                <input id="odH" type="number" min="1" placeholder="高">
+                <input id="odL" aria-label="弹幕区域 左" type="number" min="0" placeholder="左">
+                <input id="odT" aria-label="弹幕区域 上" type="number" min="0" placeholder="上">
+                <input id="odW" aria-label="弹幕区域 宽" type="number" min="1" placeholder="宽">
+                <input id="odH" aria-label="弹幕区域 高" type="number" min="1" placeholder="高">
               </div>
-            </label>
+            </div>
             <label class="set-field"><span>游戏画面延迟（秒）</span>
-              <input id="obsDelay" type="number" min="0" max="30" step="0.5" value="0">
+              <input id="obsDelay" aria-label="游戏画面延迟（秒）" type="number" min="0" max="30" step="0.5" value="0">
             </label>
             <div class="set-field is-wide"><span>常用组件（左 / 上 / 宽 / 高）</span>
               <div class="obs-components" id="obsComponents">
                 <div class="obs-component-row" data-component="status">
                   <b>状态卡</b>
-                  <input type="number" data-prop="left" min="0" placeholder="左">
-                  <input type="number" data-prop="top" min="0" placeholder="上">
-                  <input type="number" data-prop="width" min="1" placeholder="宽">
-                  <input type="number" data-prop="height" min="1" placeholder="高">
+                  <input type="number" data-prop="left" aria-label="状态卡 左" min="0" placeholder="左">
+                  <input type="number" data-prop="top" aria-label="状态卡 上" min="0" placeholder="上">
+                  <input type="number" data-prop="width" aria-label="状态卡 宽" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" aria-label="状态卡 高" min="1" placeholder="高">
                 </div>
                 <div class="obs-component-row" data-component="subtitle">
                   <b>字幕</b>
-                  <input type="number" data-prop="left" min="0" placeholder="左">
-                  <input type="number" data-prop="top" min="0" placeholder="上">
-                  <input type="number" data-prop="width" min="1" placeholder="宽">
-                  <input type="number" data-prop="height" min="1" placeholder="高">
+                  <input type="number" data-prop="left" aria-label="字幕 左" min="0" placeholder="左">
+                  <input type="number" data-prop="top" aria-label="字幕 上" min="0" placeholder="上">
+                  <input type="number" data-prop="width" aria-label="字幕 宽" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" aria-label="字幕 高" min="1" placeholder="高">
                 </div>
                 <div class="obs-component-row" data-component="avatar">
                   <b>形象</b>
-                  <input type="number" data-prop="left" min="0" placeholder="左">
-                  <input type="number" data-prop="top" min="0" placeholder="上">
-                  <input type="number" data-prop="width" min="1" placeholder="宽">
-                  <input type="number" data-prop="height" min="1" placeholder="高">
+                  <input type="number" data-prop="left" aria-label="形象 左" min="0" placeholder="左">
+                  <input type="number" data-prop="top" aria-label="形象 上" min="0" placeholder="上">
+                  <input type="number" data-prop="width" aria-label="形象 宽" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" aria-label="形象 高" min="1" placeholder="高">
                 </div>
                 <div class="obs-component-row" data-component="music">
                   <b>点歌台</b>
-                  <input type="number" data-prop="left" min="0" placeholder="左">
-                  <input type="number" data-prop="top" min="0" placeholder="上">
-                  <input type="number" data-prop="width" min="1" placeholder="宽">
-                  <input type="number" data-prop="height" min="1" placeholder="高">
+                  <input type="number" data-prop="left" aria-label="点歌台 左" min="0" placeholder="左">
+                  <input type="number" data-prop="top" aria-label="点歌台 上" min="0" placeholder="上">
+                  <input type="number" data-prop="width" aria-label="点歌台 宽" min="1" placeholder="宽">
+                  <input type="number" data-prop="height" aria-label="点歌台 高" min="1" placeholder="高">
                 </div>
               </div>
             </div>
@@ -682,7 +682,7 @@
           <button class="btn btn-ghost" id="btnObsPreview" type="button">打开预览</button>
           <button class="btn btn-ghost" id="btnObsRestart" type="button">重启主播程序</button>
         </div>
-        <p class="test-tip" id="obsHint">应用预设后需要重启主播程序，OBS 里的画面才会按新布局排列。生成场景前要先退出 OBS。</p>
+        <p class="test-tip" id="obsHint">「打开 OBS」会先应用待更新的场景，成功后再启动 OBS；也可单独点「应用并生成场景」。OBS 已运行时请先退出；主播程序正在运行时，改完布局还需重启主播程序。</p>
         <p class="test-tip">「打开预览」会显示全部叠层；实际 OBS 画面以「显示的画面源」勾选为准。改了服务端口后要重新生成场景，OBS 等待页才会跳到新端口。</p>
       </section>
 
@@ -761,11 +761,11 @@
             </div>
           </div>
 
-          <div class="actions">
-            <button class="btn btn-primary" id="btnSaveSettings" type="button">保存设置</button>
-            <button class="btn btn-ghost" id="btnReloadSettings" type="button">重新读取</button>
-            <span class="save-hint" id="saveHint"></span>
-          </div>
+        </div>
+        <div class="actions settings-actions">
+          <button class="btn btn-primary" id="btnSaveSettings" type="button" disabled>保存设置</button>
+          <button class="btn btn-ghost" id="btnReloadSettings" type="button">重新读取</button>
+          <span class="save-hint" id="saveHint"></span>
         </div>
       </section>
     </main>
