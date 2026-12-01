@@ -59,7 +59,7 @@ class Element {
   set value(v) { this._value = String(v); }
   get options() { return this.children.filter(x => x.tagName === 'OPTION'); }
   get textContent() { return this._text + this.children.map(x => x.textContent).join(''); }
-  set textContent(v) { this._text = String(v); this.children = []; }
+  set textContent(v) { this.replaceChildren(); this._text = String(v); }
   set innerHTML(v) { this.replaceChildren(); parse(v, this); }
   get innerHTML() { return this.textContent; }
   append(...xs) { for (const x of xs) { x.parentElement = this; this.children.push(x); } }
@@ -120,7 +120,7 @@ function fixture() {
   const doc = new Element('document', null); doc.doc = doc; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
   parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
   const logs = []; const confirmations = []; const win = { innerHeight: 640, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
-  const sandbox = { document: doc, window: win, console, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
+  const sandbox = { document: doc, window: win, console, atob, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
   const ctx = vm.createContext(sandbox); vm.runInContext(source, ctx, { filename: 'app.js' });
   const run = s => vm.runInContext(s, ctx);
   ctx.logs = logs; run('appendLog = (text, tone) => logs.push({text, tone});');
@@ -413,6 +413,123 @@ tests.obs_guide_remains_pending_with_local_draft = async h => {
   assert.equal(h.run('state.obsSceneOk'), false);
 };
 const samplePlugin = {id:'game-test', name:'Test adapter', type:'game', game:{kind:'sdv'}, installed:true, enabled:false, version:'2', installedVersion:'1', updateAvailable:true, builtin:true};
+// Real PNG fixtures, including valid images exactly at the API's byte/dimension limits.
+function pngChunk(type, data) {
+  const chunk = Buffer.alloc(data.length + 12);
+  chunk.writeUInt32BE(data.length); chunk.write(type, 4, 4, 'ascii'); data.copy(chunk, 8);
+  let crc = 0xffffffff;
+  for (const byte of chunk.subarray(4, -4)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, chunk.length - 4);
+  return chunk;
+}
+function pngIconData(width = 1, height = 1, byteLength = 0) {
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4);
+  header[8] = 8; header[9] = 6;
+  const chunks = [Buffer.from([137,80,78,71,13,10,26,10]), pngChunk('IHDR', header),
+    pngChunk('IDAT', require('node:zlib').deflateSync(Buffer.alloc(height * (1 + width * 4))))];
+  const end = pngChunk('IEND', Buffer.alloc(0));
+  if (byteLength) {
+    const text = Buffer.alloc(byteLength - Buffer.concat([...chunks, end]).length - 12, 65);
+    text.write('note\0'); chunks.push(pngChunk('tEXt', text));
+  }
+  return 'data:image/png;base64,' + Buffer.concat([...chunks, end]).toString('base64');
+}
+function renderPluginIcons(h, item) {
+  h.ctx.item = item; h.run('pluginItems=[item]; pluginListLoaded=true; renderPlugins(); openPluginDetail(item);');
+  return [h.$('pluginGrid').querySelector('.plugin-icon'), h.$('pdIcon')];
+}
+tests.plugin_png_icons_render_in_cards_and_details = async h => {
+  const iconData = pngIconData();
+  h.api.list_plugins = async () => ({ok:true, items:[{...samplePlugin, icon:'icon.png', icon_data:iconData}]});
+  await h.run('loadPlugins();'); h.run('openPluginDetail(pluginItems[0]);');
+  for (const box of [h.$('pluginGrid').querySelector('.plugin-icon'), h.$('pdIcon')]) {
+    const images = box.querySelectorAll('img'); assert.equal(images.length, 1, 'render a real img in each icon box');
+    const image = images[0]; assert.equal(image.getAttribute('src'), iconData);
+    assert.equal(image.getAttribute('alt'), '', 'icon is decorative beside the plugin name');
+    assert.equal(box.getAttribute('aria-hidden'), 'true');
+    assert.ok(!image.getAttribute('tabindex'), 'image must not become a keyboard stop');
+    assert.equal(box.querySelectorAll('[onerror], script, svg, a').length, 0);
+  }
+  assert.equal(h.$('pdName').textContent, samplePlugin.name);
+};
+tests.plugin_icons_reject_unsafe_or_malformed_sources = async h => {
+  const png = pngIconData(), svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>').toString('base64');
+  for (const value of [undefined, null, false, 42, {}, [], '', 'icon.png', '../icon.png',
+    'https://example.invalid/icon.png', '//example.invalid/icon.png', 'file:///C:/icon.png',
+    'javascript:alert(1)', 'blob:https://example.invalid/icon', 'data:image/svg+xml;base64,' + svg,
+    'data:text/html;base64,' + svg, 'data:image/png;base64,' + svg,
+    'data:image/png;base64,!!!!', 'data:image/png;base64,', 'data:image/png;base64,iVBORw0KGgo=',
+    png + '" onerror="alert(1)', png + '\n', ' ' + png, png.replace(';base64,', ';name=icon.png;base64,')]) {
+    for (const box of renderPluginIcons(h, {...samplePlugin, icon:png, icon_data:value})) {
+      assert.equal(box.querySelector('img'), null, 'unsafe icon_data must never create an image: ' + String(value).slice(0, 70));
+      assert.equal(box.textContent, 'T'); assert.equal(box.children.length, 0);
+    }
+  }
+};
+tests.plugin_icons_enforce_png_byte_and_dimension_limits = async h => {
+  for (const data of [pngIconData(512, 512), pngIconData(1, 1, 128 * 1024)]) {
+    for (const box of renderPluginIcons(h, {...samplePlugin, icon_data:data})) {
+      assert.equal(box.querySelector('img')?.getAttribute('src'), data, 'inclusive limits must render');
+    }
+  }
+  const badSignature = Buffer.from(pngIconData().split(',')[1], 'base64'); badSignature[0] = 0;
+  const badHeader = Buffer.from(pngIconData().split(',')[1], 'base64'); badHeader.write('IDAT', 12);
+  for (const data of [pngIconData(513, 1), pngIconData(1, 513), pngIconData(0, 1), pngIconData(1, 0),
+    pngIconData(1, 1, 128 * 1024 + 1), ...[badSignature, badHeader].map(b => 'data:image/png;base64,' + b.toString('base64'))]) {
+    for (const box of renderPluginIcons(h, {...samplePlugin, icon_data:data})) {
+      assert.equal(box.querySelector('img'), null, 'out-of-contract PNG must keep the fallback');
+      assert.equal(box.textContent, 'T');
+    }
+  }
+};
+tests.plugin_icon_load_error_restores_letter_id_and_dot = async h => {
+  for (const [fields, fallback] of [[{name:' 测试插件 ', id:'test'}, '测'], [{name:'', id:'legacy'}, 'l'], [{name:'', id:''}, '·']]) {
+    for (const box of renderPluginIcons(h, {...samplePlugin, ...fields, icon_data:pngIconData()})) {
+      const image = box.querySelector('img'); assert.ok(image, 'valid icon starts as an image');
+      const focused = h.doc.activeElement; await image.emit('error');
+      assert.equal(box.querySelector('img'), null); assert.equal(box.textContent, fallback);
+      assert.equal(h.doc.activeElement, focused, 'load errors must not move focus');
+      assert.equal(box.getAttribute('aria-hidden'), 'true');
+    }
+  }
+};
+tests.plugin_icon_refresh_ignores_stale_image_errors = async h => {
+  renderPluginIcons(h, {...samplePlugin, icon_data:pngIconData()});
+  const oldImage = h.$('pdIcon').querySelector('img'); assert.ok(oldImage);
+  const nextData = pngIconData(2, 1);
+  h.ctx.item = {...samplePlugin, id:'next', name:'Next plugin', icon_data:nextData}; h.run('openPluginDetail(item)');
+  const nextImage = h.$('pdIcon').querySelector('img'); assert.ok(nextImage);
+  await oldImage.emit('error'); assert.equal(h.$('pdIcon').querySelector('img'), nextImage);
+  assert.equal(nextImage.getAttribute('src'), nextData);
+  h.ctx.item = {...samplePlugin, name:'Legacy'}; h.run('openPluginDetail(item)');
+  await nextImage.emit('error'); assert.equal(h.$('pdIcon').textContent, 'L');
+};
+tests.plugin_legacy_icons_keep_literal_fallback = async h => {
+  for (const [fields, fallback] of [[{name:'旧插件'}, '旧'], [{name:'', id:'legacy'}, 'l'],
+    [{name:'', id:''}, '·'], [{name:'<img src=x onerror=alert(1)>'}, '<']]) {
+    for (const box of renderPluginIcons(h, {...samplePlugin, ...fields, icon:'icon.png'})) {
+      assert.equal(box.textContent, fallback); assert.equal(box.children.length, 0);
+    }
+    assert.equal(h.$('pluginGrid').querySelector('img, script'), null);
+    assert.equal(h.$('pdName').querySelector('img, script'), null);
+  }
+};
+tests.plugin_icon_preserves_card_keyboard_click_and_focus = async h => {
+  h.bind(); h.api.list_plugins = async () => ({ok:true, items:[{...samplePlugin, icon_data:pngIconData()}]});
+  await h.run('loadPlugins()'); const card = h.$('pluginGrid').querySelector('.plugin-card');
+  const image = card.querySelector('img'); assert.ok(image);
+  for (const key of ['Enter', ' ']) {
+    card.focus(); const event = await card.emit('keydown', {key});
+    assert.equal(event.defaultPrevented, true); assert.equal(h.$('pluginDetail').hidden, false);
+    await h.$('pdClose').emit('click'); assert.equal(h.doc.activeElement, card);
+  }
+  card.focus(); await image.emit('click'); assert.equal(h.$('pluginDetail').hidden, false);
+  await h.$('pdClose').emit('click'); assert.equal(h.doc.activeElement, card);
+  assert.equal(card.getAttribute('aria-label'), 'Test adapter，查看插件详情');
+};
 tests.plugins_failed_refresh_survives_search = async h => {
   h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
   h.api.list_plugins = async () => ({ok:false, message:'catalog offline'}); await h.run('loadPlugins()');
@@ -760,6 +877,10 @@ for _name in (
     'obs_readiness_does_not_trust_existing_files', 'obs_open_is_exclusive_during_check_and_launch',
     'obs_open_exceptions_release_all_controls', 'obs_guide_buttons_use_saved_layout_before_generation',
     'obs_guide_remains_pending_with_local_draft',
+    'plugin_png_icons_render_in_cards_and_details',
+    'plugin_icons_reject_unsafe_or_malformed_sources', 'plugin_icons_enforce_png_byte_and_dimension_limits',
+    'plugin_icon_load_error_restores_letter_id_and_dot', 'plugin_icon_refresh_ignores_stale_image_errors',
+    'plugin_legacy_icons_keep_literal_fallback', 'plugin_icon_preserves_card_keyboard_click_and_focus',
     'plugins_failed_refresh_survives_search', 'plugins_initial_failure_is_not_empty_catalog',
     'plugins_search_id_kind_updates_and_reset', 'plugin_failure_without_message_never_reports_complete',
     'plugin_action_locks_detail_and_host_until_cleanup', 'plugin_respects_existing_tool_lock',

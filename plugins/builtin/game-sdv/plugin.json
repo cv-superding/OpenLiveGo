@@ -1,7 +1,7 @@
 {
   "id": "game-sdv",
   "name": "星露谷物语",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "author": "cv-superding",
   "description": "只读星露谷状态、独立话题与离线演示；NagiBridge-Remix 为非商业许可，不可默认商业使用。",
@@ -20,5 +20,6 @@
   ],
   "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-sdv",
   "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
-  "readmeFile": "README.md"
+  "readmeFile": "README.md",
+  "icon": "icon.png"
 }

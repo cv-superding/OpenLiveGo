@@ -1,7 +1,7 @@
 {
   "id": "theme-forest",
   "name": "森林绿",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "author": "DaFeiYu-Live",
   "description": "低饱和浅绿背景与深绿强调，完整24色令牌，兼顾文字与语义状态对比度。",
@@ -11,5 +11,6 @@
     "数据插件",
     "主题"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "icon": "icon.png"
 }

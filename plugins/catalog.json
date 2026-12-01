@@ -3,79 +3,98 @@
   "plugins": [
     {
       "id": "break-reminder",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "chat-milestones",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "game-ats",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "game-ets2",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "game-minecraft",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "game-sdv",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.3"
     },
     {
       "id": "game-sts2",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.3"
     },
     {
       "id": "hourly-chime",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.3"
     },
     {
       "id": "keyword-checkin",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.3"
     },
     {
       "id": "persona-deepsea",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.2"
     },
     {
       "id": "persona-tsundere",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.2"
     },
     {
       "id": "startup-live-preview",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "startup-preview",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "startup-radio",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "stream-welcome",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "theme-dark",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "theme-default",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "theme-forest",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     },
     {
       "id": "theme-high-contrast",
-      "builtin": true
+      "builtin": true,
+      "version": "1.0.1"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "id": "chat-milestones",
   "name": "弹幕互动里程碑",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "author": "DaFeiYu-Live contributors",
   "description": "按消息 ID 限时去重统计本场弹幕里程碑，合并突发阈值、限制播报频率，不统计消费。",
@@ -12,5 +12,6 @@
   "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
   "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/general/chat-milestones",
   "license": "MIT",
-  "readmeFile": "README.md"
+  "readmeFile": "README.md",
+  "icon": "icon.png"
 }

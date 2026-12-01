@@ -35,7 +35,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from . import plugin_data
+from . import plugin_data, plugin_icons
 
 PROJECT = Path(__file__).resolve().parents[2]
 PLUGINS = PROJECT / 'plugins'
@@ -46,7 +46,7 @@ REMOTE = PLUGINS / 'remote_catalog.json'
 STATE = PLUGINS / 'state.json'
 TYPES = ('python', 'persona', 'game', *plugin_data.DATA_TYPES)
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
-MAX_CATALOG_BYTES = 1_000_000
+MAX_CATALOG_BYTES = 2_000_000
 MAX_PLUGIN_BYTES = 20_000_000
 # 解压后累计上限：单个文件都不大、但成千上万个小文件也能撑爆磁盘（zip 炸弹）。
 MAX_PLUGIN_TOTAL_BYTES = 60_000_000
@@ -203,6 +203,8 @@ def read_manifest(folder: Path) -> dict | None:
             plugin_data.read_payload(folder, data)
     except (ValueError, OSError):
         return None
+    manifest['icon'] = plugin_icons.icon_name(data.get('icon'))
+    manifest['icon_data'] = plugin_icons.read_icon(folder, manifest['icon'])
     return manifest
 
 
@@ -234,7 +236,8 @@ def _installed_record(folder: Path, enabled: bool) -> dict:
                     for key in ('version', 'entry', 'file')}
         metadata.update(type=kind, apiVersion=raw.get('apiVersion', PLUGIN_API_VERSION) if raw else None)
         manifest = {'id': folder.name, 'name': folder.name, 'version': metadata['version'],
-                    'type': kind, 'apiVersion': 0, 'entry': '', 'file': ''}
+                    'type': kind, 'apiVersion': 0, 'entry': '', 'file': '',
+                    'icon': '', 'icon_data': ''}
     else:
         metadata = manifest
     return {'id': folder.name, 'path': str(folder), 'manifest': manifest,
@@ -298,6 +301,9 @@ def _entry_from_remote(item: dict) -> dict | None:
         'description': str(item.get('description') or '')[:500],
         'type': kind,
         'apiVersion': item.get('apiVersion', PLUGIN_API_VERSION),
+        'icon': plugin_icons.icon_name(item.get('icon')),
+        'icon_data': (plugin_icons.validate_icon_data(item.get('icon_data'))
+                      if plugin_icons.icon_name(item.get('icon')) else ''),
         'tags': [str(x)[:24] for x in (item.get('tags') or []) if isinstance(x, str)][:8],
         'homepage': str(item.get('homepage') or '')[:500],
         'repository': str(item.get('repository') or '')[:500],
@@ -386,6 +392,10 @@ def catalog(include_remote: bool = True) -> dict:
         broken = bool(installed and installed.get('broken'))
         metadata = installed.get('metadata', installed['manifest']) if installed else {}
         manifest = installed['manifest'] if installed and not broken else None
+        if installed:
+            # Display the actual installed resource, never a candidate's replacement.
+            entry.update(icon=installed['manifest'].get('icon', ''),
+                         icon_data=installed['manifest'].get('icon_data', ''))
         entry.update(compatibility(entry))
         installed_compat = (compatibility(manifest) if manifest else
                             {'compatible': False, 'compatibilityReason': BROKEN_PLUGIN_ERROR if broken else ''})
@@ -543,7 +553,7 @@ def install(plugin_id: str, force: bool = False, opener=None) -> dict:
         INSTALLED.mkdir(parents=True, exist_ok=True)
         temp = Path(tempfile.mkdtemp(prefix='.install-', dir=INSTALLED))
         if item.get('builtin'):
-            shutil.copytree(BUILTIN / plugin_id, temp / 'plugin')
+            shutil.copytree(BUILTIN / plugin_id, temp / 'plugin', ignore=plugin_icons.ignore_linked_icon)
             source_dir = temp / 'plugin'
         else:
             if item.get('source') == 'local':
@@ -609,7 +619,7 @@ def _backup_current(target: Path, plugin_id: str):
     temp = Path(tempfile.mkdtemp(prefix='.backup-', dir=dest.parent))
     try:
         staged = temp / 'plugin'
-        shutil.copytree(target, staged)
+        shutil.copytree(target, staged, ignore=plugin_icons.ignore_linked_icon)
         if manifest and read_manifest(staged) != manifest:
             raise ValueError('备份插件清单验证失败')
         previous = temp / 'previous'
@@ -675,7 +685,7 @@ def rollback(plugin_id: str) -> dict:
         INSTALLED.mkdir(parents=True, exist_ok=True)
         temp = Path(tempfile.mkdtemp(prefix='.install-', dir=INSTALLED))
         staged = temp / 'plugin'
-        shutil.copytree(source, staged)
+        shutil.copytree(source, staged, ignore=plugin_icons.ignore_linked_icon)
         _validate_candidate(read_manifest(staged), manifest)
         _switch_staged(staged, target, temp)
         committed = True
@@ -784,7 +794,9 @@ def runtime_signature() -> str:
             except (OSError, ValueError):
                 generation.append((0, 0))
         revision = _installed_revision(folder)
-        snapshot.append({'id': item['id'], 'manifest': manifest, 'revision': revision,
+        runtime_manifest = {key: value for key, value in manifest.items()
+                            if key not in ('icon', 'icon_data')}
+        snapshot.append({'id': item['id'], 'manifest': runtime_manifest, 'revision': revision,
                          'broken': bool(item.get('broken')),
                          'enabled': item['enabled'], 'generation': generation})
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
@@ -822,7 +834,7 @@ def refresh_local(folder: str) -> dict:
         with catalog_path.open('rb') as catalog_file:
             data = catalog_file.read(MAX_CATALOG_BYTES + 1)
         if len(data) > MAX_CATALOG_BYTES:
-            raise ValueError('本地 catalog.json 超过 1MB')
+            raise ValueError('本地 catalog.json 超过 2MB')
         payload = json.loads(data.decode('utf-8-sig'))
         raw_items = payload.get('plugins') if isinstance(payload, dict) else payload
         if not isinstance(raw_items, list):

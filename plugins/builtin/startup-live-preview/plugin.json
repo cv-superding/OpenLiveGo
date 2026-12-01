@@ -1,7 +1,7 @@
 {
   "id": "startup-live-preview",
   "name": "开播与画面预览",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "author": "DaFeiYu-Live",
   "description": "启动正式主播、打开OBS并打开预览页。所有动作仍经过启动器正常检查。",
@@ -11,5 +11,6 @@
     "数据插件",
     "启动预设"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "icon": "icon.png"
 }

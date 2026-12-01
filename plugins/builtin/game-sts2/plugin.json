@@ -1,7 +1,7 @@
 {
   "id": "game-sts2",
   "name": "杀戮尖塔 2",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "author": "cv-superding",
   "description": "读取 STS2-Agent 的只读状态与 SSE，提供牌局解说；附带 Mod 安装/模型配置工具。",
@@ -23,5 +23,6 @@
   ],
   "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-sts2",
   "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
-  "readmeFile": "README.md"
+  "readmeFile": "README.md",
+  "icon": "icon.png"
 }

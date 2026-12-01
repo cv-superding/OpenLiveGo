@@ -42,6 +42,10 @@ catalog 只是候选清单；条目存在不代表已安装、已启用或已被
 
 `repository`、`homepage`、README 和许可证用于详情展示。路径必须是包内相对 POSIX 路径；构建会拒绝路径穿越、符号链接、重复 ID/game kind、非法类型/API/入口和被排除的开发文件。
 
+可选图标：`game` / `python` / `persona` / `theme` / `startup` 均可声明 `icon`，但值只能是字符串固定相对文件名 `"icon.png"`，引用包根目录随包提供的 PNG 常规文件，不接受 URL、其他路径或符号链接/junction。文件须为有效 PNG，大小 ≤ **128 KiB（131,072 字节）**，尺寸 ≤ **512 × 512 像素**。
+
+图标缺省、缺失或无效不阻塞插件本身，启动器仅回退为文本首字。启动器使用 market API 返回且经过宿主专用图标校验的 `icon_data`（`data:image/png;base64,...`）渲染，不得直接把 manifest 的 `icon` 路径作为 URL。市场构建与宿主读取的 `catalog.json` 总大小（含 `icon_data`）均不得超过 **2,000,000 字节**。
+
 支持的主播插件类型：
 
 - `python`：`entry` 指向 Python 钩子，由主播程序加载。
@@ -72,6 +76,7 @@ def on_speech(text, ctx): ...
 `theme` 和 `startup` 只能是受限 JSON 数据包：
 
 - 必须有 `schema: 1`，不得有重复字段、入口、依赖、权限或任意脚本字段。
+- 文件白名单可包含已声明的包根 `icon.png`，但不放宽 `entry`、依赖或执行权限的禁令。
 - 主题只允许固定颜色 token，并校验文字对比度。
 - 启动预设只允许 `hostMode`（`none`/`preview`/`live`）、`openObs` 和 `openPreview`。
 - 启动预设不接受 command、args、shell、script、URL 等任意命令字段。

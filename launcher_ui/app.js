@@ -3742,10 +3742,48 @@ function markdown(text) {
   return out.join('');
 }
 
-// 插件图标用名字首字做字标：比通用符号更容易在列表里被认出来
+// 没有可用图片时沿用名称首字 / ID / 中点字标。
 function pluginIcon(item) {
   const name = String(item.name || item.id || '').trim();
   return name ? name.slice(0, 1) : '·';
+}
+
+function pluginIconData(item) {
+  // icon 是 manifest 文件名，不是 URL；只接受 API 提供的受限 PNG 数据。
+  const data = item.icon_data;
+  const prefix = 'data:image/png;base64,';
+  const maxBytes = 128 * 1024;
+  if (typeof data !== 'string' || !data.startsWith(prefix)
+    || data.length > prefix.length + Math.ceil(maxBytes / 3) * 4) return '';
+  const encoded = data.slice(prefix.length);
+  if (!encoded || encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return '';
+  try {
+    const png = atob(encoded);
+    if (png.length < 33 || png.length > maxBytes
+      || !png.startsWith('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR')) return '';
+    const uint32 = offset => png.charCodeAt(offset) * 0x1000000
+      + png.charCodeAt(offset + 1) * 0x10000 + png.charCodeAt(offset + 2) * 0x100 + png.charCodeAt(offset + 3);
+    const width = uint32(16), height = uint32(20);
+    return width > 0 && width <= 512 && height > 0 && height <= 512 ? data : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function renderPluginIcon(box, item) {
+  const fallback = pluginIcon(item);
+  box.textContent = fallback;
+  box.setAttribute('aria-hidden', 'true');
+  const data = pluginIconData(item);
+  if (!data) return;
+  const image = document.createElement('img');
+  image.setAttribute('alt', '');
+  image.addEventListener('error', () => {
+    // 详情可能已经切换到另一插件；旧图片的迟到事件不得覆盖新内容。
+    if (image.parentElement === box) box.textContent = fallback;
+  });
+  box.replaceChildren(image);
+  image.setAttribute('src', data);
 }
 
 function pluginFact(box, label, value) {
@@ -3805,7 +3843,7 @@ function openPluginDetail(item) {
   if (opening) pluginReturnTarget = pluginFocusKey(document.activeElement);
   $('pdStatus').textContent = pluginFeedback.text;
   $('pdStatus').dataset.tone = pluginFeedback.tone;
-  $('pdIcon').textContent = pluginIcon(item);
+  renderPluginIcon($('pdIcon'), item);
   $('pdName').textContent = item.name || item.id;
   $('pdMeta').textContent = [item.author || '未知作者', pluginTypeName(item.type),
     pluginSourceName(item), `v${item.version || '0.0.0'}`].join(' · ');
@@ -3979,8 +4017,7 @@ function renderPlugins() {
 
     const icon = document.createElement('span');
     icon.className = 'plugin-icon';
-    icon.textContent = pluginIcon(item);
-    icon.setAttribute('aria-hidden', 'true');
+    renderPluginIcon(icon, item);
 
     const title = document.createElement('div');
     title.className = 'plugin-title';
