@@ -1696,9 +1696,9 @@ function epRowHtml(ep, idx) {
       <button type="button" class="ghost-btn" data-ep-del>删除</button>
     </div>
     <div class="ep-fields">
-      <label><span>接口地址</span><input data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.openai.com/v1"></label>
+      <label><span>接口地址</span><input type="text" data-ep="baseUrl" value="${esc(ep.baseUrl || '')}" placeholder="https://api.openai.com/v1"></label>
       <label><span>API Key${keyBadge}</span><input data-ep="apiKey" data-api-key-set="${Boolean(ep.apiKeySet)}" data-api-key-tail="${esc(ep.apiKeyTail || '')}" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
-      <label><span>模型</span><input data-ep="model" value="${esc(ep.model || '')}" placeholder="gpt-4o-mini"></label>
+      <label><span>模型</span><input type="text" data-ep="model" value="${esc(ep.model || '')}" placeholder="gpt-4o-mini"></label>
     </div>
     <div class="ep-actions">
       <button type="button" class="ghost-btn" data-ep-test>测试连通</button>

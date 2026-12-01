@@ -139,6 +139,14 @@ const deferred = () => { let resolve, reject; const promise = new Promise((r, j)
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const endpoint = { id: 'stable-A', name: 'saved', baseUrl: 'https://model.invalid/v1', model: 'm', apiKeySet: true, apiKeyTail: '…abcd' };
 const tests = {};
+tests.endpoint_text_fields_match_shared_input_style = async h => {
+  h.render(h.settings([endpoint]));
+  for (const key of ['baseUrl', 'model']) {
+    const input = h.doc.querySelector(`[data-ep="${key}"]`);
+    assert.equal(input.type, 'text', `${key} must match the shared text-input style`);
+  }
+  assert.equal(h.doc.querySelector('[data-ep="apiKey"]').type, 'password');
+};
 tests.endpoint_keeps_key_after_add_delete = async h => {
   h.render(h.settings([endpoint])); await h.$('epAdd').emit('click');
   const rows = h.doc.querySelectorAll('.ep-row'); await rows[1].querySelector('[data-ep-del]').emit('click');
@@ -853,6 +861,7 @@ def _behavior(name):
 
 
 for _name in (
+    'endpoint_text_fields_match_shared_input_style',
     'endpoint_keeps_key_after_add_delete', 'new_endpoint_requires_key_despite_placeholder',
     'new_endpoint_payload_has_blank_id', 'env_read_failure_keeps_save_disabled',
     'env_read_success_allows_save', 'persona_late_response_preserves_edit',

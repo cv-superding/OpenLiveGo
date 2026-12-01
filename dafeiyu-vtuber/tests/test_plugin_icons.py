@@ -390,6 +390,165 @@ class PluginIconTests(unittest.TestCase):
         (self.installed / folder.name / 'icon.png').unlink()
         self.assertEqual(self.row('icon-test').get('icon_data'), '')
 
+    def test_legacy_installed_display_uses_validated_builtin_without_changing_installation(self):
+        plugin_id = 'game-sdv'
+        folder, _ = self.plugin(
+            self.installed / plugin_id, 'game', declaration=False,
+            permissions=['speak'], requirements=['example-package>=1'],
+            game={'kind': 'sdv', 'capabilities': ['read-state']})
+        (folder / 'icon.png').unlink()
+        (folder / '.install-generation').write_text('game:' + 'a' * 32, encoding='ascii')
+        builtin_raw = png(2, 1)
+        self.plugin(self.builtin / plugin_id, 'game', raw=builtin_raw, version='2.0.0',
+                    permissions=['status'], game={'kind': 'different-builtin-game'})
+        self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+        self.write_json(market.STATE, {plugin_id: False})
+        self.write_json(market.REMOTE, {'source': 'https://example.test/catalog.json',
+                                       'items': [self.remote(id=plugin_id, type='python',
+                                                             version='9.0.0', icon_data=uri(png(3, 1)))]})
+        installed_manifest = market.read_manifest(folder)
+        signature = market.runtime_signature()
+        before = {path.relative_to(self.plugins).as_posix():
+                  (path.read_bytes(), path.stat().st_mtime_ns)
+                  for path in self.plugins.rglob('*') if path.is_file()}
+        with patch.object(market.urllib.request, 'urlopen',
+                          side_effect=AssertionError('No network during display')):
+            row = self.row(plugin_id)
+        after = {path.relative_to(self.plugins).as_posix():
+                 (path.read_bytes(), path.stat().st_mtime_ns)
+                 for path in self.plugins.rglob('*') if path.is_file()}
+        self.assertEqual(before, after)
+        self.assertEqual(market.read_manifest(folder), installed_manifest)
+        self.assertEqual(market.runtime_signature(), signature)
+        self.assertEqual(row['installedManifest'], installed_manifest)
+        self.assertEqual(row['installedVersion'], '1.0.0')
+        self.assertEqual(row['installedType'], 'game')
+        self.assertEqual(row['installedGame'], {'kind': 'sdv', 'capabilities': ['read-state']})
+        self.assertFalse(row['enabled'])
+        self.assertEqual(row['version'], '9.0.0')
+        self.assertEqual(row['type'], 'python')
+        self.assertEqual(row.get('icon'), 'icon.png')
+        self.assertEqual(row.get('icon_data'), uri(builtin_raw))
+        self.assertEqual(row['installedManifest'].get('icon_data'), '')
+
+    def test_legacy_installed_display_builtin_fallback_supports_all_plugin_types(self):
+        for kind in ('python', 'game', 'persona', 'theme', 'startup'):
+            with self.subTest(kind=kind):
+                plugin_id = 'legacy-' + kind
+                folder, _ = self.plugin(self.installed / plugin_id, kind, declaration=False)
+                builtin_raw = png(2, 1)
+                self.plugin(self.builtin / plugin_id, kind, raw=builtin_raw)
+                self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+                row = self.row(plugin_id)
+                self.assertFalse(row['installedBroken'])
+                self.assertEqual(row.get('icon_data'), uri(builtin_raw))
+                self.assertEqual(row['installedManifest'], market.read_manifest(folder))
+                self.assertEqual(row['installedManifest'].get('icon_data'), '')
+
+    def test_legacy_installed_display_requires_matching_valid_builtin_manifest(self):
+        for case in ('wrong-type', 'wrong-id', 'incompatible-builtin', 'missing-entry', 'bad-json',
+                     'incompatible-installed'):
+            with self.subTest(case=case):
+                plugin_id = 'legacy-' + case
+                self.plugin(self.installed / plugin_id, 'game', declaration=False,
+                            apiVersion=2 if case == 'incompatible-installed' else 1)
+                builtin, _ = self.plugin(
+                    self.builtin / plugin_id, 'python' if case == 'wrong-type' else 'game',
+                    id='other-id' if case == 'wrong-id' else plugin_id,
+                    apiVersion=2 if case == 'incompatible-builtin' else 1)
+                if case == 'missing-entry':
+                    (builtin / 'plugin.py').unlink()
+                elif case == 'bad-json':
+                    (builtin / 'plugin.json').write_text('{', encoding='utf-8')
+                self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+                row = self.row(plugin_id)
+                self.assertFalse(row['installedBroken'])
+                self.assertEqual(row.get('icon'), '')
+                self.assertEqual(row.get('icon_data'), '')
+
+    def test_legacy_installed_display_rejects_invalid_builtin_icons(self):
+        for case in ('missing', 'corrupt', 'oversized-dimensions', 'undeclared', 'directory'):
+            with self.subTest(case=case):
+                plugin_id = 'legacy-icon-' + case
+                self.plugin(self.installed / plugin_id, declaration=False)
+                builtin, _ = self.plugin(self.builtin / plugin_id, declaration=case != 'undeclared',
+                                         raw=png(513, 1) if case == 'oversized-dimensions' else
+                                         b'not a PNG' if case == 'corrupt' else self.raw)
+                if case in ('missing', 'directory'):
+                    (builtin / 'icon.png').unlink()
+                    if case == 'directory':
+                        (builtin / 'icon.png').mkdir()
+                self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+                row = self.row(plugin_id)
+                self.assertFalse(row['installedBroken'])
+                self.assertEqual(row.get('icon'), '')
+                self.assertEqual(row.get('icon_data'), '')
+
+    def test_declared_but_invalid_installed_icons_never_use_builtin_fallback(self):
+        cases = [('missing', 'icon.png'), ('corrupt', 'icon.png'), ('directory', 'icon.png'),
+                 ('invalid-name', '../icon.png'), ('empty', ''), ('null', None)]
+        for case, declaration in cases:
+            with self.subTest(case=case):
+                plugin_id = 'declared-' + case
+                folder, _ = self.plugin(self.installed / plugin_id, icon=declaration)
+                if case in ('missing', 'directory'):
+                    (folder / 'icon.png').unlink()
+                    if case == 'directory':
+                        (folder / 'icon.png').mkdir()
+                elif case == 'corrupt':
+                    (folder / 'icon.png').write_bytes(b'not a PNG')
+                self.plugin(self.builtin / plugin_id, raw=png(2, 1))
+                self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+                row = self.row(plugin_id)
+                self.assertFalse(row['installedBroken'])
+                self.assertEqual(row.get('icon_data'), '')
+                self.assertEqual(row['installedManifest'].get('icon_data'), '')
+
+    def test_broken_legacy_installed_packages_never_use_builtin_fallback(self):
+        for case in ('missing-entry', 'bad-json', 'wrong-id', 'invalid-data'):
+            with self.subTest(case=case):
+                plugin_id = 'broken-legacy-' + case
+                kind = 'theme' if case == 'invalid-data' else 'python'
+                folder, manifest = self.plugin(self.installed / plugin_id, kind, declaration=False)
+                self.plugin(self.builtin / plugin_id, kind, raw=png(2, 1))
+                self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+                if case == 'missing-entry':
+                    (folder / 'plugin.py').unlink()
+                elif case == 'bad-json':
+                    (folder / 'plugin.json').write_text('{', encoding='utf-8')
+                elif case == 'wrong-id':
+                    self.write_json(folder / 'plugin.json', {**manifest, 'id': 'other-id'})
+                else:
+                    self.write_json(folder / 'payload.json', {'schema': 1, 'tokens': {'unknown': 'bad'}})
+                row = self.row(plugin_id)
+                self.assertTrue(row['installedBroken'])
+                self.assertIsNone(row['installedManifest'])
+                self.assertEqual(row.get('icon_data'), '')
+
+    def test_legacy_installed_display_never_borrows_remote_or_other_id_icons(self):
+        plugin_id = 'legacy-without-builtin'
+        self.plugin(self.installed / plugin_id, declaration=False)
+        self.plugin(self.builtin / 'different-plugin', raw=png(2, 1))
+        self.write_json(market.CATALOG, {'plugins': [{'id': 'different-plugin', 'builtin': True}]})
+        self.write_json(market.REMOTE, {'source': 'https://example.test/catalog.json',
+                                       'items': [self.remote(id=plugin_id, icon_data=uri(png(3, 1)))]})
+        row = self.row(plugin_id)
+        self.assertEqual(row['source'], 'remote')
+        self.assertFalse(row['installedBroken'])
+        self.assertEqual(row.get('icon'), '')
+        self.assertEqual(row.get('icon_data'), '')
+
+    def test_installed_own_icon_keeps_priority_over_different_builtin_and_remote(self):
+        plugin_id = 'own-icon'
+        self.plugin(self.installed / plugin_id)
+        self.plugin(self.builtin / plugin_id, raw=png(2, 1))
+        self.write_json(market.CATALOG, {'plugins': [{'id': plugin_id, 'builtin': True}]})
+        self.write_json(market.REMOTE, {'source': 'https://example.test/catalog.json',
+                                       'items': [self.remote(id=plugin_id, icon_data=uri(png(3, 1)))]})
+        row = self.row(plugin_id)
+        self.assertEqual(row.get('icon_data'), uri(self.raw))
+        self.assertEqual(row['installedManifest'].get('icon_data'), uri(self.raw))
+
     def test_launcher_api_preserves_validated_catalog_and_installed_icon_data(self):
         # Compile the inspected API method without importing/starting the launcher.
         source = Path(__file__).resolve().parents[2] / 'launcher.py'

@@ -393,9 +393,19 @@ def catalog(include_remote: bool = True) -> dict:
         metadata = installed.get('metadata', installed['manifest']) if installed else {}
         manifest = installed['manifest'] if installed and not broken else None
         if installed:
-            # Display the actual installed resource, never a candidate's replacement.
-            entry.update(icon=installed['manifest'].get('icon', ''),
-                         icon_data=installed['manifest'].get('icon_data', ''))
+            # Installed metadata stays authoritative; only the display icon can fall back.
+            display_icon = installed['manifest']
+            if manifest and not manifest.get('icon_data') and not compatibility_reason(manifest):
+                raw = _read_json(Path(installed['path']) / 'plugin.json', None)
+                # Only an absent declaration is legacy, not an explicitly invalid icon.
+                if isinstance(raw, dict) and 'icon' not in raw:
+                    builtin = read_manifest(BUILTIN / plugin_id)
+                    if (builtin and builtin['id'] == plugin_id
+                            and builtin['type'] == manifest['type']
+                            and not compatibility_reason(builtin) and builtin.get('icon_data')):
+                        display_icon = builtin
+            entry.update(icon=display_icon.get('icon', ''),
+                         icon_data=display_icon.get('icon_data', ''))
         entry.update(compatibility(entry))
         installed_compat = (compatibility(manifest) if manifest else
                             {'compatible': False, 'compatibilityReason': BROKEN_PLUGIN_ERROR if broken else ''})
