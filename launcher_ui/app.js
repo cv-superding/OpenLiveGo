@@ -657,6 +657,91 @@ let gamesCache = null;
 let gamesKindMeta = {};
 let gamesLoading = false;
 let gamesLoadSeq = 0;
+let gamesMetaSeq = 0;
+let gamesSaving = false;
+let gamesReadReady = false;
+let gameConfigRestartRequired = false;
+let gamesRevision = 0;
+let gamesOriginalSignature = null;
+let gamesPersisted = null;
+let gameSelectedId = '';
+let gameIdSerial = 0;
+let gamePluginReturn = null;
+
+const gamesSignature = (data) => JSON.stringify({ active: data?.active || '', games: data?.games || [] });
+const cloneGames = (data) => ({ ...data, games: (data?.games || []).map(game => ({ ...game })) });
+const gameRuntimeSignature = (data) => {
+  const game = data?.games?.find(entry => entry.id === data.active) || {};
+  return JSON.stringify([game.id, game.kind, game.baseUrl || '', game.enabled !== false]);
+};
+
+function noteGameConfigChange(data) {
+  if (gameEnv?.hostRunning && gamesPersisted && gameRuntimeSignature(data) !== gameRuntimeSignature(gamesPersisted)) {
+    gameConfigRestartRequired = true;
+  }
+}
+
+function syncGameWriteControls() {
+  const save = $('btnSaveGames'), add = $('btnAddGame'), reload = $('btnReloadGames');
+  if (save) save.disabled = !gamesReadReady || gamesSaving;
+  if (add) add.disabled = !gamesReadReady;
+  if (reload) reload.disabled = gamesSaving;
+}
+
+function selectedGame() {
+  if (gamesCache) return gamesCache.games?.find(game => game.id === gameSelectedId) || {};
+  return gameEnv?.game || {};
+}
+
+function selectedGamePlugin() {
+  const game = selectedGame();
+  const metadata = gamesCache?.gameKinds || gameEnv?.gameKinds;
+  return metadata ? (metadata[game.kind] || {}) : (gameEnv?.plugin || {});
+}
+
+function isPersistedGameSelected() {
+  const game = selectedGame();
+  const saved = gamesPersisted?.games?.find(entry => entry.id === gamesPersisted.active) || gameEnv?.game;
+  return Boolean(game.id && saved && game.id === saved.id && game.kind === saved.kind
+    && (game.baseUrl || '') === (saved.baseUrl || '') && (game.enabled !== false) === (saved.enabled !== false));
+}
+
+function hasSelectedGameRuntime() {
+  const game = selectedGame();
+  const live = gameEnv?.game;
+  return isPersistedGameSelected() && live?.id === game.id && live.kind === game.kind
+    && (live.baseUrl || '') === (game.baseUrl || '') && (live.enabled !== false) === (game.enabled !== false);
+}
+
+function gamesHint(text, tone = '') {
+  const hint = $('gamesHint');
+  if (hint) { hint.textContent = text; hint.dataset.tone = tone; }
+}
+
+function captureGameDraft() {
+  if (!gamesCache) return;
+  const before = gamesSignature(gamesCache);
+  const card = $('gamesBody')?.querySelector('.game-card');
+  const game = gamesCache.games.find(entry => entry.id === card?.dataset.id);
+  if (game) {
+    for (const key of ['name', 'kind', 'baseUrl', 'note']) game[key] = card.querySelector(`[data-g="${key}"]`).value;
+    game.enabled = card.querySelector('[data-g="enabled"]').checked;
+  }
+  if (before !== gamesSignature(gamesCache)) gamesRevision += 1;
+}
+
+function gamesAreDirty() {
+  captureGameDraft();
+  return gamesOriginalSignature !== null && gamesSignature(gamesCache) !== gamesOriginalSignature;
+}
+
+function acceptGames(data) {
+  noteGameConfigChange(data);
+  gamesCache = cloneGames(data);
+  gamesPersisted = cloneGames(data);
+  gamesOriginalSignature = gamesSignature(data);
+  renderGames(gamesCache);
+}
 
 let gameEnv = null;
 let gameEnvLoadSeq = 0;
@@ -673,8 +758,10 @@ function updateGameDiagnostics(data) {
   const card = $('gameRuntimeCard');
   if (!card) return;
   let text = '运行状态未知', tone = 'warn';
-  const matches = data && data.kind === gameEnv?.game?.kind;
-  if (!gameEnv?.hostRunning) { text = '主播未启动'; tone = ''; }
+  const matches = data && data.kind === selectedGame().kind;
+  if (gamesCache && !hasSelectedGameRuntime()) text = '未作为当前配置运行；保存并设为当前后再启动主播';
+  else if (!gameEnv?.hostRunning) { text = '主播未启动'; tone = ''; }
+  else if (gameConfigRestartRequired) text = '配置已保存，待重启主播程序后生效；旧适配器状态不归属于本页配置';
   else if (matches) {
     if (data.demo) { text = '离线演示数据（不是游戏连接）'; tone = ''; }
     else if (data.adapter_status === 'disabled') text = '游戏采集已停用';
@@ -682,11 +769,13 @@ function updateGameDiagnostics(data) {
     else if (data.reader_status === 'failed' || data.adapter_status === 'create-failed') { text = '数据任务失败，请检查依赖和连接'; tone = 'bad'; }
     else if (data.stale || data.status === 'stale') text = '数据已过期，等待新数据';
     else if (data.status === 'paused') text = '游戏已暂停';
-    else if (data.online === true || ['connected', 'online'].includes(data.status)) { text = '已连接'; tone = 'ok'; }
+    else if (data.online === true || ['connected', 'online'].includes(data.status)) text = '适配器报告在线';
     else if (['offline', 'disconnected', 'error', 'config_error'].includes(data.status)) text = '未连接，请检查数据源与地址';
     else if (data.reader_status === 'running') text = '数据任务运行中，等待连接确认';
+    // The API reports kind only, not a runtime config id or address fingerprint.
+    text += '；运行配置未核验';
   }
-  card.replaceChildren(gameEnvCard('数据连接', text, tone));
+  card.replaceChildren(gameEnvCard('适配器状态', text, tone));
 }
 
 function hasInstalledGamePlugin() {
@@ -696,13 +785,9 @@ function hasInstalledGamePlugin() {
 function syncGameNav() {
   const nav = $('navGames');
   if (!nav) return;
-  const available = hasInstalledGamePlugin();
-  nav.hidden = !available;
-  if (!available && document.getElementById('panel-games')?.classList.contains('is-active')) {
-    switchTab('env');
-  }
-  if (available && gameEnv === null) loadGameEnvironment();
-  if (!available) gameEnv = null;
+  // Even an empty/uninstalled catalogue needs a stable route back to repair configs.
+  nav.hidden = false;
+  if (hasInstalledGamePlugin() && gameEnv === null) loadGameEnvironment();
 }
 
 function gameEnvCard(label, value, tone = '') {
@@ -723,30 +808,14 @@ function renderGameEnvironment(env) {
   gameEnv = env;
   const hero = $('gameHero');
   if (!hero) return;
-  const active = (env && env.game) || {};
-  const plugin = (env && env.plugin) || {};
-  const kinds = (env && env.gameKinds) || {};
+  const active = selectedGame();
+  const plugin = selectedGamePlugin();
+  const runtimeSelected = Boolean(active.id) && hasSelectedGameRuntime();
   $('gameHeroTitle').textContent = active.name || '未选择游戏';
   const status = plugin.name
     ? `${plugin.name} · v${plugin.version || '—'} · ${plugin.enabled ? '已启用' : '未启用'}`
-    : '当前游戏的插件未安装';
-  $('gameHeroMeta').textContent = plugin.description || active.note || status;
-  const select = $('gameActiveSelect');
-  select.replaceChildren();
-  const games = (env && env.games) || [];
-  if (!games.length) {
-    const option = new Option('还没有游戏配置', '');
-    option.disabled = true;
-    select.appendChild(option);
-  } else {
-    for (const game of games) {
-      const meta = kinds[game.kind] || {};
-      const suffix = meta.name ? (meta.enabled ? '' : '（插件未启用）') : '（插件未安装）';
-      select.appendChild(new Option(`${game.name || game.kind}${suffix}`, game.id));
-    }
-    select.value = active.id || '';
-  }
-  select.disabled = !games.length;
+    : '本页游戏的插件未安装，可前往插件市场修复';
+  $('gameHeroMeta').textContent = [status, active.note || plugin.description].filter(Boolean).join(' · ');
 
   const grid = $('gameEnvGrid');
   grid.replaceChildren();
@@ -764,26 +833,28 @@ function renderGameEnvironment(env) {
   grid.appendChild(pluginCard);
   const runtimeCard = document.createElement('div');
   runtimeCard.id = 'gameRuntimeCard'; grid.appendChild(runtimeCard);
-  updateGameDiagnostics(env.diagnostics);
+  updateGameDiagnostics(env?.diagnostics);
   grid.appendChild(gameEnvCard('接入说明', GAME_SETUP_NOTES[active.kind] || '请查看已安装插件的 README，按其协议配置数据源。'));
 
   if (active.kind === 'sts2') {
     // 路径本身不是状态，别标绿；只有「没找到」才提醒
-    const pathCard = gameEnvCard('游戏目录', env.gamePath || '没找到', env.gamePath ? '' : 'warn');
+    const pathCard = gameEnvCard('游戏目录', runtimeSelected ? (env.gamePath || '没找到') : '本页未作为当前配置，尚未检测目录', 'warn');
     const pick = document.createElement('button');
     pick.type = 'button';
     pick.className = 'ghost-btn';
     pick.textContent = '选择目录';
+    pick.disabled = !runtimeSelected || toolBusy;
     pick.addEventListener('click', (e) => withBusy(e.currentTarget, chooseGameDir));
     pathCard.appendChild(pick);
     grid.appendChild(pathCard);
-    const mod = env.mod || {};
-    const modCard = gameEnvCard('游戏 Mod', mod.text || '未安装', mod.ok ? 'ok' : 'warn');
+    const mod = runtimeSelected ? (env.mod || {}) : {};
+    const modCard = gameEnvCard('游戏 Mod', runtimeSelected ? (mod.text || '未安装') : '本页未作为当前配置，尚未检测 Mod', mod.ok ? 'ok' : 'warn');
     if (!mod.ok) {
       const install = document.createElement('button');
       install.type = 'button';
       install.className = 'ghost-btn';
       install.textContent = '安装 / 更新';
+      install.disabled = !runtimeSelected || toolBusy;
       install.addEventListener('click', (e) => withBusy(e.currentTarget, installGameMod));
       modCard.appendChild(install);
     }
@@ -793,15 +864,22 @@ function renderGameEnvironment(env) {
     grid.appendChild(gameEnvCard('游戏能力', (plugin.capabilities || []).join('、') || '基础状态', ''));
   }
 
-  const hostCard = gameEnvCard('主播程序', env.hostRunning ? '运行中' : '未启动',
-    env.hostRunning ? 'ok' : 'warn');
+  const hostCard = gameEnvCard('主播程序（不会启动游戏）', runtimeSelected
+    ? (env?.hostRunning ? '运行中' : '未启动') : '本页未作为当前配置；设为当前并保存后才能操作',
+    runtimeSelected && env?.hostRunning ? 'ok' : 'warn');
   const hostAction = document.createElement('button');
   hostAction.type = 'button';
   hostAction.className = 'ghost-btn';
-  hostAction.textContent = env.hostRunning ? '重启' : '启动';
+  hostAction.textContent = env?.hostRunning ? '重启主播程序' : '启动主播程序';
+  hostAction.disabled = toolBusy || gamesSaving || !runtimeSelected || !plugin.enabled || active.enabled === false;
+  const targetId = active.id;
   hostAction.addEventListener('click', async () => {
-    if (!api || toolBusy) return;
-    if (env.hostRunning) {
+    if (!api || toolBusy || gamesSaving || selectedGame().id !== targetId) return;
+    if (gamesAreDirty()) { gamesHint('请先保存游戏配置，再启动或重启主播；不会自动保存或启动游戏。', 'warn'); return; }
+    if (!hasSelectedGameRuntime() || !selectedGamePlugin().enabled || selectedGame().enabled === false) {
+      gamesHint('本页未作为当前配置运行，或插件/采集未启用；请显式设为当前并保存。', 'warn'); return;
+    }
+    if (gameEnv?.hostRunning) {
       await restartHostAction();
       await loadGameEnvironment();
       return;
@@ -809,16 +887,18 @@ function renderGameEnvironment(env) {
     toolBusy = true;
     setToolBusy(true);
     hostAction.disabled = true;
+    const startingSignature = gameRuntimeSignature(gamesPersisted);
     try {
-      const result = env.hostRunning ? await api.restart_host() : await api.start_host();
-      appendLog(result.message || '', result.ok ? 'ok' : 'bad');
+      const result = await api.start_host();
+      if (result?.ok && startingSignature === gameRuntimeSignature(gamesPersisted)) gameConfigRestartRequired = false;
+      appendLog(result?.message || '主播程序操作完成（不会启动游戏）', result?.ok ? 'ok' : 'bad');
       await loadGameEnvironment();
     } catch (err) {
       appendLog(`主播程序操作失败：${err}`, 'bad');
     } finally {
       toolBusy = false;
       setToolBusy(false);
-      hostAction.disabled = false;
+      renderGameEnvironment(gameEnv);
       refresh();
     }
   });
@@ -833,25 +913,26 @@ async function loadGameEnvironment() {
     const env = await api.get_game_environment();
     if (seq !== gameEnvLoadSeq) return;
     if (env && env.ok) renderGameEnvironment(env);
-    else $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
+    else gamesHint('读不到游戏运行环境；保留本页配置，点「重新读取」重试', 'bad');
   } catch (err) {
     if (seq !== gameEnvLoadSeq) return;
-    $('gameHeroMeta').textContent = '读不到游戏运行环境；点「重新读取」重试';
+    gamesHint(`读不到游戏运行环境：${err}`, 'bad');
   }
 }
 
-async function loadGamePage() {
-  await loadGames();
-  await loadGameEnvironment();
+async function loadGamePage(force = false) {
+  const loaded = await loadGames(force);
+  if (loaded !== false) await loadGameEnvironment();
 }
 
 async function setupGameEnvironment() {
   if (!api || toolBusy) return;
-  const env = gameEnv || await api.get_game_environment().catch(() => null);
-  const pluginId = (env && env.plugin && (env.plugin.plugin || env.plugin.pluginId)) || '';
+  captureGameDraft();
+  const plugin = selectedGamePlugin();
+  const pluginId = plugin.pluginId || plugin.plugin || '';
   if (!pluginId) {
-    appendLog('当前没有已安装的游戏插件；先去插件市场安装，再回来增量配环境', 'warn');
-    switchTab('plugins');
+    appendLog('本页没有已安装的游戏插件；先去插件市场安装，再回来增量配环境', 'warn');
+    openGameMarket();
     return;
   }
   toolBusy = true;
@@ -873,29 +954,63 @@ async function setupGameEnvironment() {
 }
 
 async function chooseGameDir() {
-  if (!api) return;
+  if (!api || gamesAreDirty() || !hasSelectedGameRuntime() || selectedGame().kind !== 'sts2') {
+    gamesHint('请先设为当前并保存本页配置，再选择游戏目录。', 'warn'); return;
+  }
   const result = await api.choose_folder('game').catch(() => null);
   appendLog((result && result.message) || '已更新游戏目录', result && result.ok ? 'ok' : 'bad');
   await loadGameEnvironment();
 }
 
 async function installGameMod() {
-  if (!api) return;
+  if (!api || gamesAreDirty() || !hasSelectedGameRuntime() || selectedGame().kind !== 'sts2') {
+    gamesHint('请先设为当前并保存本页配置，再安装游戏 Mod。', 'warn'); return;
+  }
   const result = await api.install().catch(() => null);
   appendLog((result && result.message) || '安装 Mod 失败', result && result.ok ? 'ok' : 'bad');
   await loadGameEnvironment();
 }
 
+function openGameMarket() {
+  captureGameDraft();
+  const game = selectedGame();
+  gamePluginReturn = { gameId: game.id, kind: game.kind };
+  $('pluginType').value = 'game';
+  $('pluginSearch').value = '';
+  $('pluginInstalledOnly').checked = false;
+  $('pluginUpdatesOnly').checked = false;
+  switchTab('plugins');
+  renderPlugins();
+}
+
 async function openActiveGamePluginDetail() {
-  const env = gameEnv || {};
+  captureGameDraft();
+  const game = selectedGame();
+  const plugin = selectedGamePlugin();
+  const id = plugin.pluginId || plugin.plugin || '';
   if (!pluginItems.length) await loadPlugins();
-  const id = (env.plugin && env.plugin.pluginId) || '';
-  const item = pluginItems.find((entry) => entry.id === id);
-  if (item) openPluginDetail(item);
-  else {
-    appendLog('还没有安装这个游戏插件，先去插件市场安装', 'bad');
-    switchTab('plugins');
+  if (selectedGame().id !== game.id) return;
+  const item = pluginItems.find(entry => id ? entry.id === id : (entry.installedGame?.kind || entry.game?.kind) === game.kind);
+  if (item) {
+    gamePluginReturn = { pluginId: item.id, gameId: game.id, kind: game.kind };
+    openPluginDetail(item);
+  } else {
+    appendLog('还没有安装这个游戏插件，先去插件市场安装', 'warn');
+    openGameMarket();
   }
+}
+
+async function openPluginGameSettings(item) {
+  closePluginDetail();
+  await loadGames();
+  captureGameDraft();
+  const kind = item.installedGame?.kind || item.game?.kind;
+  const target = gamesCache?.games?.find(game => game.id === gamePluginReturn?.gameId
+    && (gamePluginReturn.pluginId === item.id || game.kind === kind))
+    || gamesCache?.games?.find(game => game.id === gameSelectedId && game.kind === kind)
+    || gamesCache?.games?.find(game => game.kind === kind);
+  if (target) selectGamePage(target.id);
+  switchTab('games');
 }
 
 function gameCardHtml(g, kinds, isActive) {
@@ -921,84 +1036,135 @@ function gameCardHtml(g, kinds, isActive) {
     </div>
     <div class="game-fields">
       <label>适配器<select data-g="kind"${disabled}>${opts}</select></label>
-      <label>数据地址<input data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="${esc(gamesKindMeta[g.kind]?.defaultBaseUrl || '按插件说明填写数据地址')}"></label>
+      <label>数据地址<input type="text" data-g="baseUrl" value="${esc(g.baseUrl || '')}" placeholder="${esc(gamesKindMeta[g.kind]?.defaultBaseUrl || '按插件说明填写数据地址')}"></label>
       <label class="check-row"><input type="checkbox" data-g="enabled"${g.enabled === false ? '' : ' checked'}> 启用本游戏的数据采集</label>
-      <label class="game-note">备注<input data-g="note" value="${esc(g.note || '')}" placeholder="比如：需要先装对应 Mod"></label>
+      <label class="game-note">备注<input type="text" data-g="note" value="${esc(g.note || '')}" placeholder="比如：需要先装对应 Mod"></label>
     </div>
     ${adapterNote}
   </div>`;
 }
 
+function renderGameTabs() {
+  const tabs = $('gameTabs');
+  if (!tabs) return;
+  const games = gamesCache?.games || [];
+  const previous = [...tabs.querySelectorAll('[data-game-tab]')];
+  const sameOrder = previous.length === games.length && previous.every((tab, index) => tab.dataset.gameTab === games[index].id);
+  if (!sameOrder) tabs.replaceChildren();
+  tabs.setAttribute('role', 'tablist');
+  for (const [index, game] of games.entries()) {
+    const existing = sameOrder ? previous[index] : null;
+    const tab = existing || document.createElement('button');
+    tab.type = 'button'; tab.className = 'game-tab';
+    tab.dataset.gameTab = game.id;
+    tab.id = `game-tab-${game.id}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', 'gamePage');
+    tab.setAttribute('aria-selected', String(game.id === gameSelectedId));
+    tab.setAttribute('tabindex', game.id === gameSelectedId ? '0' : '-1');
+    tab.textContent = `${game.name || game.kind || '未命名游戏'}${game.id === gamesCache.active ? ' · 当前' : ''}`;
+    if (!existing) {
+      tab.addEventListener('click', () => selectGamePage(game.id, true));
+      tab.addEventListener('keydown', event => {
+        const ids = gamesCache.games.map(entry => entry.id);
+        let index = ids.indexOf(game.id);
+        if (event.key === 'ArrowRight') index = (index + 1) % ids.length;
+        else if (event.key === 'ArrowLeft') index = (index - 1 + ids.length) % ids.length;
+        else if (event.key === 'Home') index = 0;
+        else if (event.key === 'End') index = ids.length - 1;
+        else return;
+        event.preventDefault();
+        selectGamePage(ids[index], true);
+      });
+      tabs.appendChild(tab);
+    }
+  }
+  const page = $('gamePage');
+  if (page) {
+    page.setAttribute('role', 'tabpanel');
+    if (gameSelectedId) page.setAttribute('aria-labelledby', `game-tab-${gameSelectedId}`);
+    else page.removeAttribute('aria-labelledby');
+  }
+}
+
+function selectGamePage(id, focus = false) {
+  captureGameDraft();
+  if (!gamesCache?.games.some(game => game.id === id)) return;
+  gameSelectedId = id;
+  renderGames(gamesCache);
+  $('gamePageScroll')?.scrollTo({ top: 0 });
+  const tab = [...($('gameTabs')?.querySelectorAll('[data-game-tab]') || [])].find(entry => entry.dataset.gameTab === id);
+  if (focus) tab?.focus();
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 function renderGames(data) {
   const body = $('gamesBody');
   if (!body) return;
-  const games = (data && data.games) || [];
-  const kinds = (data && data.kinds) || {};
-  gamesKindMeta = (data && data.gameKinds) || {};
-  const empty = !Object.keys(kinds).length
-    ? '<p class="empty-note">还没有安装游戏插件。先在「插件市场」安装游戏插件并重启主播程序。</p>' : '';
-  body.innerHTML = empty + games.map((g) => gameCardHtml(g, kinds, g.id === data.active)).join('');
+  gamesCache = data || { active: '', games: [], kinds: {}, gameKinds: {} };
+  const games = gamesCache.games || [];
+  if (!games.some(game => game.id === gameSelectedId)) {
+    gameSelectedId = games.find(game => game.id === gamesCache.active)?.id || games[0]?.id || '';
+  }
+  if (gamesOriginalSignature === null) {
+    gamesOriginalSignature = gamesSignature(gamesCache);
+    gamesPersisted = cloneGames(gamesCache);
+  }
+  gamesKindMeta = gamesCache.gameKinds || {};
+  const game = games.find(entry => entry.id === gameSelectedId);
+  body.innerHTML = game ? gameCardHtml(game, gamesCache.kinds || {}, game.id === gamesCache.active)
+    : '<p class="empty-note">还没有游戏配置。添加游戏后可选择适配器；插件未安装时也可以保留并修复配置。</p><button type="button" class="ghost-btn" data-g-market>去插件市场安装游戏插件</button>';
+  renderGameTabs();
   bindGameCards();
+  renderGameEnvironment(gameEnv);
 }
 
 function readGamesFromDom() {
-  const activeCard = document.querySelector('.game-card.is-active');
-  const games = [...document.querySelectorAll('.game-card')].map((card, i) => ({
-    id: card.dataset.id || `game${i + 1}`,
-    name: card.querySelector('[data-g="name"]').value.trim(),
-    kind: card.querySelector('[data-g="kind"]').value,
-    baseUrl: card.querySelector('[data-g="baseUrl"]').value.trim(),
-    note: card.querySelector('[data-g="note"]').value.trim(),
-    enabled: card.querySelector('[data-g="enabled"]')?.checked !== false,
-  }));
-  // kinds 是适配器的显示名表；重渲染时必须带上，否则下拉框会只剩空白，
-  // 保存时可能把 kind 写回空字符串。
-  const result = { active: activeCard ? activeCard.dataset.id : (games[0] && games[0].id), games };
-  if (gamesCache && gamesCache.kinds) result.kinds = gamesCache.kinds;
-  if (gamesCache && gamesCache.gameKinds) result.gameKinds = gamesCache.gameKinds;
-  return result;
+  captureGameDraft();
+  return cloneGames(gamesCache || { active: '', games: [] });
 }
 
 
 function bindGameCards() {
-  document.querySelectorAll('[data-g-active]').forEach((btn) => {
+  const body = $('gamesBody');
+  body.querySelectorAll('[data-g-active]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const card = btn.closest('.game-card');
-      if (!card) return;
-      const current = readGamesFromDom();
-      current.active = card.dataset.id;
-      gamesCache = { ...(gamesCache || {}), ...current };
+      captureGameDraft();
+      const id = btn.closest('.game-card').dataset.id;
+      if (gamesCache.active !== id) { gamesCache.active = id; gamesRevision += 1; }
       renderGames(gamesCache);
+      gamesHint('已在草稿中设为当前；点击「保存游戏配置」后生效。', 'warn');
     });
   });
-
-  // 切适配器时把地址补成该游戏的默认值，省得手动查端口
-  document.querySelectorAll('[data-g="kind"]').forEach((sel) => {
-    sel.addEventListener('change', () => {
-      const card = sel.closest('.game-card');
-      if (!card) return;
-      const urlInput = card.querySelector('[data-g="baseUrl"]');
-      const fallback = (gamesKindMeta[sel.value] && gamesKindMeta[sel.value].defaultBaseUrl) || '';
-      if (urlInput && fallback && !urlInput.value.trim()) urlInput.value = fallback;
-    });
-  });
-
-  document.querySelectorAll('[data-g-market]').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab('plugins'));
-  });
-
-  document.querySelectorAll('[data-g-del]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const card = btn.closest('.game-card');
-      if (!card) return;
-      if (document.querySelectorAll('.game-card').length <= 1) {
-        appendLog('至少保留一个游戏', 'bad');
-        return;
+  body.querySelectorAll('[data-g]').forEach(field => {
+    const update = () => {
+      const card = field.closest('.game-card');
+      const game = gamesCache.games.find(entry => entry.id === card.dataset.id);
+      if (field.dataset.g === 'kind' && field.value !== game.kind) {
+        const url = card.querySelector('[data-g="baseUrl"]');
+        const oldDefault = gamesKindMeta[game.kind]?.defaultBaseUrl || '';
+        const nextDefault = gamesKindMeta[field.value]?.defaultBaseUrl || '';
+        if (!url.value.trim() || (oldDefault && url.value.trim() === oldDefault)) url.value = nextDefault;
+        url.placeholder = nextDefault || '按插件说明填写数据地址';
       }
-      const data = readGamesFromDom();
-      data.games = data.games.filter((g) => g.id !== card.dataset.id);
-      if (data.active === card.dataset.id) data.active = data.games[0] && data.games[0].id;
-      gamesCache = { ...(gamesCache || {}), ...data };
+      captureGameDraft();
+      renderGameTabs();
+      renderGameEnvironment(gameEnv);
+    };
+    field.addEventListener('input', update);
+    field.addEventListener('change', update);
+  });
+  body.querySelectorAll('[data-g-market]').forEach(btn => btn.addEventListener('click', openGameMarket));
+  body.querySelectorAll('[data-g-del]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      captureGameDraft();
+      if (gamesCache.games.length <= 1) { appendLog('至少保留一个游戏', 'bad'); return; }
+      const id = btn.closest('.game-card').dataset.id;
+      const index = gamesCache.games.findIndex(game => game.id === id);
+      gamesCache.games = gamesCache.games.filter(game => game.id !== id);
+      if (gamesCache.active === id) gamesCache.active = gamesCache.games[0].id;
+      gameSelectedId = gamesCache.games[Math.min(index, gamesCache.games.length - 1)].id;
+      gamesRevision += 1;
       renderGames(gamesCache);
     });
   });
@@ -1006,26 +1172,37 @@ function bindGameCards() {
 
 async function loadGames(force = false) {
   const body = $('gamesBody');
-  if (!api || !body) return;
-  // 页面已经渲染过就保留用户正在编辑的卡片；需要刷新点「重新读取」。
-  if (!force && body.querySelector('.game-card')) return;
-  if (!force && gamesLoading) return;
-  if (!force && gamesCache) {
-    renderGames(gamesCache);
-    return;
-  }
+  if (!api || !body || gamesSaving) return false;
+  captureGameDraft();
+  if (force && gamesAreDirty() && !window.confirm('重新读取会丢弃所有游戏页的未保存修改，继续？')) return false;
+  if (!force && gamesCache) return true;
+  if (!force && gamesLoading) return false;
   const loadId = ++gamesLoadSeq;
+  const revision = gamesRevision;
+  const signature = gamesSignature(gamesCache);
   gamesLoading = true;
   try {
     if (!gamesCache) body.innerHTML = '<p class="empty-note">正在读取游戏列表…</p>';
-    const r = await api.get_games().catch(() => null);
-    if (loadId !== gamesLoadSeq) return;
-    if (!r || !r.ok) {
-      body.innerHTML = '<p class="empty-note">读不到游戏配置（games.json）；点「重新读取」重试。</p>';
-      return;
+    const result = await api.get_games();
+    if (loadId !== gamesLoadSeq) return false;
+    captureGameDraft();
+    if (revision !== gamesRevision || signature !== gamesSignature(gamesCache)) {
+      gamesHint('读取期间有新修改，已保留所有游戏草稿。', 'warn'); return false;
     }
-    gamesCache = r;
-    renderGames(r);
+    if (!result?.ok || !Array.isArray(result.games)) throw new Error(result?.message || '响应无效');
+    gameEnvLoadSeq += 1;
+    acceptGames(result);
+    gamesReadReady = true;
+    syncGameWriteControls();
+    gamesHint('已重新读取游戏配置', 'ok');
+    return true;
+  } catch (err) {
+    if (loadId !== gamesLoadSeq) return false;
+    gamesReadReady = false;
+    syncGameWriteControls();
+    gamesHint(`读取游戏配置失败：${err}；已保留原有配置和草稿，读取成功前禁止写入。`, 'bad');
+    if (!gamesCache) body.innerHTML = '<p class="empty-note">读不到游戏配置（games.json）；点「重新读取」重试。</p>';
+    return false;
   } finally {
     if (loadId === gamesLoadSeq) gamesLoading = false;
   }
@@ -1033,50 +1210,68 @@ async function loadGames(force = false) {
 
 async function saveGames() {
   const btn = $('btnSaveGames');
-  const hint = $('gamesHint');
-  if (!api || !btn) return;
+  if (!api || !btn || gamesSaving || !gamesCache || !gamesReadReady) return;
+  const draft = readGamesFromDom();
+  const revision = gamesRevision;
+  const signature = gamesSignature(draft);
+  const payload = cloneGames(draft);
+  payload.games = payload.games.map(game => ({ ...game,
+    name: game.name.trim(), baseUrl: game.baseUrl.trim(), note: game.note.trim() }));
+  gamesSaving = true;
+  gamesLoadSeq += 1;
+  gamesLoading = false;
+  gameEnvLoadSeq += 1;
   btn.disabled = true;
+  $('btnReloadGames').disabled = true;
   try {
-    const payload = readGamesFromDom();
-    const r = await api.save_games(payload).catch(() => null);
-    if (hint) {
-      hint.textContent = (r && r.message) || '';
-      hint.dataset.tone = r && r.ok ? 'ok' : 'bad';
+    const result = await api.save_games(payload);
+    captureGameDraft();
+    if (!result?.ok || !Array.isArray(result.games)) throw new Error(result?.message || '保存失败或响应无效');
+    const cleaned = { ...gamesCache, ...result };
+    noteGameConfigChange(cleaned);
+    gamesPersisted = cloneGames(cleaned);
+    gamesOriginalSignature = gamesSignature(cleaned);
+    gameEnvLoadSeq += 1;
+    if (revision === gamesRevision && signature === gamesSignature(gamesCache)) {
+      acceptGames(cleaned);
+      gamesHint(result.message || '游戏配置已保存', 'ok');
+    } else {
+      gamesCache.kinds = cleaned.kinds;
+      gamesCache.gameKinds = cleaned.gameKinds;
+      // Metadata may change, but fields/new configs edited after the sent revision stay intact.
+      renderGames(gamesCache);
+      gamesHint('已保存提交时的配置；随后编辑的草稿仍未保存。', 'warn');
     }
-    appendLog((r && r.message) || '保存失败', r && r.ok ? 'ok' : 'bad');
-    if (r && r.ok) gamesCache = { ...(gamesCache || {}), ...r };  // 保留 kinds
+    appendLog(result.message || '游戏配置已保存', 'ok');
+    await loadGameEnvironment();
+  } catch (err) {
+    gamesHint(`保存游戏配置失败：${err}；所有草稿已保留。`, 'bad');
+    appendLog(`保存游戏配置失败：${err}`, 'bad');
   } finally {
-    btn.disabled = false;
+    gamesSaving = false;
+    syncGameWriteControls();
+    renderGameEnvironment(gameEnv);
   }
 }
 
 function addGame() {
-  const data = readGamesFromDom();
-  const firstKind = Object.keys((gamesCache && gamesCache.kinds) || {})[0] || '';
-  data.games.push({
-    id: `game${Date.now().toString(36)}`,
-    name: '新游戏',
-    kind: firstKind,
-    baseUrl: '',
-    note: '',
-    enabled: true,
-  });
-  gamesCache = { ...(gamesCache || {}), ...data };
+  if (!gamesReadReady || !gamesCache) return;
+  captureGameDraft();
+  const kind = Object.keys(gamesCache.kinds || {})[0] || '';
+  let id;
+  do { id = `game${Date.now().toString(36)}-${++gameIdSerial}`; } while (gamesCache.games.some(game => game.id === id));
+  gamesCache.games.push({ id, name: '新游戏', kind, baseUrl: gamesKindMeta[kind]?.defaultBaseUrl || '', note: '', enabled: true });
+  if (!gamesCache.active) gamesCache.active = id;
+  gameSelectedId = id;
+  gamesRevision += 1;
   renderGames(gamesCache);
 }
 
 function bindGames() {
-  const save = $('btnSaveGames');
-  const add = $('btnAddGame');
-  const reload = $('btnReloadGames');
-  if (save) save.addEventListener('click', saveGames);
-  if (add) add.addEventListener('click', addGame);
-  if (reload) {
-    reload.addEventListener('click', () => {
-      gamesCache = null;
-      loadGames(true);
-    });
-  }
+  syncGameWriteControls();
+  $('btnSaveGames')?.addEventListener('click', saveGames);
+  $('btnAddGame')?.addEventListener('click', addGame);
+  $('btnReloadGames')?.addEventListener('click', () => loadGamePage(true));
 }
 
 /* ---------- AI 生成（画图 / 视频，贴到画面） ---------- */
@@ -2852,9 +3047,11 @@ async function restartHostAction() {
   setToolBusy(true);
   setObsBusy(true);
   setProgress(5, '重启主播程序…');
+  const restartingSignature = gameRuntimeSignature(gamesPersisted);
   try {
     const result = await api.restart_host();
     const ok = result?.ok === true;
+    if (ok && restartingSignature === gameRuntimeSignature(gamesPersisted)) gameConfigRestartRequired = false;
     const message = result?.message || (ok ? '主播程序重启完成' : '主播程序重启失败');
     appendLog(message, ok ? 'ok' : 'bad');
     setPluginFeedback(message, ok ? 'ok' : 'bad');
@@ -3864,10 +4061,10 @@ function openPluginDetail(item) {
   }
   const settings = $('pdSettings');
   settings.replaceChildren();
-  if (item.installed && (item.installedType || item.type) === 'game') {
+  if ((item.installedType || item.type) === 'game' || item.type === 'game') {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'ghost-btn'; button.textContent = '前往游戏设置';
-    button.addEventListener('click', () => { closePluginDetail(); switchTab('games'); });
+    button.addEventListener('click', () => openPluginGameSettings(item));
     settings.appendChild(button);
   } else {
     settings.textContent = item.type === 'game' ? '安装后可在游戏页配置适配器与运行环境。' : '此类插件没有独立设置页；使用说明见下方 README。';
@@ -4169,12 +4366,15 @@ async function loadPlugins() {
 }
 
 async function syncGameAdapters() {
-  const seq = ++gamesLoadSeq;
+  const seq = ++gamesMetaSeq;
   const data = await api.get_games().catch(() => null);
-  if (seq !== gamesLoadSeq || !data || !data.ok) return;
-  const draft = $('gamesBody').querySelector('.game-card') ? readGamesFromDom() : null;
-  gamesCache = { ...data, ...(draft || {}), kinds: data.kinds || {}, gameKinds: data.gameKinds || {} };
-  if (draft) renderGames(gamesCache);
+  if (seq !== gamesMetaSeq || !data || !data.ok || !Array.isArray(data.games)) return;
+  captureGameDraft();
+  if (gamesCache) {
+    // The catalogue owns metadata only; it must never replace drafts on hidden pages.
+    gamesCache = { ...gamesCache, kinds: data.kinds || {}, gameKinds: data.gameKinds || {} };
+    renderGames(gamesCache);
+  } else acceptGames(data);
   await loadGameEnvironment();
 }
 
@@ -4314,20 +4514,8 @@ function bind() {
     if (!obsBusy && !toolBusy) return loadObs(true);
   });
   $('btnGameEnv').addEventListener('click', setupGameEnvironment);
-  $('btnGameMarket').addEventListener('click', () => switchTab('plugins'));
+  $('btnGameMarket').addEventListener('click', openGameMarket);
   $('btnGamePluginDetail').addEventListener('click', openActiveGamePluginDetail);
-  $('gameActiveSelect').addEventListener('change', async () => {
-    const gameId = $('gameActiveSelect').value;
-    if (!gameId) return;
-    const result = await api.set_active_game(gameId).catch(() => null);
-    if (result && result.ok) {
-      gamesCache = null;
-      await loadGamePage();
-      appendLog(result.message || '已切换当前游戏', 'ok');
-    } else {
-      appendLog((result && result.message) || '切换游戏失败', 'bad');
-    }
-  });
   $('btnLoadPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, loadPluginSource));
   $('btnClearPluginSource').addEventListener('click', (e) => withBusy(e.currentTarget, clearPluginSource));
   $('btnPluginRefresh').addEventListener('click', () => { if (!toolBusy && !pluginBusy) loadPlugins(); });

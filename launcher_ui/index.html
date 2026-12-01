@@ -455,41 +455,47 @@
         </div>
       </section>
 
-      <!-- 设置 -->
+      <!-- 游戏：标题、分页和操作栏固定，只有当前游戏正文滚动 -->
       <section class="panel" id="panel-games">
-        <header class="page-head">
-          <h1>游戏</h1>
-          <p>选择游戏插件、配置数据地址和运行环境</p>
+        <header class="page-head" id="gameWorkspaceHead">
+          <div class="game-workspace-copy">
+            <h1>游戏</h1>
+            <p>每款游戏独立配置，切换分页查看与编辑</p>
+          </div>
+          <button class="btn btn-ghost" id="btnAddGame" type="button">+ 添加游戏</button>
         </header>
 
-        <div class="game-hero" id="gameHero">
-          <div class="game-hero-main">
-            <span class="game-eyebrow">游戏插件</span>
-            <h2 id="gameHeroTitle">当前游戏</h2>
-            <p id="gameHeroMeta">读取中…</p>
-          </div>
-          <label class="game-select-wrap"><span>选择游戏</span>
-            <select id="gameActiveSelect"><option value="">读取中…</option></select>
-          </label>
-          <div class="game-hero-actions">
-            <button class="ghost-btn" id="btnGameEnv" type="button">配置运行环境</button>
-            <button class="ghost-btn" id="btnGamePluginDetail" type="button">插件详情</button>
-            <button class="ghost-btn" id="btnGameMarket" type="button">更多插件</button>
+        <div class="game-tabs" id="gameTabs" role="tablist" aria-label="游戏" aria-orientation="horizontal"></div>
+
+        <div id="gamePageScroll">
+          <div class="game-page" id="gamePage" role="tabpanel" tabindex="0" aria-label="游戏配置">
+            <div class="game-hero" id="gameHero">
+              <div class="game-hero-main">
+                <span class="game-eyebrow">游戏插件</span>
+                <h2 id="gameHeroTitle">当前游戏</h2>
+                <p id="gameHeroMeta">读取中…</p>
+              </div>
+              <div class="game-hero-actions">
+                <button class="ghost-btn" id="btnGameEnv" type="button">配置运行环境</button>
+                <button class="ghost-btn" id="btnGamePluginDetail" type="button">插件详情</button>
+                <button class="ghost-btn" id="btnGameMarket" type="button">更多插件</button>
+              </div>
+            </div>
+
+            <div id="gamesBody">
+              <p class="empty-note">正在读取游戏配置…</p>
+            </div>
+
+            <h3 class="game-section-title">运行环境</h3>
+            <div class="game-env-grid" id="gameEnvGrid"><p class="empty-note">读取环境…</p></div>
           </div>
         </div>
 
-        <div class="game-env-grid" id="gameEnvGrid"><p class="empty-note">读取环境…</p></div>
-
-        <h2 class="block-title">游戏列表</h2>
-        <div id="gamesBody">
-          <p class="empty-note">正在读取游戏列表…</p>
-        </div>
-        <div class="actions">
+        <footer class="game-page-actions" id="gamePageActions">
           <button class="btn btn-primary" id="btnSaveGames" type="button">保存游戏配置</button>
-          <button class="btn btn-ghost" id="btnAddGame" type="button">+ 添加游戏</button>
           <button class="btn btn-ghost" id="btnReloadGames" type="button">重新读取</button>
-          <span class="save-hint" id="gamesHint"></span>
-        </div>
+          <span class="save-hint" id="gamesHint" role="status" aria-live="polite"></span>
+        </footer>
       </section>
 
       <section class="panel" id="panel-obs">

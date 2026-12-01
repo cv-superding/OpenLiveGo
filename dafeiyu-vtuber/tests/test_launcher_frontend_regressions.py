@@ -833,6 +833,268 @@ tests.startup_confirm_passes_exact_preview_revision_and_partial_failure = async 
   assert.match(h.$('pluginHint').textContent,/OBS失败/);
   assert.match(h.confirmations[0],/本地预览/); assert.equal(h.run('pluginBusy || toolBusy'),false);
 };
+// Behavior tests use the agreed workspace hooks from the real index.html;
+// the lightweight DOM deliberately makes no browser/layout assertions.
+const gameData = () => ({ok:true, active:'one', games:[
+  {id:'one',name:'First',kind:'sdv',baseUrl:'http://old-default',note:'one note',enabled:true},
+  {id:'two',name:'Second',kind:'sdv',baseUrl:'http://custom',note:'two note',enabled:false},
+  {id:'three',name:'Third',kind:'minecraft',baseUrl:'',note:'',enabled:true}],
+  kinds:{sdv:'Stardew',minecraft:'Minecraft'}, gameKinds:{
+    sdv:{name:'Stardew',pluginId:'p-sdv',enabled:true,defaultBaseUrl:'http://old-default'},
+    minecraft:{name:'Minecraft',pluginId:'p-mc',enabled:true,defaultBaseUrl:'minecraft://localhost:25565'}}});
+async function gameFlow(h, data = gameData()) {
+  assert.equal(h.$('gameTabs')?.getAttribute('role'),'tablist','real index must expose gameTabs');
+  assert.equal(h.$('gamePage')?.getAttribute('role'),'tabpanel','real index must expose gamePage');
+  h.bind(); h.ctx.gameFixture=data;
+  h.api.get_games=async()=>JSON.parse(JSON.stringify(data));
+  h.api.get_game_environment=async()=>({ok:true, game:data.games.find(g=>g.id===data.active),games:data.games,
+    plugin:data.gameKinds[data.games.find(g=>g.id===data.active)?.kind] || {},gameKinds:data.gameKinds,hostRunning:true,
+    diagnostics:{kind:'sdv',online:true}});
+  await h.run('loadGamePage()');
+}
+const gameField=(h,key)=>h.$('gamesBody').querySelector(`[data-g="${key}"]`);
+const gameTab=(h,id)=>h.$('gameTabs').querySelector(`[data-game-tab="${id}"]`);
+async function editGame(h,key,value) { const field=gameField(h,key); field.value=value; await field.emit('input'); }
+tests.game_workspace_navigation_is_single_page_and_never_writes = async h => {
+  await gameFlow(h); let writes=0;
+  h.api.set_active_game=h.api.save_games=async()=>{writes++; return {ok:true};};
+  assert.equal(h.$('gamesBody').querySelectorAll('.game-card').length,1);
+  assert.equal(h.$('gameTabs').querySelectorAll('[data-game-tab]').length,3);
+  assert.ok(gameTab(h,'two')); await gameTab(h,'two').emit('click');
+  assert.equal(gameField(h,'name').value,'Second'); assert.equal(h.run('readGamesFromDom().active'),'one');
+  assert.equal(writes,0); assert.equal(gameTab(h,'two').getAttribute('aria-selected'),'true');
+  assert.equal(gameTab(h,'two').getAttribute('aria-controls'),'gamePage');
+};
+tests.game_cross_page_drafts_and_active_save_together = async h => {
+  await gameFlow(h); await editGame(h,'name','First draft');
+  await gameTab(h,'two').emit('click'); await editGame(h,'note','Second draft');
+  await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await gameTab(h,'one').emit('click'); assert.equal(gameField(h,'name').value,'First draft');
+  let sent; h.api.save_games=async data=>{sent=JSON.parse(JSON.stringify(data)); return {ok:false};};
+  await h.run('saveGames()'); assert.equal(sent.games.length,3); assert.equal(sent.active,'two');
+  assert.equal(sent.games[0].name,'First draft'); assert.equal(sent.games[1].note,'Second draft');
+  assert.equal(sent.games[1].enabled,false); assert.equal(h.run('readGamesFromDom().active'),'two');
+};
+tests.game_same_kind_ids_keep_independent_drafts_through_metadata_add_delete = async h => {
+  await gameFlow(h); await editGame(h,'note','hidden draft'); await gameTab(h,'two').emit('click');
+  await editGame(h,'note','visible draft'); h.api.get_games=async()=>({...gameData(),kinds:{...gameData().kinds,extra:'Extra'}});
+  await h.run('syncGameAdapters()'); assert.equal(gameField(h,'note').value,'visible draft');
+  assert.ok(gameField(h,'kind').options.some(o=>o.value==='extra'));
+  await h.run('addGame()'); assert.equal(h.$('gameTabs').querySelectorAll('[data-game-tab]').length,4);
+  await h.$('gamesBody').querySelector('[data-g-del]').emit('click');
+  await gameTab(h,'one').emit('click'); assert.equal(gameField(h,'note').value,'hidden draft');
+  await gameTab(h,'two').emit('click'); assert.equal(gameField(h,'note').value,'visible draft');
+};
+tests.game_reload_cancel_has_zero_requests_and_keeps_draft = async h => {
+  await gameFlow(h); await editGame(h,'note','draft'); let reads=0;
+  h.api.get_games=h.api.get_game_environment=async()=>{reads++; return {ok:false};}; h.ctx.window.confirm=()=>false;
+  await h.$('btnReloadGames').emit('click'); assert.equal(reads,0); assert.equal(gameField(h,'note').value,'draft');
+};
+tests.game_reload_failure_keeps_old_data_and_retry_refreshes_environment = async h => {
+  await gameFlow(h); await editGame(h,'note','draft'); let envReads=0;
+  h.api.get_games=async()=>({ok:false,message:'disk denied'});
+  await h.$('btnReloadGames').emit('click'); assert.equal(gameField(h,'note').value,'draft');
+  assert.match(h.$('gamesHint').textContent,/失败|denied/);
+  h.api.get_games=async()=>({...gameData(),games:gameData().games.map(g=>({...g,note:'server'}))});
+  h.api.get_game_environment=async()=>{envReads++; return {ok:false};};
+  await h.$('btnReloadGames').emit('click'); assert.equal(gameField(h,'note').value,'server'); assert.equal(envReads,1);
+};
+tests.game_late_reload_cannot_overwrite_edits = async h => {
+  await gameFlow(h); const d=deferred(); h.api.get_games=()=>d.promise;
+  const reading=h.run('loadGames(true)'); await editGame(h,'name','new during read');
+  d.resolve({...gameData(),games:gameData().games.map(g=>({...g,name:'stale'}))}); await reading;
+  assert.equal(gameField(h,'name').value,'new during read');
+};
+tests.game_save_reconciles_cleaned_response_and_refreshes_environment = async h => {
+  await gameFlow(h); await editGame(h,'name','raw'); let envReads=0;
+  h.api.save_games=async()=>({...gameData(),message:'saved',games:gameData().games.map(g=>({...g,name:g.id==='one'?'Cleaned':g.name}))});
+  h.api.get_game_environment=async()=>{envReads++; return {ok:false};}; await h.run('saveGames()');
+  assert.equal(gameField(h,'name').value,'Cleaned'); assert.equal(envReads,1);
+  h.ctx.window.confirm=()=>false; let reads=0; h.api.get_games=async()=>{reads++; return gameData();};
+  await h.run('loadGames(true)'); assert.equal(reads,1,'successful save resets dirty baseline');
+};
+tests.game_save_response_preserves_newer_cross_page_edits_and_additions = async h => {
+  await gameFlow(h); const d=deferred(); h.api.save_games=()=>d.promise;
+  const saving=h.run('saveGames()'); await editGame(h,'name','new while saving');
+  await gameTab(h,'two').emit('click'); await editGame(h,'note','new hidden revision'); await h.run('addGame()');
+  d.resolve({...gameData(),message:'saved'}); await saving;
+  assert.equal(h.run('readGamesFromDom().games.length'),4);
+  await gameTab(h,'one').emit('click'); assert.equal(gameField(h,'name').value,'new while saving');
+  await gameTab(h,'two').emit('click'); assert.equal(gameField(h,'note').value,'new hidden revision');
+  let reads=0; h.ctx.window.confirm=()=>false; h.api.get_games=async()=>{reads++; return gameData();};
+  await h.run('loadGames(true)'); assert.equal(reads,0,'edits after sent revision remain dirty');
+};
+tests.game_kind_migrates_old_default_but_keeps_custom_url = async h => {
+  await gameFlow(h); gameField(h,'kind').value='minecraft'; await gameField(h,'kind').emit('change');
+  assert.equal(gameField(h,'baseUrl').value,'minecraft://localhost:25565');
+  assert.equal(gameField(h,'baseUrl').placeholder,'minecraft://localhost:25565');
+  await gameTab(h,'two').emit('click'); gameField(h,'kind').value='minecraft'; await gameField(h,'kind').emit('change');
+  assert.equal(gameField(h,'baseUrl').value,'http://custom');
+  assert.equal(gameField(h,'baseUrl').placeholder,'minecraft://localhost:25565');
+};
+tests.game_tabs_support_arrow_home_end_keyboard_navigation = async h => {
+  await gameFlow(h); gameTab(h,'one').focus();
+  for (const [key,id] of [['ArrowRight','two'],['End','three'],['ArrowRight','one'],['ArrowLeft','three'],['Home','one']]) {
+    const event=await h.doc.activeElement.emit('keydown',{key}); assert.equal(event.defaultPrevented,true);
+    assert.equal(h.doc.activeElement.dataset.gameTab,id); assert.equal(gameTab(h,id).getAttribute('aria-selected'),'true');
+    assert.equal(h.$('gameTabs').querySelectorAll('[tabindex="0"]').length,1);
+  }
+};
+tests.game_input_types_leave_title_and_checkbox_semantics_intact = async h => {
+  await gameFlow(h); for (const key of ['baseUrl','note']) assert.equal(gameField(h,key).type,'text');
+  assert.equal(gameField(h,'enabled').type,'checkbox'); assert.ok(gameField(h,'name').classList.contains('game-name'));
+  assert.notEqual(gameField(h,'name').getAttribute('type'),'text','do not apply shared input title styling');
+};
+tests.game_missing_plugins_keep_repair_route_and_clear_market_filters = async h => {
+  const data=gameData(); data.kinds={}; data.gameKinds={}; await gameFlow(h,data);
+  h.run('pluginItems=[]; syncGameNav()'); assert.equal(h.$('navGames').hidden,false);
+  h.$('pluginSearch').value='unrelated'; h.$('pluginType').value='theme';
+  h.$('pluginInstalledOnly').checked=h.$('pluginUpdatesOnly').checked=true;
+  await h.$('gamesBody').querySelector('[data-g-market]').emit('click');
+  assert.equal(h.$('pluginType').value,'game'); assert.equal(h.$('pluginSearch').value,'');
+  assert.equal(h.$('pluginInstalledOnly').checked,false); assert.equal(h.$('pluginUpdatesOnly').checked,false);
+  assert.equal(h.$('panel-plugins').classList.contains('is-active'),true);
+};
+tests.game_environment_uses_selected_id_not_active_runtime = async h => {
+  await gameFlow(h); await gameTab(h,'two').emit('click');
+  assert.equal(h.$('gameHeroTitle').textContent,'Second'); assert.match(h.$('gameRuntimeCard').textContent,/未作为当前配置/);
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
+  let starts=0; h.api.start_host=h.api.restart_host=async()=>{starts++; return {ok:true};};
+  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click'); assert.equal(starts,0);
+  await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click'); assert.equal(starts,0,'draft active is not disk active');
+  await gameTab(h,'three').emit('click'); assert.match(h.$('gameEnvGrid').textContent,/Java 服务端/);
+  assert.doesNotMatch(h.$('gameEnvGrid').textContent,/http:\/\/old-default/);
+};
+tests.game_dirty_host_action_requires_explicit_save_and_never_implicitly_starts = async h => {
+  await gameFlow(h); await editGame(h,'note','unsaved'); let calls=0;
+  h.api.save_games=h.api.start_host=h.api.restart_host=async()=>{calls++; return {ok:true};};
+  const host=h.$('gameEnvGrid').children.at(-1).querySelector('button');
+  assert.match(host.textContent,/主播/); await host.emit('click'); assert.equal(calls,0);
+  assert.match(h.$('gamesHint').textContent,/保存/);
+};
+tests.game_selected_plugin_setup_detail_and_return_target_are_not_active = async h => {
+  await gameFlow(h); await gameTab(h,'three').emit('click');
+  h.ctx.items=[{id:'p-sdv',name:'SDV',type:'game',game:{kind:'sdv'},installed:true},
+    {id:'p-mc',name:'MC',type:'game',game:{kind:'minecraft'},installed:true}];
+  h.run('pluginItems=items; pluginListLoaded=true;'); let setup;
+  h.api.setup_plugin_environment=async id=>{setup=id; return {ok:true};};
+  await h.$('btnGameEnv').emit('click'); assert.equal(setup,'p-mc');
+  await h.$('btnGamePluginDetail').emit('click'); assert.equal(h.$('pdName').textContent,'MC');
+  await h.$('pdSettings').querySelector('button').emit('click'); assert.equal(gameField(h,'name').value,'Third');
+  await gameTab(h,'two').emit('click'); await h.$('btnGamePluginDetail').emit('click');
+  await h.$('pdSettings').querySelector('button').emit('click'); assert.equal(gameField(h,'name').value,'Second');
+};
+tests.game_tab_focus_survives_click_and_blur_change = async h => {
+  await gameFlow(h); const tab=gameTab(h,'two');
+  await editGame(h,'note','unsaved before click');
+  assert.ok(gameTab(h,'two')===tab,'typing must not detach the pending click target');
+  tab.focus(); await gameField(h,'note').emit('change');
+  assert.ok(gameTab(h,'two')===tab,'blur/change must not remove a tab before its click');
+  await tab.emit('click'); assert.equal(gameField(h,'name').value,'Second');
+  assert.equal(h.doc.activeElement.isConnected,true); assert.equal(h.doc.activeElement.dataset.gameTab,'two');
+};
+tests.game_empty_reload_does_not_display_previous_active_environment = async h => {
+  await gameFlow(h); h.api.get_games=async()=>({ok:true,active:'',games:[],kinds:{},gameKinds:{}});
+  h.api.get_game_environment=async()=>({ok:false}); await h.$('btnReloadGames').emit('click');
+  assert.equal(h.$('gameHeroTitle').textContent,'未选择游戏');
+  assert.doesNotMatch(h.$('gameEnvGrid').textContent,/已连接|old-default/);
+  assert.ok(h.$('gamesBody').querySelector('[data-g-market]'));
+};
+tests.game_failed_save_retains_every_page_and_allows_retry = async h => {
+  await gameFlow(h); await editGame(h,'note','first edit'); await gameTab(h,'two').emit('click');
+  await editGame(h,'note','second edit'); let writes=0;
+  h.api.save_games=async()=>{writes++; throw new Error('write denied');};
+  await h.run('saveGames()'); assert.match(h.$('gamesHint').textContent,/write denied/);
+  assert.equal(h.$('btnSaveGames').disabled,false); assert.equal(h.$('btnReloadGames').disabled,false);
+  await gameTab(h,'one').emit('click'); assert.equal(gameField(h,'note').value,'first edit');
+  h.api.save_games=async data=>{writes++; return {...data,ok:true};}; await h.run('saveGames()');
+  assert.equal(writes,2); await gameTab(h,'two').emit('click'); assert.equal(gameField(h,'note').value,'second edit');
+};
+tests.game_save_preserves_deletion_and_active_change_after_sent_revision = async h => {
+  await gameFlow(h); const d=deferred(); let writes=0;
+  h.api.save_games=()=>{writes++; return d.promise;}; const saving=h.run('saveGames()');
+  await h.run('saveGames()'); assert.equal(writes,1);
+  await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await gameTab(h,'three').emit('click'); await h.$('gamesBody').querySelector('[data-g-del]').emit('click');
+  d.resolve(gameData()); await saving;
+  const data=h.run('readGamesFromDom()'); assert.equal(data.active,'two'); assert.equal(data.games.length,2);
+  assert.equal(gameTab(h,'three'),null); assert.equal(gameTab(h,'two').getAttribute('aria-selected'),'true');
+};
+tests.game_late_environment_response_stays_on_selected_page = async h => {
+  await gameFlow(h); const d=deferred(); h.api.get_game_environment=()=>d.promise;
+  const loading=h.run('loadGameEnvironment()'); await gameTab(h,'three').emit('click');
+  d.resolve({ok:true,game:gameData().games[0],plugin:gameData().gameKinds.sdv,hostRunning:true,diagnostics:{kind:'sdv',online:true}});
+  await loading; assert.equal(h.$('gameHeroTitle').textContent,'Third');
+  assert.match(h.$('gameRuntimeCard').textContent,/未作为当前配置/); assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
+};
+tests.game_cold_load_and_failure_block_add_and_save_until_success = async h => {
+  h.bind(); const d=deferred(); let writes=0;
+  h.api.get_games=()=>d.promise; h.api.save_games=async data=>{writes++; return {...data,ok:true};};
+  const loading=h.run('loadGames()'); await h.run('addGame(); saveGames()');
+  assert.equal(writes,0,'cold loading must never overwrite unknown persisted configs');
+  assert.equal(h.$('btnAddGame').disabled,true); assert.equal(h.$('btnSaveGames').disabled,true);
+  d.resolve({ok:false,message:'cold read failed'}); await loading;
+  await h.run('addGame(); saveGames()'); assert.equal(writes,0,'failed read still has no trustworthy baseline');
+  h.api.get_games=async()=>gameData(); await h.run('loadGames(true)');
+  assert.equal(h.run('readGamesFromDom().games.length'),3);
+  await h.run('addGame(); saveGames()'); assert.equal(writes,1);
+  assert.equal(h.run('readGamesFromDom().games.length'),4);
+};
+tests.game_kind_only_diagnostics_do_not_claim_exact_configuration_connection = async h => {
+  await gameFlow(h);
+  assert.match(h.$('gameRuntimeCard').textContent,/运行配置未核验/);
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
+};
+tests.game_saved_same_kind_active_change_requires_successful_restart = async h => {
+  const data=gameData(); data.games[1].enabled=true; data.games[1].baseUrl=data.games[0].baseUrl;
+  await gameFlow(h,data); let disk=JSON.parse(JSON.stringify(data));
+  h.api.save_games=async value=>{disk=JSON.parse(JSON.stringify(value)); return {...disk,ok:true};};
+  h.api.get_game_environment=async()=>({ok:true,active:disk.active,games:disk.games,
+    game:disk.games.find(g=>g.id===disk.active),plugin:disk.gameKinds.sdv,gameKinds:disk.gameKinds,
+    hostRunning:true,diagnostics:{kind:'sdv',online:true}});
+  await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await h.run('saveGames()'); assert.match(h.$('gameRuntimeCard').textContent,/待重启|重启.*生效/);
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
+  h.api.restart_host=async()=>({ok:false}); await h.run('restartHostAction();'); await h.run('loadGameEnvironment()');
+  assert.match(h.$('gameRuntimeCard').textContent,/待重启|重启.*生效/);
+  h.api.restart_host=async()=>({ok:true}); await h.run('restartHostAction();'); await h.run('loadGameEnvironment()');
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/待重启/);
+  assert.match(h.$('gameRuntimeCard').textContent,/运行配置未核验/);
+};
+tests.game_restart_completion_does_not_clear_newer_saved_configuration = async h => {
+  const data=gameData(); data.games.forEach(game=>{game.enabled=true;}); await gameFlow(h,data);
+  let disk=JSON.parse(JSON.stringify(data));
+  h.api.save_games=async value=>{disk=JSON.parse(JSON.stringify(value)); return {...disk,ok:true};};
+  h.api.get_game_environment=async()=>({ok:true,game:disk.games.find(g=>g.id===disk.active),gameKinds:disk.gameKinds,
+    hostRunning:true,diagnostics:{kind:disk.games.find(g=>g.id===disk.active).kind,online:true}});
+  await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await h.run('saveGames()'); const restarted=deferred(); h.api.restart_host=()=>restarted.promise;
+  const restarting=h.run('restartHostAction()');
+  await gameTab(h,'three').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await h.run('saveGames()'); restarted.resolve({ok:true}); await restarting; await h.run('loadGameEnvironment()');
+  assert.match(h.$('gameRuntimeCard').textContent,/待重启/,'restart of an older config cannot confirm a newer saved config');
+};
+tests.game_successful_start_clears_pending_saved_configuration = async h => {
+  const data=gameData(); data.games[1].enabled=true; await gameFlow(h,data);
+  let disk=JSON.parse(JSON.stringify(data)), running=true;
+  h.api.save_games=async value=>{disk=JSON.parse(JSON.stringify(value)); return {...disk,ok:true};};
+  h.api.get_game_environment=async()=>({ok:true,game:disk.games.find(g=>g.id===disk.active),gameKinds:disk.gameKinds,
+    hostRunning:running,diagnostics:{kind:'sdv',online:true}});
+  await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
+  await h.run('saveGames()'); running=false; await h.run('loadGameEnvironment()');
+  h.api.start_host=async()=>{running=true; return {ok:true};};
+  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click');
+  assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/待重启/);
+  assert.match(h.$('gameRuntimeCard').textContent,/运行配置未核验/);
+};
+tests.game_metadata_refresh_does_not_leave_configuration_load_busy = async h => {
+  await gameFlow(h); const load=deferred(), meta=deferred(); let calls=0;
+  h.api.get_games=()=>++calls===1?load.promise:meta.promise;
+  const reading=h.run('loadGames(true)'), syncing=h.run('syncGameAdapters()');
+  meta.resolve(gameData()); await syncing; load.resolve(gameData()); await reading;
+  assert.equal(h.run('gamesLoading'),false,'metadata reads cannot strand the full-load busy flag');
+};
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -911,6 +1173,32 @@ for _name in (
     'data_types_have_actions_without_python_dependencies',
     'startup_cancel_never_runs_and_busy_blocks_duplicate_clicks',
     'startup_confirm_passes_exact_preview_revision_and_partial_failure',
+    'game_workspace_navigation_is_single_page_and_never_writes',
+    'game_cross_page_drafts_and_active_save_together',
+    'game_same_kind_ids_keep_independent_drafts_through_metadata_add_delete',
+    'game_reload_cancel_has_zero_requests_and_keeps_draft',
+    'game_reload_failure_keeps_old_data_and_retry_refreshes_environment',
+    'game_late_reload_cannot_overwrite_edits',
+    'game_save_reconciles_cleaned_response_and_refreshes_environment',
+    'game_save_response_preserves_newer_cross_page_edits_and_additions',
+    'game_kind_migrates_old_default_but_keeps_custom_url',
+    'game_tabs_support_arrow_home_end_keyboard_navigation',
+    'game_input_types_leave_title_and_checkbox_semantics_intact',
+    'game_missing_plugins_keep_repair_route_and_clear_market_filters',
+    'game_environment_uses_selected_id_not_active_runtime',
+    'game_dirty_host_action_requires_explicit_save_and_never_implicitly_starts',
+    'game_selected_plugin_setup_detail_and_return_target_are_not_active',
+    'game_tab_focus_survives_click_and_blur_change',
+    'game_empty_reload_does_not_display_previous_active_environment',
+    'game_failed_save_retains_every_page_and_allows_retry',
+    'game_save_preserves_deletion_and_active_change_after_sent_revision',
+    'game_late_environment_response_stays_on_selected_page',
+    'game_metadata_refresh_does_not_leave_configuration_load_busy',
+    'game_cold_load_and_failure_block_add_and_save_until_success',
+    'game_kind_only_diagnostics_do_not_claim_exact_configuration_connection',
+    'game_saved_same_kind_active_change_requires_successful_restart',
+    'game_restart_completion_does_not_clear_newer_saved_configuration',
+    'game_successful_start_clears_pending_saved_configuration',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 
