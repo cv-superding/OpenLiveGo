@@ -15,6 +15,8 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import inspect
 import json
 import os
 import re
@@ -73,6 +75,136 @@ def sts2_plugin_enabled() -> bool:
     except Exception:
         return False
     return False
+
+
+def _sts2_configured_game_dir():
+    """Only an absent setting permits auto-detection; unreadable/invalid data fails closed."""
+    try:
+        data = json.loads(Path(launcher_paths.CONFIG_PATH).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError('配置根节点必须是对象')
+    paths = data.get('paths', {})
+    if not isinstance(paths, dict):
+        raise ValueError('paths 必须是对象')
+    if 'game' not in paths:
+        return None
+    value = paths['game']
+    if not isinstance(value, str) or not value.strip() or '\x00' in value:
+        raise ValueError('paths.game 必须是非空游戏目录字符串')
+    game = Path(value)
+    return (game if game.is_absolute() else BASE / game).resolve()
+
+
+def _installed_sts2_modinstall():
+    """Load only the validated installed STS2 Mod tool in a private namespace."""
+    repair = '请在插件市场修复或重新安装已安装的 game-sts2 插件'
+    if plugin_market is None:
+        return None, f'{repair}（插件市场不可用）'
+    try:
+        configured = _sts2_configured_game_dir()
+    except (OSError, ValueError) as exc:
+        return None, f'游戏路径配置读取失败：{launcher_paths.CONFIG_PATH}（{type(exc).__name__}: {exc}）'
+    try:
+        installed_root = Path(plugin_market.INSTALLED).resolve()
+        folder = installed_root / 'game-sts2'
+        if (not folder.is_dir() or folder.resolve() != folder
+                or not (folder / 'plugin.json').resolve().is_relative_to(folder)):
+            return None, f'{repair}（未找到安全的已安装插件目录）'
+        rows = plugin_market.installed_plugins()
+        row = next((item for item in rows if item.get('id') == 'game-sts2'), None)
+        manifest = plugin_market.read_manifest(folder)
+        if (not row or row.get('broken') or row.get('path') is None
+                or Path(row['path']).resolve() != folder.resolve()
+                or not isinstance(manifest, dict)
+                or manifest.get('id') != 'game-sts2'
+                or manifest.get('type') != 'game'
+                or (manifest.get('game') or {}).get('kind') != 'sts2'
+                or not plugin_market.compatibility(manifest).get('compatible')):
+            return None, f'{repair}（清单损坏或不兼容）'
+        if not row.get('enabled'):
+            return None, f'{repair}（插件已停用）'
+        path = (folder / 'modinstall.py').resolve()
+        if not path.is_relative_to(folder) or not path.is_file():
+            return None, f'{repair}（工具文件缺失或越界）'
+        name = f'_launcher_sts2_modinstall_{uuid.uuid4().hex}'
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            return None, f'{repair}（工具接口无法加载）'
+        module = importlib.util.module_from_spec(spec)
+        # dataclasses needs its defining module during execution; never retain it globally.
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.modules.pop(name, None)
+        inspect.signature(module.resolve_paths).bind(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
+        for method in ('status', 'install', 'configured_game_dir', 'find_game_dir'):
+            inspect.signature(getattr(module, method)).bind(paths=None)
+
+        # Inject only into this freshly loaded tool, never subprocess or generic imports.
+        original_find = module.find_game_dir
+
+        def configured_game_dir(*, paths=None):
+            return configured
+
+        module.configured_game_dir = configured_game_dir
+
+        def find_game_dir(*, paths=None):
+            if configured is not None:
+                return original_find(paths=paths)
+            return find_game()
+
+        module.find_game_dir = find_game_dir
+        module.game_running = game_running
+        return module, ''
+    except Exception:
+        return None, f'{repair}（插件损坏或工具接口异常）'
+
+
+def _sts2_tool_paths(modinstall):
+    return modinstall.resolve_paths(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
+
+
+def _sts2_mod_status():
+    """One installed-tool status mapping for both legacy launcher UI contracts."""
+    module, error = _installed_sts2_modinstall()
+    failed = {'ok': False, 'text': error, 'missing': []}
+    if module is None:
+        return '', failed
+    try:
+        info = module.status(paths=_sts2_tool_paths(module))
+        game_path = info['game_dir'] or ''
+        missing = info['missing_static']
+        if info.get('message'):
+            return game_path, {**failed, 'text': info['message'], 'missing': missing}
+        if missing:
+            text = '缺少资源：' + '、'.join(missing)
+        elif not info['installed']:
+            text = '未安装'
+        elif not info['build_ready']:
+            text = '无编译产物可比对'
+        elif info['up_to_date']:
+            text = '已是最新'
+        else:
+            text = '有更新'
+        # The tool's installed_version is an mtime, NOT a semantic Mod version.
+        version = None
+        if game_path:
+            for name in ('mod_manifest.json', 'mod_id.json'):
+                try:
+                    manifest = json.loads((Path(game_path) / 'mods' / name).read_text(encoding='utf-8-sig'))
+                    value = manifest.get('version') if isinstance(manifest, dict) else None
+                    if isinstance(value, str) and value.strip():
+                        version = value.strip()[:80]
+                        break
+                except (OSError, ValueError, UnicodeError):
+                    continue
+        return game_path, {'ok': bool(info['up_to_date']), 'missing': missing,
+                           'text': text + (f' · {version}' if version else '')}
+    except Exception:
+        return '', {**failed, 'text': '请在插件市场修复 game-sts2 插件（工具状态接口异常）'}
 
 
 GAME_CANDIDATES = [
@@ -177,7 +309,7 @@ def game_running() -> bool:
     try:
         out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq SlayTheSpire2.exe'],
                              capture_output=True, timeout=8, creationflags=NO_WINDOW)
-        return 'slaythespire2' in (out.stdout or b'').decode('gbk', errors='replace').lower()
+        return out.returncode != 0 or 'slaythespire2' in (out.stdout or b'').decode('gbk', errors='replace').lower()
     except (OSError, subprocess.SubprocessError):
         return True  # 查不出来按「在跑」处理，宁可拒绝也别写坏文件
 
@@ -395,33 +527,14 @@ class Api:
             else:
                 items['packages'] = {'ok': False, 'text': '虚拟环境还没建'}
 
-            mod_plugin = sts2_plugin_enabled()
-            game = find_game() if mod_plugin else None
-            if mod_plugin:
-                items['game'] = {'ok': bool(game), 'text': str(game) if game else '没找到游戏目录'}
-
-            if mod_plugin and game:
-                mods = game / 'mods'
-                dll = mods / 'STS2AIAgent.dll'
-                manifest = mods / 'mod_id.json'
-                version = '?'
-                if manifest.is_file():
-                    try:
-                        version = json.loads(manifest.read_text(encoding='utf-8')).get('version', '?')
-                    except (OSError, ValueError):
-                        version = '?'
-                if not dll.is_file():
-                    items['mod'] = {'ok': False, 'text': '未安装'}
-                elif not BUILD_DLL.is_file():
-                    items['mod'] = {'ok': False, 'text': f'{version} · 无编译产物可比对'}
-                elif sha256_of(dll) == sha256_of(BUILD_DLL):
-                    items['mod'] = {'ok': True, 'text': f'{version} · 已是最新'}
-                else:
-                    items['mod'] = {'ok': False, 'text': f'{version} · 有更新'}
-                if dll.is_file() and any(not (mods / n).is_file() for n in STATIC_FILES):
-                    items['mod'] = {'ok': False, 'text': items['mod']['text'] + ' · 缺清单文件'}
-            elif mod_plugin:
-                items['mod'] = {'ok': False, 'text': '找不到游戏'}
+            games = self.get_games()
+            current = next((g for g in games.get('games', [])
+                            if g.get('id') == games.get('active')), {})
+            if current.get('kind') == 'sts2':
+                game_path, mod = _sts2_mod_status()
+                items['game'] = {'ok': bool(game_path), 'path': game_path,
+                                 'text': game_path or '没找到游戏目录'}
+                items['mod'] = mod
 
             # 当前 games.json 选中的游戏是否有已启用的插件。启动器和主播程序共用同一份插件目录。
             plugin_text, plugin_ok = self._game_plugin_status()
@@ -468,47 +581,23 @@ class Api:
             _state['busy'] = False
 
     def _install(self) -> dict:
-        game = find_game()
-        if not game:
-            return {'ok': False, 'message': '没找到游戏目录'}
-        if game_running():
-            return {'ok': False, 'message': '游戏正在运行，先完全退出再安装（DLL 被占用会写坏）'}
-        if not BUILD_DLL.is_file():
-            return {'ok': False, 'message': '没有编译产物，先构建 Mod 项目'}
-
-        mods = game / 'mods'
-        dll = mods / 'STS2AIAgent.dll'
+        self._push('setProgress', 8, '检查已安装的 game-sts2 插件…')
+        module, error = _installed_sts2_modinstall()
+        if module is None:
+            self._push('setProgress', 0, error)
+            return {'ok': False, 'message': error}
         try:
-            mods.mkdir(parents=True, exist_ok=True)
-
-            if dll.is_file():
-                self._push('setProgress', 16, '备份旧版本…')
-                shutil.copy2(dll, mods / 'STS2AIAgent.dll.bak')
-                self._log('旧版本已备份为 STS2AIAgent.dll.bak')
-
-            total = BUILD_DLL.stat().st_size
-            self._push('setProgress', 28, f'写入 {total / 1048576:.1f} MB…')
-            copied = 0
-            with open(BUILD_DLL, 'rb') as src, open(dll, 'wb') as dst:
-                while True:
-                    chunk = src.read(1 << 18)
-                    if not chunk:
-                        break
-                    dst.write(chunk)
-                    copied += len(chunk)
-                    self._push('setProgress', 28 + 58 * copied / total, '写入中…')
-
-            self._push('setProgress', 94, '校验…')
-            same = sha256_of(dll) == sha256_of(BUILD_DLL)
-            missing = [n for n in STATIC_FILES if not (mods / n).is_file()]
-            self._push('setProgress', 100 if same else 0, '完成' if same else '校验不一致')
-
-            msg = 'Mod 安装完成，校验通过' if same else '写入后校验不一致，建议重新安装'
-            if missing:
-                msg += f'；但还缺少 {", ".join(missing)}'
-            return {'ok': same, 'message': msg}
-        except Exception as exc:
-            return {'ok': False, 'message': f'安装失败：{type(exc).__name__}: {exc}'}
+            paths = _sts2_tool_paths(module)
+            self._push('setProgress', 28, '检查资源与游戏进程，备份并校验 DLL…')
+            result = module.install(paths=paths)
+            if (not isinstance(result, dict) or type(result.get('ok')) is not bool
+                    or not isinstance(result.get('message'), str)):
+                raise ValueError('unsupported tool result')
+        except Exception:
+            result = {'ok': False, 'message': '请在插件市场修复 game-sts2 插件（安装工具接口异常）'}
+        self._push('setProgress', 100 if result['ok'] else 0, result['message'])
+        self._log(result['message'])
+        return result
 
     def _host_action(self, action, *args) -> dict:
         with _state['lock']:
@@ -945,6 +1034,9 @@ class Api:
         if confirmed is not True:
             self._startup_confirmation = None
             return {'ok': False, 'cancelled': True, 'message': '已取消，未执行任何启动动作'}
+        def text(value, limit, fallback=''):
+            return (value.strip()[:limit] or fallback) if isinstance(value, str) else fallback
+
         def run():
             completed = []
             step_id = ''
@@ -959,17 +1051,27 @@ class Api:
                     step_id = step['id']
                     if step_id == 'host':
                         result = self._start_host(plan['hostMode'])
-                        if result.get('ok') and result.get('mode') != plan['hostMode']:
+                        if (isinstance(result, dict) and result.get('ok') is True
+                                and result.get('mode') != plan['hostMode']):
                             result = {'ok': False, 'message': '主播实际模式与预设不同，已停止后续步骤'}
                     elif step_id == 'obs':
                         result = self._open_obs()
                     else:
                         result = self.open_preview()
-                    if not isinstance(result, dict) or not result.get('ok'):
-                        return {'ok': False, 'partial': bool(completed), 'completed': completed,
-                                'failedStep': step_id, 'message': result.get('message', '启动步骤失败')
-                                if isinstance(result, dict) else '启动步骤返回无效结果'}
-                    completed.append({'id': step_id, 'message': result.get('message', '已完成')})
+                    if not isinstance(result, dict) or result.get('ok') is not True:
+                        valid = isinstance(result, dict) and result.get('ok') is False
+                        failure = {'ok': False, 'partial': bool(completed), 'completed': completed,
+                                   'failedStep': step_id, 'message': text(result.get('message'), 1000,
+                                   '启动步骤失败') if valid else '启动步骤返回无效结果'}
+                        if isinstance(result, dict):
+                            for key, limit in (('detail', 8000), ('logPath', 2048)):
+                                value = text(result.get(key), limit)
+                                if value:
+                                    failure[key] = value
+                            if type(result.get('needsConfig')) is bool:
+                                failure['needsConfig'] = result['needsConfig']
+                        return failure
+                    completed.append({'id': step_id, 'message': text(result.get('message'), 1000, '已完成')})
                 return {'ok': True, 'completed': completed, 'message': '启动预设已执行完成'}
             except Exception as exc:
                 return {'ok': False, 'partial': bool(completed), 'completed': completed,
@@ -1311,7 +1413,10 @@ class Api:
 
     def _venv_dir(self) -> Path:
         cfg = launcher_paths.load_config()
-        raw = (cfg.get('paths') or {}).get('venv')
+        if not isinstance(cfg, dict):
+            return PROJECT / '.venv'
+        paths = cfg.get('paths')
+        raw = paths.get('venv') if isinstance(paths, dict) else None
         if isinstance(raw, str) and raw.strip():
             return Path(raw)
         return PROJECT / '.venv'
@@ -1944,24 +2049,7 @@ class Api:
         current = next((g for g in data.get('games', []) if g.get('id') == data.get('active')), {})
         kind = str(current.get('kind') or '')
         plugin = (data.get('gameKinds') or {}).get(kind) or {}
-        game_dir = find_game() if kind == 'sts2' else None
-        mod = None
-        if game_dir:
-            mods = game_dir / 'mods'
-            dll = mods / 'STS2AIAgent.dll'
-            manifest = mods / 'mod_id.json'
-            version = '?'
-            if manifest.is_file():
-                try:
-                    version = json.loads(manifest.read_text(encoding='utf-8')).get('version', '?')
-                except (OSError, ValueError):
-                    version = '?'
-            missing = [name for name in STATIC_FILES if not (mods / name).is_file()]
-            ok = not missing and dll.is_file() and BUILD_DLL.is_file() and sha256_of(dll) == sha256_of(BUILD_DLL)
-            text = ('缺少资源：' + '、'.join(missing)) if missing else (
-                '已是最新' if ok else ('未安装' if not dll.is_file() else '待校验 / 有更新'))
-            mod = {'ok': ok, 'missing': missing, 'text': text +
-                   (f' · {version}' if version != '?' else '')}
+        game_dir, mod = _sts2_mod_status() if kind == 'sts2' else ('', None)
         running = host_alive()
         diagnostics = self._game_diagnostics(kind) if running else {}
         return {

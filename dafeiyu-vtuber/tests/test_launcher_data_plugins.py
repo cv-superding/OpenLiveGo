@@ -194,6 +194,105 @@ class LauncherDataPluginTests(unittest.TestCase):
         preview.assert_not_called()
         self.assertFalse(self.state['busy'])
 
+    def test_failed_step_preserves_only_bounded_diagnostic_fields(self):
+        self.preset()
+        failure = {'ok': False, 'message': 'OBS 场景生成失败', 'detail': '连接被拒绝',
+                   'logPath': 'C:/logs/obs.log', 'needsConfig': False,
+                   'command': 'never forward', 'payload': {'secret': 'private'},
+                   'completed': [{'id': 'preview'}], 'failedStep': 'host', 'partial': False}
+        with patch.object(self.api, '_start_host', return_value={'ok': True, 'mode': 'preview'}), \
+                patch.object(self.api, '_open_obs', return_value=failure), \
+                patch.object(self.api, 'open_preview') as preview:
+            plan = self.api.prepare_startup_plugin('preset')
+            result = self.api.run_startup_plugin('preset', plan['revision'], True)
+        self.assertEqual(result, {'ok': False, 'message': 'OBS 场景生成失败',
+                                 'detail': '连接被拒绝', 'logPath': 'C:/logs/obs.log',
+                                 'needsConfig': False, 'partial': True,
+                                 'completed': [{'id': 'host', 'message': '已完成'}],
+                                 'failedStep': 'obs', 'restartRequired': False})
+        preview.assert_not_called()
+        self.assertFalse(self.state['busy'])
+
+    def test_host_first_failure_preserves_configuration_and_log_diagnostics(self):
+        self.preset()
+        failure = {'ok': False, 'message': '主播配置缺失', 'detail': '<error>缺少模型配置</error>',
+                   'logPath': 'C:/logs/host.log', 'needsConfig': True}
+        with patch.object(self.api, '_start_host', return_value=failure), \
+                patch.object(self.api, '_open_obs') as obs, \
+                patch.object(self.api, 'open_preview') as preview:
+            plan = self.api.prepare_startup_plugin('preset')
+            result = self.api.run_startup_plugin('preset', plan['revision'], True)
+        self.assertIs(result.get('needsConfig'), True)
+        self.assertEqual(result.get('detail'), '<error>缺少模型配置</error>')
+        self.assertEqual(result.get('logPath'), 'C:/logs/host.log')
+        self.assertEqual(result['completed'], [])
+        self.assertFalse(result['partial'])
+        self.assertEqual(result['failedStep'], 'host')
+        obs.assert_not_called()
+        preview.assert_not_called()
+        self.assertFalse(self.state['busy'])
+
+    def test_failure_diagnostics_reject_wrong_types_and_bound_text(self):
+        self.preset()
+        for diagnostics in (
+                {'message': {'unsafe': True}, 'detail': ['not text'],
+                 'logPath': 123, 'needsConfig': 'true'},
+                {'message': 'm' * 20000, 'detail': 'd' * 20000,
+                 'logPath': 'p' * 20000, 'needsConfig': True}):
+            with self.subTest(diagnostics=list(map(type, diagnostics.values()))), \
+                    patch.object(self.api, '_start_host', return_value={'ok': False, **diagnostics}), \
+                    patch.object(self.api, '_open_obs') as obs:
+                plan = self.api.prepare_startup_plugin('preset')
+                result = self.api.run_startup_plugin('preset', plan['revision'], True)
+                self.assertIsInstance(result['message'], str)
+                self.assertTrue(0 < len(result['message']) <= 1000)
+                if isinstance(diagnostics['detail'], str):
+                    self.assertTrue(0 < len(result['detail']) <= 8000)
+                    self.assertTrue(0 < len(result['logPath']) <= 2048)
+                    self.assertIs(result['needsConfig'], True)
+                else:
+                    for key in ('detail', 'logPath', 'needsConfig'):
+                        self.assertNotIn(key, result)
+                obs.assert_not_called()
+                self.assertFalse(self.state['busy'])
+
+    def test_step_exception_preserves_completed_steps_and_never_rolls_back(self):
+        self.preset()
+        with patch.object(self.api, '_start_host', return_value={'ok': True, 'mode': 'preview'}), \
+                patch.object(self.api, '_open_obs', side_effect=OSError('fixture exception')), \
+                patch.object(self.api, 'open_preview') as preview, \
+                patch.object(self.api, '_stop_host') as stop:
+            plan = self.api.prepare_startup_plugin('preset')
+            result = self.api.run_startup_plugin('preset', plan['revision'], True)
+        self.assertFalse(result['ok'])
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['completed'], [{'id': 'host', 'message': '已完成'}])
+        self.assertEqual(result['failedStep'], 'obs')
+        self.assertIn('OSError', result['message'])
+        preview.assert_not_called()
+        stop.assert_not_called()
+        self.assertFalse(self.state['busy'])
+
+    def test_invalid_step_results_fail_without_claiming_completion(self):
+        self.preset()
+        for returned in (None, [], 'ok', {'ok': 'yes', 'mode': 'preview'},
+                         {'ok': 1, 'mode': 'preview'}, {'ok': False, 'message': None}):
+            with self.subTest(returned=returned), \
+                    patch.object(self.api, '_start_host', return_value=returned), \
+                    patch.object(self.api, '_open_obs') as obs, \
+                    patch.object(self.api, 'open_preview') as preview:
+                plan = self.api.prepare_startup_plugin('preset')
+                result = self.api.run_startup_plugin('preset', plan['revision'], True)
+                self.assertIs(result['ok'], False)
+                self.assertEqual(result['completed'], [])
+                self.assertEqual(result['failedStep'], 'host')
+                self.assertFalse(result['partial'])
+                self.assertIsInstance(result['message'], str)
+                self.assertTrue(result['message'])
+                obs.assert_not_called()
+                preview.assert_not_called()
+                self.assertFalse(self.state['busy'])
+
 
 if __name__ == '__main__':
     unittest.main()

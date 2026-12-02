@@ -4378,6 +4378,50 @@ async function syncGameAdapters() {
   await loadGameEnvironment();
 }
 
+function startupActionFeedback(plan, result) {
+  const text = (value, limit = 1000) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+  const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+  const valid = result && !Array.isArray(result) && typeof result.ok === 'boolean';
+  const cancelled = valid && result.cancelled === true;
+  const needsConfirmation = valid && result.needsConfirmation === true;
+  const completed = new Set();
+  if (valid && !cancelled && !needsConfirmation && Array.isArray(result.completed)) {
+    // Only this plan's ordered prefix can establish completed actions.
+    for (const [index, step] of steps.entries()) {
+      if (result.completed[index]?.id !== step.id || result.failedStep === step.id) break;
+      completed.add(step.id);
+    }
+  }
+  const failed = !cancelled && !needsConfirmation && steps.find(step => step.id === result?.failedStep);
+  const ok = valid && result.ok === true && !cancelled && !needsConfirmation && !result.failedStep
+    && result.partial !== true && Array.isArray(result.completed)
+    && result.completed.length === steps.length && completed.size === steps.length;
+  const invalid = !valid || (result.ok === true && !ok && !cancelled && !needsConfirmation);
+  const lines = [cancelled ? '已取消，未执行启动动作'
+    : needsConfirmation ? text(result.message) || '确认已过期，请重新预览并确认'
+    : invalid ? '启动预设返回无效结果，未确认执行完成'
+    : text(result.message) || (ok ? '启动预设已执行完成' : '启动预设未完成')];
+  if (!ok && completed.size) lines.push('部分完成；已启动的程序会保留，不自动关闭、回滚或重试。');
+  for (const step of steps) {
+    const status = completed.has(step.id) ? '已完成' : failed?.id === step.id ? '失败' : '未执行';
+    lines.push(`${status}：${text(step.label) || step.id}`);
+  }
+  if (!ok && !cancelled && !needsConfirmation && valid) {
+    if (result.needsConfig === true) lines.push('需要配置：请补全主播配置后再手动执行预设。');
+    const detail = text(result.detail, 8000), logPath = text(result.logPath, 2048);
+    if (detail) lines.push(`详情：${detail}`);
+    if (logPath) lines.push(`日志：${logPath}`);
+  }
+  return { text: lines.join('\n'), tone: cancelled ? '' : needsConfirmation ? 'warn' : ok ? 'ok' : 'bad' };
+}
+
+function showStartupActionFeedback(item, plan, result) {
+  const feedback = startupActionFeedback(plan, result);
+  setPluginFeedback(feedback.text, feedback.tone, item.id);
+  appendLog(feedback.text, feedback.tone);
+  if (feedback.tone === 'bad' && typeof result?.detail === 'string') appendHostDetail(result.detail);
+}
+
 async function runPluginAction(item, action) {
   if (!api || !item || pluginActionBlocked(item, action)) return;
   if (action === 'install' || action === 'update') {
@@ -4404,12 +4448,26 @@ async function runPluginAction(item, action) {
       if (result?.ok && applyLauncherTheme(result)) launcherThemeId = result.pluginId || '';
     } else if (action === 'startup') {
       const plan = await api.prepare_startup_plugin(item.id);
-      if (!plan?.ok) result = plan;
-      else if (!window.confirm(`执行「${item.name || item.id}」？\n\n${(plan.steps || []).map((step, index) => `${index + 1}. ${step.label}`).join('\n')}\n\n失败时停止后续步骤，已经启动的程序会保留。`)) {
-        await api.run_startup_plugin(item.id, plan.revision, false);
-        setPluginFeedback('已取消，未执行启动动作', '', item.id);
+      if (plan?.ok !== true) result = plan;
+      else {
+        if (!Array.isArray(plan.steps) || typeof plan.revision !== 'string' || !plan.revision
+            || plan.steps.some(step => !step || !['host', 'obs', 'preview'].includes(step.id) || typeof step.label !== 'string')
+            || new Set(plan.steps.map(step => step.id)).size !== plan.steps.length) {
+          showStartupActionFeedback(item, null, null);
+          return;
+        }
+        if (!window.confirm(`执行「${item.name || item.id}」？\n\n${plan.steps.map((step, index) => `${index + 1}. ${step.label}`).join('\n')}\n\n失败时停止后续步骤，已经启动的程序会保留。`)) {
+          try {
+            await api.run_startup_plugin(item.id, plan.revision, false);
+          } finally {
+            showStartupActionFeedback(item, plan, {ok: false, cancelled: true});
+          }
+          return;
+        }
+        result = await api.run_startup_plugin(item.id, plan.revision, true);
+        showStartupActionFeedback(item, plan, result);
         return;
-      } else result = await api.run_startup_plugin(item.id, plan.revision, true);
+      }
     } else result = await api.set_plugin_enabled(item.id, action === 'enable');
     const ok = result?.ok === true;
     const text = result?.message || `${item.name || item.id}：${label}${ok ? '完成' : '失败'}`;

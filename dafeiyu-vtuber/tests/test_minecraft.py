@@ -126,7 +126,7 @@ class MinecraftTests(unittest.IsolatedAsyncioTestCase):
                     pong = ping if mode != 'badpong' else b'\x01' + b'\x00' * 8
                     writer.write(packet(pong))
                 await writer.drain()
-            except (ConnectionError, asyncio.CancelledError):
+            except (ConnectionError, asyncio.IncompleteReadError, asyncio.CancelledError):
                 pass
             except Exception as exc:
                 self.errors.append(repr(exc))

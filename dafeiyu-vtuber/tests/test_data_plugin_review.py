@@ -1,5 +1,6 @@
 """Independent data plugin review; all payloads, installs and state are temporary."""
 import ast
+from itertools import product
 import json
 from pathlib import Path
 import tempfile
@@ -43,6 +44,52 @@ class DataReviewTests(unittest.TestCase):
 
     def rows(self):
         return {item['id']: item for item in market.catalog()['items']}
+
+    def rollback_fixture(self, kind, case, enabled, versions):
+        plugin_id = f'review-{kind}-{case}-{"on" if enabled else "off"}'
+        source = self.builtin / plugin_id
+        manifest = self.write_plugin(source, kind)
+        market.CATALOG.write_text(json.dumps({
+            'plugins': [{'id': plugin_id, 'builtin': True}]}), encoding='utf-8')
+        for index, version in enumerate(versions):
+            manifest['version'] = version
+            (source / 'plugin.json').write_text(json.dumps(manifest), encoding='utf-8')
+            result = market.install(plugin_id, force=index > 0)
+            self.assertTrue(result['ok'], result)
+        # Deliberately non-canonical formatting also detects unnecessary failure-path writes.
+        self.state.write_text(json.dumps({plugin_id: enabled, 'unrelated-plugin': True}) + '\n',
+                              encoding='utf-8')
+        return plugin_id, self.installed / plugin_id
+
+    def corrupt_package(self, folder, damage):
+        if damage == 'payload':
+            (folder / 'payload.json').write_bytes(b'{"schema":1,"unexpected":true}')
+        elif damage == 'manifest-missing':
+            (folder / 'plugin.json').unlink()
+        elif damage == 'manifest-invalid':
+            (folder / 'plugin.json').write_bytes(b'{broken')
+        elif damage == 'id-mismatch':
+            manifest = json.loads((folder / 'plugin.json').read_text(encoding='utf-8'))
+            manifest['id'] = 'other-plugin'
+            (folder / 'plugin.json').write_text(json.dumps(manifest), encoding='utf-8')
+        else:
+            self.fail(f'Unknown package damage: {damage}')
+
+    def package_snapshot(self, folder):
+        return {str(path.relative_to(folder)): path.read_bytes() if path.is_file() else None
+                for path in folder.rglob('*')}
+
+    def assert_rollback_rejected_without_writes(self, plugin_id, folder):
+        before = self.package_snapshot(folder)
+        state_before = self.state.read_bytes()
+        signature = market.runtime_signature()
+        result = market.rollback(plugin_id)
+        self.assertFalse(result['ok'], result)
+        self.assertEqual(self.package_snapshot(folder), before)
+        self.assertEqual(self.state.read_bytes(), state_before)
+        self.assertEqual(market.runtime_signature(), signature)
+        self.assertTrue(self.rows()[plugin_id]['installedBroken'])
+        self.assertEqual(list(self.installed.glob('.install-*')), [])
 
     def launcher_api(self):
         # Compile only three inspected methods, never import the real launcher module.
@@ -117,6 +164,71 @@ class DataReviewTests(unittest.TestCase):
             self.assertTrue(removed['ok'], removed)
             self.assertFalse(removed['restartRequired'])
             self.assertEqual(market.runtime_signature(), before)
+
+    def test_broken_data_packages_keep_rollback_visible_when_valid_backups_exist(self):
+        signature = market.runtime_signature()
+        for kind, damage, enabled in product(
+                ('theme', 'startup'), ('payload', 'manifest-missing', 'manifest-invalid'), (True, False)):
+            with self.subTest(kind=kind, damage=damage, enabled=enabled):
+                plugin_id, folder = self.rollback_fixture(kind, damage, enabled, ('1.0.0', '2.0.0'))
+                backup = self.root / '.backup' / plugin_id / '1.0.0'
+                expected = self.package_snapshot(backup)
+                expected.pop('.install-generation')
+                (folder / 'current-only.txt').write_bytes(b'not part of the backup')
+                self.corrupt_package(folder, damage)
+                row = self.rows()[plugin_id]
+                self.assertTrue(row['installed'])
+                self.assertTrue(row['installedBroken'])
+                self.assertTrue(row['rollbackAvailable'])
+                self.assertEqual(row['enabled'], enabled)
+                self.assertEqual(market.runtime_signature(), signature)
+
+                restored = market.rollback(plugin_id)
+                self.assertTrue(restored['ok'], restored)
+                self.assertEqual(restored['version'], '1.0.0')
+                self.assertFalse(restored['restartRequired'])
+                recovered = self.rows()[plugin_id]
+                self.assertFalse(recovered['installedBroken'])
+                self.assertEqual(recovered['installedVersion'], '1.0.0')
+                self.assertEqual(recovered['installedType'], kind)
+                self.assertEqual(recovered['enabled'], enabled)
+                self.assertEqual(json.loads(self.state.read_text(encoding='utf-8')),
+                                 {plugin_id: enabled, 'unrelated-plugin': True})
+                actual = self.package_snapshot(folder)
+                actual.pop('.install-generation')
+                self.assertEqual(actual, expected)
+                self.assertEqual(market.runtime_signature(), signature)
+
+    def test_broken_data_packages_without_backups_hide_rollback_and_reject_without_writes(self):
+        for kind, damage, enabled in product(
+                ('theme', 'startup'), ('payload', 'manifest-missing', 'manifest-invalid'), (True, False)):
+            with self.subTest(kind=kind, damage=damage, enabled=enabled):
+                plugin_id, folder = self.rollback_fixture(kind, damage, enabled, ('1.0.0',))
+                self.corrupt_package(folder, damage)
+                row = self.rows()[plugin_id]
+                self.assertTrue(row['installedBroken'])
+                self.assertFalse(row['rollbackAvailable'])
+                self.assertEqual(market.backup_versions(plugin_id), [])
+                self.assert_rollback_rejected_without_writes(plugin_id, folder)
+
+    def test_invalid_latest_backup_rejects_without_writes_or_falling_back_to_older_backup(self):
+        for kind, damage, enabled in product(
+                ('theme', 'startup'),
+                ('manifest-missing', 'manifest-invalid', 'id-mismatch', 'payload'), (True, False)):
+            with self.subTest(kind=kind, backup_damage=damage, enabled=enabled):
+                plugin_id, folder = self.rollback_fixture(
+                    kind, damage, enabled, ('1.0.0', '2.0.0', '3.0.0'))
+                backups = self.root / '.backup' / plugin_id
+                self.assertEqual(market.backup_versions(plugin_id), ['1.0.0', '2.0.0'])
+                older = market.read_manifest(backups / '1.0.0')
+                self.assertIsNotNone(older)
+                self.assertEqual(older['id'], plugin_id)
+                self.corrupt_package(backups / '2.0.0', damage)
+                self.corrupt_package(folder, 'manifest-invalid')
+                row = self.rows()[plugin_id]
+                self.assertTrue(row['installedBroken'])
+                self.assertTrue(row['rollbackAvailable'])
+                self.assert_rollback_rejected_without_writes(plugin_id, folder)
 
     def test_broken_payload_cannot_be_enabled_but_can_be_disabled_without_restart(self):
         folder = self.installed / 'review-theme'

@@ -824,14 +824,119 @@ tests.startup_cancel_never_runs_and_busy_blocks_duplicate_clicks = async h => {
   d.resolve({ok:true,revision:'r1',steps:[{id:'host',label:'本地预览'}]}); await pending;
   assert.equal(runs,0); assert.equal(h.run('pluginBusy || toolBusy'),false);
 };
-tests.startup_confirm_passes_exact_preview_revision_and_partial_failure = async h => {
+const startupPlan = {ok:true,revision:'r-exact',steps:[
+  {id:'host',label:'启动本地主播'}, {id:'obs',label:'打开 OBS'}, {id:'preview',label:'打开画面预览'}]};
+function startupFeedbackFixture(h, plan = startupPlan) {
   h.ctx.item = {...samplePlugin, type:'startup', installedType:'startup', enabled:true};
-  h.api.prepare_startup_plugin=async()=>({ok:true,revision:'r-exact',steps:[{id:'host',label:'本地预览'},{id:'obs',label:'打开OBS'}]});
-  let args; h.api.run_startup_plugin=async(...values)=>{args=values; return {ok:false,partial:true,completed:[{id:'host'}],failedStep:'obs',message:'OBS失败，主播保留'};};
+  h.run('pluginItems=[item]; pluginListLoaded=true; renderPlugins(); openPluginDetail(item);');
+  h.api.list_plugins = async () => ({ok:true,items:[h.ctx.item]});
+  h.api.prepare_startup_plugin = async () => plan;
+  h.run('appendLog = (text, tone) => { logs.push({text, tone}); window.appendLog(text, tone); };');
+  for (const name of ['stop_host','restart_host','open_obs','open_preview','rollback_plugin']) {
+    h.api[name] = async () => { throw Error('unexpected automatic action: ' + name); };
+  }
+}
+function assertStartupFeedback(h, patterns, tone) {
+  const text = h.$('pluginHint').textContent;
+  for (const pattern of patterns) {
+    assert.match(text, pattern);
+    assert.ok(h.logs.some(line => pattern.test(line.text)), 'feedback must also reach the log: ' + pattern);
+  }
+  assert.equal(h.$('pdStatus').textContent, text, 'detail survives list refresh');
+  assert.ok(h.$('pluginGrid').textContent.includes(text), 'card survives list refresh');
+  assert.equal(h.$('pdStatus').dataset.tone, tone);
+  assert.equal(h.$('pluginHint').dataset.tone, tone);
+  assert.equal(h.$('pluginDetail').hidden, false);
+  assert.equal(h.run('pluginBusy || toolBusy'), false);
+  assert.equal(h.$('btnPluginRefresh').disabled, false);
+  assert.equal(h.$('pluginDetail').getAttribute('aria-busy'), 'false');
+  assert.equal(h.$('pdActions').querySelector('[data-plugin-action="startup"]').disabled, false);
+  return text;
+}
+tests.startup_confirm_passes_exact_preview_revision_and_partial_failure = async h => {
+  startupFeedbackFixture(h);
+  let args; h.api.run_startup_plugin=async(...values)=>{args=values; return {
+    ok:false,partial:true,completed:[{id:'host'}],failedStep:'obs',message:'OBS 场景生成失败'};};
   await h.run('runPluginAction(item,"startup")');
   assert.deepEqual(args,[samplePlugin.id,'r-exact',true]);
-  assert.match(h.$('pluginHint').textContent,/OBS失败/);
-  assert.match(h.confirmations[0],/本地预览/); assert.equal(h.run('pluginBusy || toolBusy'),false);
+  assertStartupFeedback(h, [/OBS 场景生成失败/, /部分完成/, /已完成：[^\n]*启动本地主播/,
+    /失败：[^\n]*打开 OBS/, /未执行：[^\n]*打开画面预览/, /已启动的程序.*保留/], 'bad');
+  assert.match(h.confirmations[0],/启动本地主播/);
+};
+tests.startup_success_reports_only_this_plans_completed_steps = async h => {
+  startupFeedbackFixture(h);
+  h.api.run_startup_plugin = async () => ({ok:true,completed:[{id:'host'},{id:'obs'},{id:'preview'}],message:'启动预设已执行完成'});
+  await h.run('runPluginAction(item,"startup")');
+  const text = assertStartupFeedback(h, [/已完成：[^\n]*启动本地主播/, /已完成：[^\n]*打开 OBS/,
+    /已完成：[^\n]*打开画面预览/], 'ok');
+  assert.doesNotMatch(text, /失败：|未执行：|部分完成|日志：|需要配置/);
+};
+tests.startup_first_host_failure_keeps_diagnostics_as_text_without_started_claim = async h => {
+  startupFeedbackFixture(h);
+  const detail = '<img src=x onerror=alert(1)>模型接口缺失';
+  h.api.run_startup_plugin = async () => ({ok:false,completed:[],partial:false,failedStep:'host',
+    message:'主播启动失败',detail,logPath:'C:/logs/host.log',needsConfig:true});
+  await h.run('runPluginAction(item,"startup")');
+  const text = assertStartupFeedback(h, [/失败：[^\n]*启动本地主播/, /未执行：[^\n]*打开 OBS/,
+    /未执行：[^\n]*打开画面预览/, /模型接口缺失/, /C:\/logs\/host.log/, /配置/], 'bad');
+  assert.doesNotMatch(text, /已完成：|部分完成|已启动|程序.*保留/);
+  assert.ok(text.includes(detail)); assert.ok(h.$('log').textContent.includes(detail));
+  for (const id of ['pluginHint','pdStatus','pluginGrid','log']) assert.equal(h.$(id).querySelector('img[src="x"]'), null);
+};
+tests.startup_expired_confirmation_is_not_success_or_step_failure = async h => {
+  startupFeedbackFixture(h);
+  h.api.run_startup_plugin = async () => ({ok:false,needsConfirmation:true,message:'预设或设置已变化，请重新预览并确认'});
+  await h.run('runPluginAction(item,"startup")');
+  const text = assertStartupFeedback(h, [/重新预览并确认/, /未执行：[^\n]*启动本地主播/], 'warn');
+  assert.doesNotMatch(text, /已完成：|失败：|已启动|程序.*保留/);
+};
+tests.startup_cancelled_dialog_revokes_only_and_ignores_success_reply = async h => {
+  startupFeedbackFixture(h); h.ctx.window.confirm = () => false;
+  const calls = []; h.api.run_startup_plugin = async (...args) => { calls.push(args); return {ok:true,message:'should not show success'}; };
+  await h.run('runPluginAction(item,"startup")');
+  assert.deepEqual(calls, [[samplePlugin.id,'r-exact',false]]);
+  const text = assertStartupFeedback(h, [/已取消/, /未执行：[^\n]*启动本地主播/], '');
+  assert.doesNotMatch(text, /should not show success|已完成：|失败：|已启动/);
+};
+tests.startup_invalid_step_response_does_not_become_success = async () => {
+  for (const result of [null,[],{}, {ok:'true'}, {ok:true}, {ok:true,completed:[{id:'not-in-plan'}]}]) {
+    const h = fixture(); startupFeedbackFixture(h); h.api.run_startup_plugin = async () => result;
+    await h.run('runPluginAction(item,"startup")');
+    const text = assertStartupFeedback(h, [/返回.*无效|响应.*无效/, /未执行：[^\n]*启动本地主播/], 'bad');
+    assert.doesNotMatch(text, /已完成：|已启动|程序.*保留/);
+  }
+};
+tests.startup_success_with_a_failed_step_is_rejected = async h => {
+  startupFeedbackFixture(h);
+  h.api.run_startup_plugin = async () => ({ok:true,completed:[{id:'host'},{id:'obs'},{id:'preview'}],
+    failedStep:'foreign-step',message:'启动预设已执行完成'});
+  await h.run('runPluginAction(item,"startup")');
+  assertStartupFeedback(h, [/返回.*无效|响应.*无效/], 'bad');
+};
+tests.startup_unknown_completed_ids_cannot_claim_started_programs = async h => {
+  startupFeedbackFixture(h);
+  h.api.run_startup_plugin = async () => ({ok:false,partial:true,completed:[{id:'foreign',message:'spoofed completion'}],failedStep:'host',message:'主播启动失败'});
+  await h.run('runPluginAction(item,"startup")');
+  const text = assertStartupFeedback(h, [/失败：[^\n]*启动本地主播/, /未执行：[^\n]*打开 OBS/], 'bad');
+  assert.doesNotMatch(text, /已完成：|已启动|程序.*保留|spoofed completion/);
+};
+tests.startup_transport_failures_and_refresh_failure_unlock_without_retry = async () => {
+  for (const phase of ['prepare','run','cancel','refresh']) {
+    const h = fixture(); startupFeedbackFixture(h); let prepares = 0; const runs = [];
+    h.api.prepare_startup_plugin = async () => { prepares++; if (phase === 'prepare') throw Error('prepare unavailable'); return startupPlan; };
+    h.ctx.window.confirm = () => phase !== 'cancel';
+    h.api.run_startup_plugin = async (...args) => {
+      runs.push(args); if (phase === 'run' || phase === 'cancel') throw Error(phase + ' unavailable');
+      return {ok:false,partial:true,completed:[{id:'host'}],failedStep:'obs',message:'OBS 场景生成失败'};
+    };
+    if (phase === 'refresh') h.api.list_plugins = async () => { throw Error('refresh unavailable'); };
+    await h.run('runPluginAction(item,"startup")');
+    assert.equal(prepares, 1); assert.equal(runs.length, phase === 'prepare' ? 0 : 1);
+    if (phase === 'cancel') assert.equal(runs[0][2], false);
+    assert.equal(h.run('pluginBusy || toolBusy'), false); assert.equal(h.$('btnPluginRefresh').disabled, false);
+    assert.notEqual(h.$('pdStatus').dataset.tone, 'ok');
+    if (phase === 'refresh') assertStartupFeedback(h, [/已完成：[^\n]*启动本地主播/, /失败：[^\n]*打开 OBS/], 'bad');
+  }
 };
 // Behavior tests use the agreed workspace hooks from the real index.html;
 // the lightweight DOM deliberately makes no browser/layout assertions.
@@ -1173,6 +1278,14 @@ for _name in (
     'data_types_have_actions_without_python_dependencies',
     'startup_cancel_never_runs_and_busy_blocks_duplicate_clicks',
     'startup_confirm_passes_exact_preview_revision_and_partial_failure',
+    'startup_success_reports_only_this_plans_completed_steps',
+    'startup_first_host_failure_keeps_diagnostics_as_text_without_started_claim',
+    'startup_expired_confirmation_is_not_success_or_step_failure',
+    'startup_cancelled_dialog_revokes_only_and_ignores_success_reply',
+    'startup_invalid_step_response_does_not_become_success',
+    'startup_success_with_a_failed_step_is_rejected',
+    'startup_unknown_completed_ids_cannot_claim_started_programs',
+    'startup_transport_failures_and_refresh_failure_unlock_without_retry',
     'game_workspace_navigation_is_single_page_and_never_writes',
     'game_cross_page_drafts_and_active_save_together',
     'game_same_kind_ids_keep_independent_drafts_through_metadata_add_delete',

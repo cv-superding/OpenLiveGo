@@ -425,7 +425,7 @@ def catalog(include_remote: bool = True) -> dict:
         # Candidate metadata stays candidate metadata; actual permissions live in installedManifest.
         entry.setdefault('permissions', [])
         entry.setdefault('requirements', [])
-        entry['rollbackAvailable'] = bool(manifest and _backup_versions(plugin_id))
+        entry['rollbackAvailable'] = bool(installed and _backup_versions(plugin_id))
         folder = Path(installed['path']) if installed else Path(entry['folder']) if entry.get('folder') else None
         if folder and not entry.get('readme'):
             entry['readme'] = _readme_text(folder, (manifest or entry).get('readmeFile'))
