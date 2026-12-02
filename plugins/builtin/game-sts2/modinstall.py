@@ -112,7 +112,8 @@ def find_game_dir(*, paths=None) -> Path | None:
 def game_running() -> bool:
     try:
         out = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {GAME_PROCESS}.exe'],
-                             capture_output=True, timeout=8)
+                             capture_output=True, timeout=8,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if out.returncode != 0:
             return True
         text = (out.stdout or b'').decode('gbk', errors='replace')
