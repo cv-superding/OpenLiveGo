@@ -100,10 +100,12 @@ class Element {
     const ev = { target: this, key: '', shiftKey: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra };
     let n = this; while (n) { ev.currentTarget = n; for (const f of n.events[t] || []) await f(ev); if (n['on' + t]) await n['on' + t](ev); if (ev.stopped) break; n = n.parentElement; } return ev;
   }
-  focus() { if (!this.disabled) { this.doc.activeElement = this; void this.emit('focusin'); } }
+  focus(options) { if (!this.disabled) { this.doc.focusCalls.push({target:this, options}); this.doc.activeElement = this; void this.emit('focusin'); } }
   getClientRects() { return this.closest('[hidden]') ? [] : [{}]; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 700, height: 400 }; }
-  setSelectionRange() {} scrollIntoView() {} scrollTo() {}
+  setSelectionRange() {}
+  scrollIntoView(options) { this.doc.scrollCalls.push({target:this, method:'scrollIntoView', options}); }
+  scrollTo(options) { this.doc.scrollCalls.push({target:this, method:'scrollTo', options}); this.scrollTop = options.top; }
 }
 function parse(text, parent) {
   const stack = [parent];
@@ -117,7 +119,7 @@ function parse(text, parent) {
   }
 }
 function fixture() {
-  const doc = new Element('document', null); doc.doc = doc; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
+  const doc = new Element('document', null); doc.doc = doc; doc.focusCalls = []; doc.scrollCalls = []; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
   parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
   const logs = []; const confirmations = []; const win = { innerHeight: 640, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
   const sandbox = { document: doc, window: win, console, atob, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
@@ -139,6 +141,127 @@ const deferred = () => { let resolve, reject; const promise = new Promise((r, j)
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const endpoint = { id: 'stable-A', name: 'saved', baseUrl: 'https://model.invalid/v1', model: 'm', apiKeySet: true, apiKeyTail: '…abcd' };
 const tests = {};
+function resetGuideObservations(h) {
+  h.$('panel-env').scrollTop = 320;
+  h.doc.scrollCalls.length = 0;
+  h.doc.focusCalls.length = 0;
+}
+function assertGuideStep(h, key) {
+  assert.deepEqual(h.doc.querySelectorAll('.stepper-item.is-active').map(x => x.dataset.guideStep), [key]);
+  assert.deepEqual(h.doc.querySelectorAll('.guide-panel.is-active').map(x => x.dataset.guidePanel), [key]);
+  assert.equal(h.$('envLowerMain').hidden, key !== 'env');
+  assert.equal(h.doc.querySelector('.env-lower').classList.contains('is-log-only'), key !== 'env');
+}
+function assertGuideDoesNotScroll(h) {
+  assert.equal(h.doc.scrollCalls.length, 0, 'ordinary guide transitions must not request scrolling');
+  assert.equal(h.$('panel-env').scrollTop, 320, 'guide transitions must preserve the scroll position');
+  for (const call of h.doc.focusCalls) {
+    assert.equal(call.options?.preventScroll, true, 'guide focus must prevent implicit browser scrolling');
+  }
+}
+for (const key of ['env', 'key', 'room', 'obs', 'host']) {
+  tests[`guide_navigation_${key}_does_not_scroll`] = async h => {
+    h.bind(); h.run(`activateGuideStep('${key === 'env' ? 'host' : 'env'}', false);`);
+    for (let click = 0; click < 2; click++) {
+      resetGuideObservations(h);
+      await h.doc.querySelector(`[data-guide-step="${key}"]`).emit('click');
+      assertGuideStep(h, key);
+      assertGuideDoesNotScroll(h);
+    }
+  };
+}
+tests.guide_header_back_does_not_scroll = async h => {
+  h.bind(); h.run("activateGuideStep('host', false);");
+  for (const key of ['obs', 'room', 'key', 'env', 'env']) {
+    resetGuideObservations(h); await h.$('btnGuideBack').emit('click');
+    assertGuideStep(h, key); assertGuideDoesNotScroll(h);
+  }
+};
+tests.guide_model_back_does_not_scroll = async h => {
+  h.bind(); h.run("activateGuideStep('key', false);"); resetGuideObservations(h);
+  await h.$('btnGuideKeyBack').emit('click');
+  assertGuideStep(h, 'env'); assertGuideDoesNotScroll(h);
+};
+tests.guide_inputs_keep_prevent_scroll_focus = async h => {
+  h.bind();
+  for (const [key, id] of [['key', 'guideDeepseekKey'], ['room', 'guideDouyinRoom']]) {
+    resetGuideObservations(h);
+    await h.doc.querySelector(`[data-guide-step="${key}"]`).emit('click');
+    assert.equal(h.doc.activeElement, h.$(id));
+    assert.deepEqual(h.doc.focusCalls.map(x => x.target.id), [id]);
+    assert.equal(h.doc.focusCalls[0].options?.preventScroll, true);
+  }
+};
+tests.guide_model_save_advances_without_scrolling = async h => {
+  h.bind(); h.run("activateGuideStep('key', false);");
+  h.$('guideLlmBaseUrl').value = 'https://model.invalid/v1'; h.$('guideLlmModel').value = 'test-model';
+  let saved; h.api.save_env_form = async data => { saved = data; return {ok:true}; };
+  resetGuideObservations(h); await h.$('btnGuideSaveKey').emit('click');
+  assert.equal(saved.llmModel, 'test-model'); assertGuideStep(h, 'room');
+  assert.equal(h.doc.activeElement, h.$('guideDouyinRoom')); assertGuideDoesNotScroll(h);
+};
+tests.guide_room_save_advances_without_scrolling = async h => {
+  h.bind(); h.run("activateGuideStep('room', false);");
+  h.$('guideDouyinRoom').value = 'https://live.douyin.com/12345';
+  let saved; h.api.save_env_form = async data => { saved = data; return {ok:true}; };
+  resetGuideObservations(h); await h.$('btnGuideSaveRoom').emit('click');
+  assert.equal(saved.douyinRoom, '12345'); assert.equal(h.run('state.hasRoom'), true);
+  assertGuideStep(h, 'obs'); assertGuideDoesNotScroll(h);
+};
+tests.guide_obs_success_advances_without_scrolling = async h => {
+  const calls = obsFlow(h); h.run("state.obsOk = true; activateGuideStep('obs', false);");
+  resetGuideObservations(h); await h.$('btnGuideObsAction').emit('click');
+  assert.deepEqual(calls, ['save', 'generate']); assert.equal(h.run('state.obsSceneOk'), true);
+  assertGuideStep(h, 'host'); assertGuideDoesNotScroll(h);
+};
+for (const [name, flags, backend, key] of [
+  ['environment', {envReady:false}, false, 'env'],
+  ['model', {envReady:true, hasDeepseek:false}, false, 'key'],
+  ['backend_model', {envReady:true, hasDeepseek:true, hasRoom:true, configMissing:['模型 API Key']}, true, 'key'],
+  ['backend_room', {envReady:true, hasDeepseek:true, hasRoom:true, configMissing:['直播间']}, true, 'room'],
+]) {
+  tests[`guide_missing_${name}_redirects_without_scrolling`] = async h => {
+    h.bind(); h.ctx.guideFlags = flags;
+    h.run("Object.assign(state, guideFlags); activateGuideStep('host', false);");
+    const starts = []; h.api.start_host = async mode => { starts.push(mode); return {ok:false, needsConfig:true, message:'fixture missing configuration'}; };
+    resetGuideObservations(h); await h.$('btnPrimary').emit('click');
+    assert.deepEqual(starts, backend ? ['live'] : []);
+    assert.ok(h.logs.some(x => x.tone === 'bad'), 'missing configuration still reports a failure');
+    assertGuideStep(h, key);
+    if (key === 'key' || key === 'room') {
+      assert.equal(h.doc.activeElement.id, key === 'key' ? 'guideDeepseekKey' : 'guideDouyinRoom');
+    }
+    assertGuideDoesNotScroll(h);
+  };
+}
+tests.guide_background_render_preserves_scroll_and_focus = async h => {
+  h.bind(); h.$('btnRefresh').focus();
+  for (const [items, key] of [
+    [{}, 'env'],
+    [{python:{ok:true}, packages:{ok:true}}, 'key'],
+    [{python:{ok:true}, packages:{ok:true}, config:{hasDeepseek:true}}, 'obs'],
+    [{python:{ok:true}, packages:{ok:true}, config:{hasDeepseek:true}, obs:{ok:true, text:'fixture OBS'}, obsScene:{ok:true}}, 'host'],
+  ]) {
+    h.ctx.guideCheck = {items}; resetGuideObservations(h); h.run('renderGuide(guideCheck);');
+    assertGuideStep(h, key); assertGuideDoesNotScroll(h);
+    assert.equal(h.doc.focusCalls.length, 0); assert.equal(h.doc.activeElement, h.$('btnRefresh'));
+  }
+  await h.doc.querySelector('[data-guide-step="room"]').emit('click');
+  resetGuideObservations(h); h.run('renderGuide(guideCheck);');
+  assertGuideStep(h, 'room'); assertGuideDoesNotScroll(h);
+  assert.equal(h.doc.focusCalls.length, 0); assert.equal(h.doc.activeElement, h.$('guideDouyinRoom'));
+};
+tests.guide_network_jump_still_scrolls_explicitly = async h => {
+  h.bind(); h.run("activateGuideStep('host', false);"); resetGuideObservations(h);
+  h.$('panel-env').getBoundingClientRect = () => ({top:320});
+  h.$('envNetwork').getBoundingClientRect = () => ({top:518});
+  await h.$('btnNetworkJump').emit('click'); assertGuideStep(h, 'env');
+  assert.equal(h.doc.scrollCalls.length, 1, 'network jump requests only its explicit scroll');
+  const call = h.doc.scrollCalls[0]; assert.equal(call.target, h.$('panel-env'));
+  assert.equal(call.method, 'scrollTo'); assert.equal(call.options.top, 500);
+  assert.equal(call.options.behavior, 'smooth'); assert.equal(h.$('panel-env').scrollTop, 500);
+  assert.equal(h.$('envNetwork').classList.contains('is-flash'), true);
+};
 tests.endpoint_text_fields_match_shared_input_style = async h => {
   h.render(h.settings([endpoint]));
   for (const key of ['baseUrl', 'model']) {
@@ -1228,6 +1351,15 @@ def _behavior(name):
 
 
 for _name in (
+    'guide_navigation_env_does_not_scroll', 'guide_navigation_key_does_not_scroll',
+    'guide_navigation_room_does_not_scroll', 'guide_navigation_obs_does_not_scroll',
+    'guide_navigation_host_does_not_scroll', 'guide_header_back_does_not_scroll',
+    'guide_model_back_does_not_scroll', 'guide_inputs_keep_prevent_scroll_focus',
+    'guide_model_save_advances_without_scrolling', 'guide_room_save_advances_without_scrolling',
+    'guide_obs_success_advances_without_scrolling',
+    'guide_missing_environment_redirects_without_scrolling', 'guide_missing_model_redirects_without_scrolling',
+    'guide_missing_backend_model_redirects_without_scrolling', 'guide_missing_backend_room_redirects_without_scrolling',
+    'guide_background_render_preserves_scroll_and_focus', 'guide_network_jump_still_scrolls_explicitly',
     'endpoint_text_fields_match_shared_input_style',
     'endpoint_keeps_key_after_add_delete', 'new_endpoint_requires_key_despite_placeholder',
     'new_endpoint_payload_has_blank_id', 'env_read_failure_keeps_save_disabled',

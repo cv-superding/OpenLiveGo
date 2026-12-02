@@ -119,9 +119,6 @@ function activateGuideStep(key, manual = true) {
   if (envLower) envLower.classList.toggle('is-log-only', !showLower);
   if (key === 'key' || key === 'room') loadEnvForm();
   if (manual) {
-    // 只在用户主动切步时滚回引导顶部；后台自动检查(rerenderGuide)不抢滚动条。
-    const guide = $('envGuide');
-    if (guide) guide.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const input = key === 'key' ? $('guideDeepseekKey')
       : key === 'room' ? $('guideDouyinRoom') : null;
     if (input) input.focus({ preventScroll: true });
@@ -1674,22 +1671,15 @@ function appendHostDetail(detail) {
   }
 }
 
-function scrollGuideIntoView() {
-  const guide = $('envGuide');
-  if (guide) guide.scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
 async function startHostFromEnv() {
   if (!api || toolBusy) return;
   if (!state.envReady) {
     activateGuideStep('env');
-    scrollGuideIntoView();
     appendLog('先完成第 1 步：准备运行环境', 'bad');
     return;
   }
   if (!state.hasDeepseek) {
     activateGuideStep('key');
-    scrollGuideIntoView();
     appendLog('先完成第 2 步：填写模型接口', 'bad');
     return;
   }
@@ -1717,10 +1707,8 @@ async function startHostFromEnv() {
       if (result.needsConfig) {
         if (state.configMissing.some((item) => item.includes('模型 API Key'))) {
           activateGuideStep('key');
-          scrollGuideIntoView();
         } else if (state.configMissing.some((item) => item.includes('直播间'))) {
           activateGuideStep('room');
-          scrollGuideIntoView();
         } else {
           openEnvEditor(result.message || '启动前先补全 .env');
         }
@@ -2810,7 +2798,6 @@ async function saveGuideLlm() {
       if (payload.deepseekKey) state.hasDeepseek = true;
       setGuideStatus('key', '已保存');
       activateGuideStep('room');
-      scrollGuideIntoView();
     } else {
       setGuideStatus('key', (result && result.message) || '保存失败');
       setFieldError('guideDeepseekKey', 'errDeepseekKey', (result && result.message) || '保存失败');
@@ -2856,7 +2843,6 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
       setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', '');
       if (value) {
         activateGuideStep(nextStep);
-        scrollGuideIntoView();
       } else {
         setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', '已清空，请重新填写');
       }
@@ -2883,7 +2869,6 @@ async function guideObsAction() {
     const result = await makeObsScene();
     if (result && result.ok) {
       activateGuideStep('host');
-      scrollGuideIntoView();
       refresh();
     }
     return;
