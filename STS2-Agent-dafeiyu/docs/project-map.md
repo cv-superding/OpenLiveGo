@@ -100,6 +100,7 @@ one action runs at a time.
 - `STS2AIAgent/Ui/AgentOverlayHost.Pages.cs` — Play and co-op page bodies plus the whole `RefreshDynamic` pass (`RefreshModeControls`, `RefreshJevReading`, `ApplyTone`).
 - `STS2AIAgent/Ui/AgentOverlayHost.ChatCard.cs` — conversation card, `RefreshChatLog` (draws the recorded turns, then the in-flight `AgentRuntime.LiveThought` partial when the reasoning switch is on), `ChatTailLimit = 80`.
 - `STS2AIAgent/Ui/AgentOverlayHost.Settings.cs` — settings form: `BuildSettingsPage`, `RebuildSettingsForm`, `HarvestSettings` (the only reader of form fields), `SaveSettingsFromUi`, model cards and the per-model Test button, the Jev section, advanced options.
+- `STS2AIAgent/Ui/AgentOverlayHost.Settings.LocalLaya.cs` — the `使用本地 Laya` shortcut: fills base URL `http://127.0.0.1:9931`, model `local`, protocol `systemone`, clears the key, then tests. A separate file only because `AgentOverlayHost.Settings.cs` sits at its 1000-line budget. It writes the three Jev fields and nothing else, so it can never change which model plans strategy.
 - `STS2AIAgent/Ui/AgentOverlayHost.PlayControl.cs` — solo/co-op mode switch (`ChangePlayModeAsync`: pause first, then commit) and companion Jev settings sync.
 - `STS2AIAgent/Ui/UiFactory.cs` — every control and palette→StyleBox. `Label` does **not** wrap (reports its full text as min width); `Wrapped` does, with a 120 px floor. `Row` stretches its children, `TightRow` doesn't. Also `TryParseHotkey`.
 - `STS2AIAgent/Ui/OverlayTheme.cs` — Godot-free palettes plus contrast math (test-enforced contrast floors).
@@ -144,6 +145,7 @@ one action runs at a time.
 - `STS2AIAgent/Agent/AgentLoop.TurnPlan.cs` — local patch: keeps a combat act's `then` list as the turn plan and plays its next step without a model call while the hand holds no new card, no choice is open and the step is still legal; an interrupted plan is handed back to the model to edit.
 - `STS2AIAgent/Agent/AgentLoop.Guidance.cs` — local patch: reads the narrator's viewer-suggestion board and steers the running decision with it (decision start, before planned steps, between tool rounds).
 - `STS2AIAgent/Agent/AgentLoop.Probes.cs` — `CreateClient` (per-request timeout from live settings), run-id and planning-state probes.
+- `STS2AIAgent/Agent/AgentLoop.Timing.cs` — the per-turn `TurnClock` (Stopwatch stage boundaries, never request-count estimates) and the run-id read that scopes background narration.
 
 ### Files — AgentRuntime (singleton; one partial per concern)
 - `STS2AIAgent/Agent/AgentRuntime.cs` — `_gate` (state lock), `_turnGate` (semaphore: turn, chat, step and teammate reply are mutually exclusive), `StartAutoPlay`/`StopAutoPlay`, `AutoPlayLoopAsync` (the turn body), `TryCompanionImmediateAsync` (companion follows the host's map vote, confirms FTUE modals), chat entry, dual-launch core, `ClassifyStop`.
@@ -198,8 +200,13 @@ one action runs at a time.
 ### Files — dual-layer (Jev) and per-run persistence
 - `STS2AIAgent/Agent/IActionDecider.cs` — the execution-decider seam.
 - `STS2AIAgent/Agent/JevExecutionDecider.cs` — asks the Jev fast model to pick one enumerated option, forwards a bounded planner goal plus strategy scope and aligns option hints to live criterion IDs; low confidence or failure falls back to the LLM.
+- `STS2AIAgent/Agent/LocalJevContext.cs` — projects bounded live combat/scene facts for local Laya state input and emits a short question so the 192-token decision head is not consumed by long playbook/strategy instructions.
+- `STS2AIAgent/Agent/SurvivalOutcome.cs` — one option's stated combat outcome (unknown / survives / dies) plus its HP margin; `Unknown` is the default and is never read as either safety or death.
+- `STS2AIAgent/Agent/LethalGate.cs` — refuses a Jev choice whose own arithmetic states the player dies when another option states the player lives, adopting `shoemoney/jev-the-spire2`'s lethal gate. Both sides must be stated, the move is only ever toward evidence, and an all-lethal board is handled by a separately-labelled ranking among losses with a 2 HP noise floor. This replaces the per-id confidence threshold as the safety decision: on a live frame the highest-confidence reading (0.68) was the `end_turn` that killed the player.
+- `STS2AIAgent/Agent/JevCombatCandidates.cs` — local-only useful-basic-card witness suppresses end_turn only with known productive Strike/Defend and no unidentified passive/reactive mechanics; unknown facts leave every option unchanged.
 - `STS2AIAgent/Agent/JevOptionEnumerator.cs` — turns the current `/state` into concrete Jev options (action + params), reads frame scope and re-keys type-level planner hints onto concrete option IDs. **Its index paths must match `ActIndexValidator.OptionPaths` and the handlers.** Reward cards expand into one option per card plus an explicit skip.
 - `STS2AIAgent/Agent/ExecutionDecision.cs` — Jev decision record (choice, confidence, probabilities, danger score, latency).
+- `STS2AIAgent/Agent/CombatOutcomes.cs` — appends each combat option's arithmetic result to its description ("Play Defend … -> player takes 19 and is left at 1 hp, survives"), because an option text says what an action does but never what it leaves behind and models then attack into lethal. The `dies`/`survives` verdict word is the load-bearing part, not the HP number: measured on one frame, the same clause without it was chosen as the lethal attack 5/5 times and with it the block 5/5, and stripping the words from all eight benchmark frames drops hits 7/8 -> 6/8 (exactly the two arithmetic frames). A kill subtracts only the killed enemy's own intent, since a second attacker still lands. Combat-only; a frame without player HP, or a card line that does not parse, is left exactly as enumerated rather than annotated with a guess. Deliberately not a compact-view field: `dynamic_values` is barred there by `CompactViewFidelityTests`, and the same view feeds the LLM fallback.
 - `STS2AIAgent/Agent/StrategyPlanner.cs` — background LLM strategy refresh (context switch, low-confidence streak, every N moves); requests a short macro goal and option-kind hints, and records the source screen/round. Budget-reserved, cancelable, version-guarded.
 - `STS2AIAgent/Agent/StrategyStore.cs` — the current play strategy (immutable snapshots).
 - `STS2AIAgent/Agent/PlayStrategy.cs` — backward-compatible strategy record: existing instructions plus bounded macro goal, source screen/round and kind-level hints. `PlayStrategyUpdate` is the one partial-update merge (omitted fields keep their values, empty update rejected) shared by `POST /strategy` and native MCP `update_play_strategy`; a new externally writable field goes there, not into either writer.
@@ -208,6 +215,7 @@ one action runs at a time.
 - `STS2AIAgent/Agent/PlaySessionRecord.cs` — persisted shape (chat, decisions, strategy; redacted).
 - `STS2AIAgent/Agent/PlaySessionMemory.cs` — bounded recent-decision memory for the active run.
 - `STS2AIAgent/Llm/IJevClient.cs` / `STS2AIAgent/Llm/JevClient.cs` / `STS2AIAgent/Llm/JevTypes.cs` — TypeSafe Jev HTTP client (pooled connection, URL validation, a 429 retried at most once within the turn budget, each attempt billed separately, credentials redacted from errors).
+- `STS2AIAgent/Llm/JevChatClient.cs` — the same `IJevClient` seam over OpenAI-compatible chat completions, so one decider can talk to either transport (selected by `JevProtocol`). Asks one question per request and rebuilds the typed answer from JSON; sends `enable_thinking: false` because a reasoning endpoint otherwise spends the output budget on hidden thinking and truncates before the JSON, and drops that field (like `response_format`) for a deployment that rejects it.
 
 ### Flows
 - **Turn:** `StartAutoPlay` → `AutoPlaySession.TryStart(AutoPlayLoopAsync)` → `AutoPlayRecovery.RunAsync` takes `_turnGate` → snapshot (bounded game-thread read) → `CurrentRunBoundary.Check` → session observe → `TryCompanionImmediateAsync` → `AgentLoop.PlayOnceAsync` → (dual-layer on and no pending instruction) `TryDecideWithJevAsync`, otherwise `PlayWithModelAsync` → `CompleteWithToolsAsync` → model calls `act` → `ExecuteActAsync` → `ActIndexValidator` against a fresh decision snapshot → `GameBridge.ActAsync` → `GameActionService.ExecuteAsync` → `AgentTurnResult` → commit (budget `Observe`, `ApplyPlayResult`, `RecordTurnReceipt`, decision log and session) → `Observe` (stop or backoff) → `afterTurn` (proactive chat, same gate). While the model request is in flight, `LlmRequest.OnReasoningDelta` → `AgentRuntime.ReportReasoningDelta` fills `LiveThoughtBuffer` (only when the player's switch is on), the overlay's 800 ms tick draws it, and the turn's own `finally` plus `AppendTurnTraces` clear it — so the streamed bubble yields to the recorded one and never outlives the turn.
@@ -238,9 +246,9 @@ one action runs at a time.
 - `STS2AIAgent/Game/GameStateService.Rewards.cs` — reward, card reward, bundle and deck-selection payloads, plus the `GetRewardButtons`/`GetProceedButton` helpers.
 - `STS2AIAgent/Game/GameStateService.Shop.cs` — shop payload and the merchant entry helpers.
 - `STS2AIAgent/Game/GameStateService.Potions.cs` — potion usability, targeting and `PotionRequiresTarget`.
-- `STS2AIAgent/Game/GameStateService.Run.cs` — run, deck and potions payloads.
+- `STS2AIAgent/Game/GameStateService.Run.cs` — run, deck and potions payloads; v0.114 ascension text uses the current run's `GameMode`.
 - `STS2AIAgent/Game/GameStateService.Map.cs` — map payload plus `GetAvailableMapNodes` and `IsMapNodeClickable` (the game's own travelability rule).
-- `STS2AIAgent/Game/GameStateService.Menus.cs` — session phase, main menu, character select, lobby and timeline payloads.
+- `STS2AIAgent/Game/GameStateService.Menus.cs` — session phase, main menu, character select, lobby and timeline payloads; v0.114 lobby mode selects Standard/Blitz ascension limits, and timeline unlock items use `EpochSlotData.Model` titles.
 - `STS2AIAgent/Game/GameStateService.AgentView.cs` — the compact `agent_view` rewrite (`AgentViewVersion`), one `BuildAgent<Screen>Payload` per screen. MCP `get_game_state` returns this view by default.
 - `STS2AIAgent/Game/GameStateService.Payloads.cs` — every payload record. A new state field goes here first, then into `docs/api.md`.
 - `STS2AIAgent/Game/StateBuildTiming.cs` — slow-build ring buffer (100 ms threshold), reported in `/health`.
@@ -283,7 +291,7 @@ one action runs at a time.
 - `STS2AIAgent/Game/GameActionService.Combat.cs` — `play_card`, `end_turn`, `use_potion`/`discard_potion` (+ `ResolvePotionTarget`), in-combat card selection, `TryCancelRunningPlayerAction`.
 - `STS2AIAgent/Game/GameActionService.Rewards.cs` — `claim_reward`, `resolve_rewards` / `collect_rewards_and_proceed` (stops at a card choice unless given an explicit `option_index`), `choose_reward_card`, `skip_reward_cards`, bundles, deck selection.
 - `STS2AIAgent/Game/GameActionService.Rooms.cs` — events, rest site, chest and treasure relics, crystal sphere, capstone screens, `proceed`.
-- `STS2AIAgent/Game/GameActionService.Shop.cs` — open/close the shop, buy card/relic/potion, card removal.
+- `STS2AIAgent/Game/GameActionService.Shop.cs` — open/close the shop, buy card/relic/potion and remove cards through the v0.114 merchant synchronizer (bounded `Task<bool>`); purchase settlement checks remain after task completion.
 - `STS2AIAgent/Game/GameActionService.Run.cs` — `choose_map_node` (single-player `ForceClick`; co-op `OnMapPointSelectedLocally` plus vote wait), deck view, game over / `continue_game_over`.
 - `STS2AIAgent/Game/GameActionService.Menus.cs` — main menu, timeline epochs, FTUE and modal confirm/dismiss, settings and abandon flows.
 - `STS2AIAgent/Game/GameActionService.Embark.cs` — new run: character select, ascension, embark, continue run.
@@ -300,7 +308,7 @@ one action runs at a time.
 - `STS2AIAgent/Game/CrystalSphereSettlePolicy.cs` — crystal sphere reveal settle rule.
 - `STS2AIAgent/Game/FtueModalPolicy.cs` — first-time-user modals that block actions and how to clear them.
 - `STS2AIAgent/Game/UnlockConfirmResolutionPolicy.cs` — unlock-confirm screen resolution.
-- `STS2AIAgent/Game/ReflectedGameMembers.cs` — every private game member the mod reads by reflection, probed and logged at startup.
+- `STS2AIAgent/Game/ReflectedGameMembers.cs` — every private game member the mod reads by reflection, probed and logged at startup; v0.114 timeline unlock data is `NUnlockTimelineScreen._erasToUnlock` (missing members still fail closed).
 - `STS2AIAgent/Game/ReflectedMemberResolver.cs` / `STS2AIAgent/Game/ReflectionMemberAccessor.cs` — reflection lookup and cached accessors.
 
 ### Partial → actions

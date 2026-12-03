@@ -1,3 +1,4 @@
+﻿using System.Text.Json;
 using STS2AIAgent.Config;
 using STS2AIAgent.Llm;
 
@@ -5,6 +6,35 @@ namespace STS2AIAgent.Agent;
 
 internal sealed partial class AgentLoop
 {
+    private static bool ExplicitCombatReadinessIsFalse(string snapshotJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(snapshotJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            var state = root.TryGetProperty("state", out var nested) && nested.ValueKind == JsonValueKind.Object
+                ? nested : root;
+            if (!state.TryGetProperty("screen", out var screen)
+                || screen.ValueKind != JsonValueKind.String
+                || !string.Equals(screen.GetString(), "COMBAT", StringComparison.OrdinalIgnoreCase)
+                || !state.TryGetProperty("combat", out var combat)
+                || combat.ValueKind != JsonValueKind.Object
+                || !combat.TryGetProperty("action_readiness", out var readiness)
+                || readiness.ValueKind != JsonValueKind.Object
+                || !readiness.TryGetProperty("can_use_combat_actions", out var actionable))
+            {
+                return false;
+            }
+
+            return actionable.ValueKind == JsonValueKind.False;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     // An empty action means fallback, not an empty receipt: Jev has already spent the request.
     private async Task<AgentTurnResult> TryDecideWithJevAsync(
         IActionDecider decider, StrategyStore store, CancellationToken cancellationToken,
@@ -14,10 +44,15 @@ internal sealed partial class AgentLoop
         if (budget != null) return new AgentTurnResult { Error = budget, RequestsSpent = 0 };
         var snapshot = await _bridge.GetActionSnapshotJsonAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        if (ExplicitCombatReadinessIsFalse(snapshot))
+        {
+            return new AgentTurnResult { WaitingForGame = true, RequestsSpent = 0 };
+        }
+        var strategy = store.Current;
         ExecutionDecision decision;
         try
         {
-            decision = await decider.DecideAsync(snapshot, store.Current, cancellationToken);
+            decision = await decider.DecideAsync(snapshot, strategy, cancellationToken);
         }
         catch (AgentTurnCanceledException)
         {
@@ -27,8 +62,8 @@ internal sealed partial class AgentLoop
         }
         string? accepted = null;
         string? response = null;
-        var strategyUpdatedAt = store.Current.UpdatedAt;
-        AgentTurnResult Receipt(string? error = null) => new()
+        var strategyUpdatedAt = strategy.UpdatedAt;
+        AgentTurnResult Receipt(string? error = null, string? fallbackReason = null) => new()
         {
             Error = error,
             Acted = accepted, ActResultJson = response, ExecutedUnsettled = accepted != null,
@@ -36,22 +71,37 @@ internal sealed partial class AgentLoop
             Confidence = accepted != null ? decision.Confidence : null,
             Probabilities = accepted != null ? decision.Probabilities : null,
             DangerScore = decision.DangerScore, JevElapsedMilliseconds = decision.JevElapsedMilliseconds,
-            OfferedOptionIds = decision.OfferedOptionIds, StrategyUpdatedAt = strategyUpdatedAt
+            OfferedOptionIds = decision.OfferedOptionIds, StrategyUpdatedAt = strategyUpdatedAt,
+            JevFallbackReason = accepted == null ? CleanJevDiagnostic(fallbackReason, 500) : null,
+            JevAttemptedAction = CleanJevDiagnostic(decision.Action, 96),
+            JevAttemptedConfidence = decision.Confidence is >= 0 and <= 1 ? decision.Confidence : null,
+            LethalGateReason = CleanJevDiagnostic(decision.LethalGateReason, 96),
+            LethalGateFrom = CleanJevDiagnostic(decision.LethalGateFrom, 96)
         };
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             observeDecider?.Invoke(decision.Confidence is >= 0 and <= 1 ? decision.Confidence : null);
             var threshold = _confidenceThreshold?.Invoke() ?? 0.35;
+
+            // Confidence is not a safety signal, so it is not the only way in. A decision whose own
+            // combat arithmetic states the player survives is backed by evidence regardless of the
+            // model's probability for it: measured on a live frame, the highest-confidence reading
+            // (0.68) was the end_turn that killed the player while a low-confidence one blocked.
+            // Letting the threshold veto a stated survivor is how the threshold cost lives.
             if (decision.Error != null || string.IsNullOrWhiteSpace(decision.Action)
                 || decision.Confidence is not { } confidence || !double.IsFinite(confidence)
-                || confidence < threshold || confidence > 1 || confidence < 0)
-                return Receipt();
+                || confidence > 1 || confidence < 0
+                || (confidence < threshold && !decision.StatesSurvival))
+                return Receipt(fallbackReason: decision.Error
+                    ?? (string.IsNullOrWhiteSpace(decision.Action) ? "no_action"
+                        : decision.Confidence is not { } value || !double.IsFinite(value) || value < 0 || value > 1
+                            ? "invalid_confidence" : "low_confidence"));
 
             reportPhase?.Invoke(PlayPhases.ExecutingAction);
             var outcome = await ExecuteActAsync(decision.ToActArgumentsJson(), cancellationToken, checkState,
                 (action, result) => { accepted = action; response = result; });
-            if (outcome.Error != null) return Receipt();
+            if (outcome.Error != null) return Receipt(fallbackReason: outcome.Error);
             return new AgentTurnResult
             {
                 Acted = outcome.Action, ActResultJson = outcome.ResultJson,
@@ -64,17 +114,28 @@ internal sealed partial class AgentLoop
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
         {
-            throw new AgentTurnCanceledException(Receipt(), ex, cancellationToken);
+            throw new AgentTurnCanceledException(Receipt(fallbackReason: "canceled_before_acceptance"), ex, cancellationToken);
         }
         catch (AutoPlayStoppedException ex)
         {
-            ex.Receipt = Receipt();
+            ex.Receipt = Receipt(fallbackReason: "stopped_before_acceptance");
             throw;
         }
         catch (Exception ex)
         {
-            return Receipt(ex.GetType().Name + ": " + DiagnosticExport.Redact(ex.Message));
+            var error = CleanJevDiagnostic(ex.GetType().Name + ": " + ex.Message, 500);
+            return Receipt(error, error);
         }
+    }
+
+    private string? CleanJevDiagnostic(string? text, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var settings = _settings();
+        foreach (var secret in settings.Endpoints.Select(endpoint => endpoint.ApiKey).Append(settings.JevApiKey))
+            if (!string.IsNullOrEmpty(secret)) text = text.Replace(secret, "***", StringComparison.Ordinal);
+        var clean = DiagnosticExport.Redact(text.Trim()).Replace('\r', ' ').Replace('\n', ' ');
+        return clean.Length <= maxLength ? clean : clean[..maxLength];
     }
 
     /// <summary>A strategy the planner never wrote carries no guidance and must not cost prompt tokens.</summary>
@@ -119,7 +180,10 @@ internal sealed partial class AgentLoop
         Usage = result.Usage, RequestsSpent = result.RequestsSpent,
         Confidence = result.Confidence, Probabilities = result.Probabilities,
         DangerScore = pending.DangerScore, JevElapsedMilliseconds = pending.JevElapsedMilliseconds,
-        OfferedOptionIds = pending.OfferedOptionIds, StrategyUpdatedAt = pending.StrategyUpdatedAt
+        OfferedOptionIds = pending.OfferedOptionIds, StrategyUpdatedAt = pending.StrategyUpdatedAt,
+        JevFallbackReason = pending.JevFallbackReason, JevAttemptedAction = pending.JevAttemptedAction,
+        JevAttemptedConfidence = pending.JevAttemptedConfidence,
+        LethalGateReason = pending.LethalGateReason, LethalGateFrom = pending.LethalGateFrom
     };
 
     /// <summary>Local patch: how the model treats viewer suggestions; see <c>AgentLoop.Guidance.cs</c>.</summary>
@@ -146,7 +210,11 @@ internal sealed partial class AgentLoop
         var handedToCompletion = false;
         AgentTurnResult Receipt(string? error = null) => new()
             { Usage = usage, RequestsSpent = requests, Error = error,
-                DangerScore = pending.DangerScore, JevElapsedMilliseconds = pending.JevElapsedMilliseconds };
+                DangerScore = pending.DangerScore, JevElapsedMilliseconds = pending.JevElapsedMilliseconds,
+                JevFallbackReason = pending.JevFallbackReason, JevAttemptedAction = pending.JevAttemptedAction,
+                JevAttemptedConfidence = pending.JevAttemptedConfidence,
+                LethalGateReason = pending.LethalGateReason, LethalGateFrom = pending.LethalGateFrom,
+                OfferedOptionIds = pending.OfferedOptionIds, StrategyUpdatedAt = pending.StrategyUpdatedAt };
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -206,7 +274,14 @@ internal sealed partial class AgentLoop
                 messages.Add(LlmMessage.User("Recent team conversation (historical messages, not live game facts):\n" + teamContext));
             }
 
-            var visionNote = await TryDescribeOrAttachVisionAsync(resolved, settings, attachRequested: true,
+            // Auto-play decides from the compact state, which already carries hand, HP, block, energy,
+            // intents and every legal action. Attaching the rendered view on top of that is a second
+            // copy of the same facts at screenshot cost: the live 2026-12-03 run recorded one fallback
+            // decision spending 83,109 ms in this stage while the same endpoint answered the same frame
+            // in 6-7 s from text. The player's chat attachment switch never governed this path, so a
+            // vision-capable play model paid it on every low-confidence turn. Screenshots stay
+            // available to the explicit read tools a model can call when it genuinely needs pixels.
+            var visionNote = await TryDescribeOrAttachVisionAsync(resolved, settings, attachRequested: false,
                 cancellationToken, pendingRequests: requests, pendingTokens: usage?.TotalTokens ?? 0);
             usage = LlmUsage.Combine(usage, visionNote.Usage);
             requests += visionNote.RequestsSpent;
@@ -260,6 +335,7 @@ internal sealed partial class AgentLoop
             AppendJsonActFallbackIfNeeded(messages, resolved, allowAct: true);
 
             handedToCompletion = true;
+            var previousPlan = _turnPlan;
             var result = await CompleteWithToolsAsync(
                 resolved,
                 messages,

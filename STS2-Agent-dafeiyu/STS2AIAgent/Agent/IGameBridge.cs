@@ -47,6 +47,16 @@ internal interface IGameBridge
 
 internal sealed class AgentTurnResult
 {
+    /// <summary>Optional measured autoplay stages; absent on legacy/manual receipts.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("timings")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentTurnTimings? Timings { get; set; }
+
+    /// <summary>Source of this decision: plan, model or jev. Not a provider/model identifier.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("decisionSource")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionSource { get; set; }
+
     public string? AssistantText { get; init; }
 
     public string? Reasoning { get; init; }
@@ -101,6 +111,25 @@ internal sealed class AgentTurnResult
     /// </summary>
     public double? Confidence { get; init; }
 
+    /// <summary>Bounded, sanitized reason Jev did not commit; independent of the final turn error.</summary>
+    public string? JevFallbackReason { get; init; }
+
+    /// <summary>Jev's attempted choice, never the fallback model's accepted action.</summary>
+    public string? JevAttemptedAction { get; init; }
+
+    /// <summary>Valid confidence of the attempted Jev choice, even when the model finished the turn.</summary>
+    public double? JevAttemptedConfidence { get; init; }
+
+    /// <summary>
+    /// Why the lethal gate replaced Jev's choice: <c>lethal_gate</c> when it moved to a stated
+    /// survivor, <c>lethal_gate_loss_ranking</c> when every stated plan dies and it moved to the
+    /// smaller overshoot. Null when the gate did not override anything.
+    /// </summary>
+    public string? LethalGateReason { get; init; }
+
+    /// <summary>The option id the lethal gate overrode; null when it overrode nothing.</summary>
+    public string? LethalGateFrom { get; init; }
+
     /// <summary>
     /// The execution model's per-option scores for the same turn, keyed by option id. Null whenever
     /// the decider does not score itself, so the panel shows the confidence alone rather than a
@@ -127,6 +156,16 @@ internal sealed class AgentTurnResult
     /// decisions.
     /// </summary>
     public string? StrategyUpdatedAt { get; init; }
+}
+
+internal sealed class AgentTurnTimings
+{
+    [System.Text.Json.Serialization.JsonPropertyName("totalMilliseconds")]
+    public required double TotalMilliseconds { get; init; }
+
+    /// <summary>Non-overlapping elapsed milliseconds; action includes validation, narration and settle.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("stages")]
+    public required IReadOnlyDictionary<string, double> Stages { get; init; }
 }
 
 internal sealed class ChatTurn

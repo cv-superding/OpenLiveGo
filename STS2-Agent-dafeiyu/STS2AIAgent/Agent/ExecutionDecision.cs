@@ -65,6 +65,31 @@ internal sealed record ExecutionDecision
     public string? Error { get; init; }
 
     /// <summary>
+    /// Why the lethal gate replaced the model's choice, or null when it did not.
+    /// </summary>
+    /// <remarks>
+    /// One of <see cref="LethalGate.RefusedReason"/> (moved to a stated survivor) or
+    /// <see cref="LethalGate.LossRankingReason"/> (every stated plan dies, moved to the smaller
+    /// overshoot). The second is a ranking among losses, never a claim that the player lives.
+    /// </remarks>
+    public string? LethalGateReason { get; init; }
+
+    /// <summary>The option id the gate overrode, for the decision log; null when nothing was overridden.</summary>
+    public string? LethalGateFrom { get; init; }
+
+    /// <summary>
+    /// True when the combat arithmetic states the chosen option leaves the player alive.
+    /// </summary>
+    /// <remarks>
+    /// This is the one positive safety signal this build has. It is deliberately separate from
+    /// <see cref="Confidence"/>, which measured the wording of the prompt rather than the outcome:
+    /// on a live frame the highest-confidence choice was the <c>end_turn</c> that killed the player.
+    /// A decision with a stated survivor is evidence-backed even when the model's own probability
+    /// for it is low, and the caller may accept it on that basis.
+    /// </remarks>
+    public bool StatesSurvival { get; init; }
+
+    /// <summary>
     /// Every option id the frame offered, in the order the enumerator produced them. The decision log
     /// stores this so a later review can answer "was that option actually offered" — the question the
     /// 2026-09-23 run could not answer about a low-confidence end_turn.

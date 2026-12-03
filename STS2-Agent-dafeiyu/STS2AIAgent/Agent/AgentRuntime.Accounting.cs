@@ -87,9 +87,17 @@ internal sealed partial class AgentRuntime
                 probabilities: result.Probabilities,
                 danger: result.DangerScore,
                 strategyUpdatedAt: result.StrategyUpdatedAt,
-                // The LLM finishing a turn Jev could not commit is itself a Jev attempt: the empty
-                // receipt already spent the request, and this row is where that attempt becomes visible.
-                jevAttempt: result.Confidence == null && result.JevElapsedMilliseconds != null);
+                // The LLM finishing a turn Jev could not commit is itself a Jev attempt: its independent
+                // reason/choice/confidence and the measured per-stage clock distinguish it from LLM latency.
+                jevAttempt: result.Confidence == null && result.JevElapsedMilliseconds != null,
+                jevFallbackReason: result.JevFallbackReason,
+                jevAttemptedAction: result.JevAttemptedAction,
+                jevAttemptedConfidence: result.JevAttemptedConfidence,
+                jevElapsedMilliseconds: result.JevElapsedMilliseconds,
+                lethalGateReason: result.LethalGateReason,
+                lethalGateFrom: result.LethalGateFrom,
+                decisionSource: result.DecisionSource,
+                timings: result.Timings);
         }
     }
 

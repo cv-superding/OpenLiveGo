@@ -57,6 +57,7 @@
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Decision.cs" Link="Agent\AgentLoop.Decision.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.TurnPlan.cs" Link="Agent\AgentLoop.TurnPlan.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Guidance.cs" Link="Agent\AgentLoop.Guidance.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\AgentLoop.Timing.cs" Link="Agent\AgentLoop.Timing.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlayPhases.cs" Link="Agent\PlayPhases.cs" />
     <Compile Include="..\STS2AIAgent\Agent\AgentTurnCanceledException.cs" Link="Agent\AgentTurnCanceledException.cs" />
     <Compile Include="..\STS2AIAgent\Agent\CompletionErrors.cs" Link="Agent\CompletionErrors.cs" />
@@ -80,8 +81,13 @@
     <Compile Include="..\STS2AIAgent\Agent\PlayStrategy.cs" Link="Agent\PlayStrategy.cs" />
     <Compile Include="..\STS2AIAgent\Agent\StrategyStore.cs" Link="Agent\StrategyStore.cs" />
     <Compile Include="..\STS2AIAgent\Agent\JevOptionEnumerator.cs" Link="Agent\JevOptionEnumerator.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\CombatOutcomes.cs" Link="Agent\CombatOutcomes.cs" />
     <Compile Include="..\STS2AIAgent\Agent\StrategyPlanner.cs" Link="Agent\StrategyPlanner.cs" />
     <Compile Include="..\STS2AIAgent\Agent\JevExecutionDecider.cs" Link="Agent\JevExecutionDecider.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\LocalJevContext.cs" Link="Agent\LocalJevContext.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\JevCombatCandidates.cs" Link="Agent\JevCombatCandidates.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\SurvivalOutcome.cs" Link="Agent\SurvivalOutcome.cs" />
+    <Compile Include="..\STS2AIAgent\Agent\LethalGate.cs" Link="Agent\LethalGate.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionRecord.cs" Link="Agent\PlaySessionRecord.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionStore.cs" Link="Agent\PlaySessionStore.cs" />
     <Compile Include="..\STS2AIAgent\Agent\PlaySessionMemory.cs" Link="Agent\PlaySessionMemory.cs" />

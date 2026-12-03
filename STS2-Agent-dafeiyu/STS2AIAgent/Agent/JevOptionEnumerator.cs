@@ -63,6 +63,32 @@ internal static class JevOptionEnumerator
     /// <summary>Hard cap on options; combat card plays are added first so they survive truncation.</summary>
     private const int MaxOptions = 255;
 
+    /// <summary>
+    /// Actions that leave the run. They are the player's intent, never a tactic, so they are never
+    /// offered to the execution model.
+    /// </summary>
+    /// <remarks>
+    /// The live 2026-12-02 run quit the game twice from auto-play. The log showed the reason plainly:
+    /// <c>option_ids: ["save_and_quit"], probs: {"save_and_quit": 1}</c>. A decision model returns
+    /// confidence 1.0 whenever its candidate set has a single entry -- measured on the loopback Laya,
+    /// <c>save_and_quit</c>, <c>abandon_run</c>, <c>end_turn</c> and a card play all score exactly
+    /// 1.0000 alone -- and <see cref="GameStateService.Predicates"/> offers <c>save_and_quit</c> on
+    /// every in-run screen, combat included. So any frame that enumerated nothing but the escape hatch
+    /// (the instant between entering an encounter and the hand being dealt, for instance) cleared the
+    /// confidence gate with certainty and executed it. The LLM path never did this because it reads
+    /// the whole frame; the fast layer had no such judgement. Excluding these two here is what makes
+    /// "the model is confident" mean "the model prefers this play", not "this was the only button".
+    ///
+    /// This is an enumeration filter, not a legality change: <c>save_and_quit</c> and
+    /// <c>abandon_run</c> stay in <c>available_actions</c> and stay executable, so a person or the
+    /// slow model can still use them.
+    /// </remarks>
+    private static readonly HashSet<string> NeverOffered = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "save_and_quit",
+        "abandon_run"
+    };
+
     /// <summary>Actions whose index lives in a potion slot, filtered by the slot's usable/discard flag.</summary>
     private static readonly HashSet<string> PotionActions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -299,9 +325,25 @@ internal static class JevOptionEnumerator
 
     public static List<JevOption> Enumerate(string snapshotJson)
     {
+        return EnumerateWithVerdicts(snapshotJson).Options;
+    }
+
+    /// <summary>
+    /// Enumerates the frame and reports the survival verdict the combat arithmetic states for each option.
+    /// </summary>
+    /// <remarks>
+    /// The verdicts come from the same pass that writes the annotations, so an option whose
+    /// description says the player dies and an option the lethal gate refuses can never disagree.
+    /// An option absent from the map stated nothing, which is not the same as stating death.
+    /// </remarks>
+    public static (List<JevOption> Options, IReadOnlyDictionary<string, SurvivalOutcome> Verdicts)
+        EnumerateWithVerdicts(string snapshotJson)
+    {
+        var empty = (new List<JevOption>(), (IReadOnlyDictionary<string, SurvivalOutcome>)
+            new Dictionary<string, SurvivalOutcome>(StringComparer.Ordinal));
         if (string.IsNullOrWhiteSpace(snapshotJson))
         {
-            return new List<JevOption>();
+            return empty;
         }
 
         try
@@ -310,7 +352,7 @@ internal static class JevOptionEnumerator
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return new List<JevOption>();
+                return empty;
             }
 
             // The snapshot is {state, available_actions}; tolerate a bare state object as well.
@@ -332,6 +374,13 @@ internal static class JevOptionEnumerator
             {
                 var name = descriptor.Name;
                 if (string.Equals(name, "play_card", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Leaving the run is the player's call. Offering it to the decision model turned a
+                // one-option frame into a certain "quit" (see NeverOffered).
+                if (NeverOffered.Contains(name))
                 {
                     continue;
                 }
@@ -372,11 +421,11 @@ internal static class JevOptionEnumerator
                 // inspect that screen rather than paying Jev to choose an unusable placeholder.
             }
 
-            return DeduplicateAndCap(options);
+            return CombatOutcomes.Verdicts(state, DeduplicateAndCap(options));
         }
         catch (JsonException)
         {
-            return new List<JevOption>();
+            return empty;
         }
     }
 
@@ -418,7 +467,7 @@ internal static class JevOptionEnumerator
                 continue;
             }
 
-            var line = ReadItemLine(card);
+            var line = ReadCardLine(card);
             var targets = ReadTargetList(card);
             if (targets.Count == 0)
             {
@@ -776,6 +825,74 @@ internal static class JevOptionEnumerator
         }
 
         return string.Empty;
+    }
+
+    /// <summary>
+    /// The item's display line, synthesised from the fields a live frame actually carries.
+    /// </summary>
+    /// <remarks>
+    /// The live 2026-12-03 frames carry no <c>line</c> field: a hand card is
+    /// <c>{name, energy_cost, resolved_rules_text, ...}</c>. Reading only the names left the
+    /// decision model with <c>Play 防御</c> and no mechanism, and it also silently disabled every
+    /// arithmetic annotation in <see cref="CombatOutcomes"/>, which requires the bracketed cost
+    /// prefix it parses. Measured on one frame, the same six options scored 0.135 confidence with
+    /// rules text and 0.430 with names alone -- the descriptions were carrying the decision.
+    ///
+    /// The synthesised shape matches what the annotator and the equivalence check already expect:
+    /// <c>name [cost]：rules</c>, with the cost bracket omitted when the frame states no cost so a
+    /// non-card item is never given a fabricated one.
+    /// </remarks>
+    private static string ReadCardLine(JsonElement item)
+    {
+        var line = ReadItemLine(item);
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return line;
+        }
+
+        // A frame that already states a display line is authoritative; only fill in a missing one.
+        if (item.TryGetProperty("line", out var explicitLine) && explicitLine.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(explicitLine.GetString()))
+        {
+            return explicitLine.GetString()!;
+        }
+
+        var rules = ReadString(item, "resolved_rules_text");
+        if (string.IsNullOrWhiteSpace(rules))
+        {
+            rules = ReadString(item, "rules_text");
+        }
+
+        if (string.IsNullOrWhiteSpace(rules))
+        {
+            return line;
+        }
+
+        var name = ReadString(item, "name");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = ReadString(item, "card_id") ?? string.Empty;
+        }
+
+        var cost = ReadOptionalInt(item, "energy_cost");
+        return cost is { } energy
+            ? $"{name} [{energy}费]：{rules.Trim()}"
+            : $"{name}：{rules.Trim()}";
+    }
+
+    private static int? ReadOptionalInt(JsonElement parent, string name)
+    {
+        if (!parent.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number when value.TryGetInt32(out var number) => number,
+            JsonValueKind.String when int.TryParse(value.GetString(), out var parsed) => parsed,
+            _ => null
+        };
     }
 
     private static bool ReadBoolOrAbsent(JsonElement item, string name)

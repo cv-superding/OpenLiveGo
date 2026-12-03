@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace STS2AIAgent.Agent;
@@ -18,7 +18,15 @@ internal sealed record DecisionLogEntry(
     Dictionary<string, double>? probabilities = null,
     double? danger = null,
     string? strategy_updated_at = null,
-    bool? jev_attempt = null);
+    bool? jev_attempt = null,
+    string? jev_fallback_reason = null,
+    string? jev_attempted_action = null,
+    double? jev_attempted_confidence = null,
+    long? jev_elapsed_milliseconds = null,
+    string? lethal_gate_reason = null,
+    string? lethal_gate_from = null,
+    string? decision_source = null,
+    AgentTurnTimings? timings = null);
 
 /// <summary>
 /// What one run has cost so far: how many decisions were recorded for it and what they spent.
@@ -90,7 +98,15 @@ internal sealed class DecisionLog
         IReadOnlyDictionary<string, double>? probabilities = null,
         double? danger = null,
         string? strategyUpdatedAt = null,
-        bool jevAttempt = false)
+        bool jevAttempt = false,
+        string? jevFallbackReason = null,
+        string? jevAttemptedAction = null,
+        double? jevAttemptedConfidence = null,
+        long? jevElapsedMilliseconds = null,
+        string? lethalGateReason = null,
+        string? lethalGateFrom = null,
+        string? decisionSource = null,
+        AgentTurnTimings? timings = null)
     {
         var safeSource = Clean(source, "unknown", 48);
         var safeAction = Clean(action, "unknown", 96);
@@ -122,7 +138,16 @@ internal sealed class DecisionLog
                 probabilities is { Count: > 0 } ? new Dictionary<string, double>(probabilities, StringComparer.Ordinal) : null,
                 danger is >= 0.0 and <= 4.0 ? danger : null,
                 CleanOptional(strategyUpdatedAt, 64),
-                jevAttempt ? true : null);
+                jevAttempt ? true : null,
+                CleanOptional(jevFallbackReason, 500),
+                CleanOptional(jevAttemptedAction, 96),
+                jevAttemptedConfidence is { } attemptedConfidence && double.IsFinite(attemptedConfidence) && attemptedConfidence is >= 0 and <= 1
+                    ? attemptedConfidence : null,
+                jevElapsedMilliseconds is >= 0 ? jevElapsedMilliseconds : null,
+                CleanOptional(lethalGateReason, 96),
+                CleanOptional(lethalGateFrom, 96),
+                SafeDecisionSource(decisionSource),
+                SafeTimings(timings));
 
             _entries.Add(entry);
             if (_entries.Count > _capacity)
@@ -239,5 +264,21 @@ internal sealed class DecisionLog
             .Replace("\r", " ", StringComparison.Ordinal)
             .Replace("\n", " ", StringComparison.Ordinal);
         return clean.Length <= maxLength ? clean : clean[..maxLength];
+    }
+
+    private static string? SafeDecisionSource(string? value) => value is "jev" or "model" or "plan" ? value : null;
+
+    private static AgentTurnTimings? SafeTimings(AgentTurnTimings? timings)
+    {
+        if (timings == null || !double.IsFinite(timings.TotalMilliseconds) || timings.TotalMilliseconds < 0) return null;
+        var allowed = new HashSet<string>(new[] { "state", "wait", "guidance", "decision", "jev", "model", "action" }, StringComparer.Ordinal);
+        var stages = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var pair in timings.Stages.Take(16))
+            if (allowed.Contains(pair.Key) && double.IsFinite(pair.Value) && pair.Value >= 0) stages[pair.Key] = pair.Value;
+        return new AgentTurnTimings
+        {
+            TotalMilliseconds = timings.TotalMilliseconds,
+            Stages = new System.Collections.ObjectModel.ReadOnlyDictionary<string, double>(stages)
+        };
     }
 }

@@ -43,19 +43,25 @@ internal sealed class JevExecutionDecider : IActionDecider
     private readonly Func<int, bool>? _allowAttempt;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
+    // Laya consumes state after the question/options head. An empty state lost the combat facts;
+    // a full compact view overflowed its embedding batch. Project facts instead of dropping them.
+    private readonly bool _compactLocalState;
+
     /// <param name="turnTimeout">Total deadline covering both HTTP attempts and the intervening backoff.</param>
     /// <param name="allowAttempt">Called before each send with attempts already made (0 or 1).
     /// Check the budget against those pending attempts; a denied call sends nothing.</param>
+    /// <param name="compactLocalState">Project bounded facts and a short question for local Laya;
+    /// hosted Jev and chat-compatible transports retain the original request shape.</param>
     public JevExecutionDecider(IJevClient client, string model,
         TimeSpan? turnTimeout = null, Func<int, bool>? allowAttempt = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, bool compactLocalState = false)
     {
         _client = client;
         _model = string.IsNullOrWhiteSpace(model) ? "jev-latest" : model;
-        _turnTimeout = turnTimeout is { } timeout && timeout > TimeSpan.Zero
-            ? timeout : TimeSpan.FromSeconds(90);
+        _turnTimeout = turnTimeout is { } limit && limit > TimeSpan.Zero ? limit : TimeSpan.FromSeconds(90);
         _allowAttempt = allowAttempt;
         _delay = delay ?? Task.Delay;
+        _compactLocalState = compactLocalState;
     }
 
     public async Task<ExecutionDecision> DecideAsync(
@@ -63,13 +69,29 @@ internal sealed class JevExecutionDecider : IActionDecider
         PlayStrategy strategy,
         CancellationToken cancellationToken)
     {
-        var options = JevOptionEnumerator.Enumerate(snapshotJson);
+        var (options, verdicts) = JevOptionEnumerator.EnumerateWithVerdicts(snapshotJson);
+        if (_compactLocalState && options.Count > 0)
+        {
+            using var frame = JsonDocument.Parse(snapshotJson);
+            var root = frame.RootElement;
+            var state = root.TryGetProperty("state", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
+            options = JevCombatCandidates.Filter(state, options);
+        }
         if (options.Count == 0)
         {
             return new ExecutionDecision { Error = "no legal options on this frame" };
         }
 
-        var request = BuildRequest(snapshotJson, options, strategy);
+        // Laya's trained head budget is 192 tokens with at least four per option. Do not
+        // silently truncate the legal set or overflow the embedding batch on unusually large hands.
+        if (_compactLocalState && options.Count > 40)
+            return new ExecutionDecision { Error = "local candidate head budget exceeded", OfferedOptionIds = options.Select(o => o.Id).ToArray() };
+
+        var wireOptions = _compactLocalState
+            ? options.Select((option, index) => option with { Id = index < 26
+                ? ((char)('A' + index)).ToString() : ((char)('A' + index / 26 - 1)).ToString() + (char)('A' + index % 26) }).ToList()
+            : options;
+        var request = BuildRequest(snapshotJson, wireOptions, strategy);
 
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -157,18 +179,33 @@ internal sealed class JevExecutionDecider : IActionDecider
                 Usage = usage, JevElapsedMilliseconds = elapsed };
         }
 
-        var chosen = options.FirstOrDefault(
+        var chosenIndex = wireOptions.FindIndex(
             option => string.Equals(option.Id, answer.Choice, StringComparison.Ordinal));
-        if (chosen == null)
+        if (chosenIndex < 0)
         {
             // Jev named an id the enumerator did not produce; acting on it would be an illegal index.
             return new ExecutionDecision { Error = "jev chose an unknown option", RequestsSpent = attempts,
                 Usage = usage, JevElapsedMilliseconds = elapsed };
         }
 
+        var chosen = options[chosenIndex];
+        var probabilities = AnswerProbabilities(answer.Probabilities, wireOptions, options);
+        var confidence = EquivalenceConfidence(answer.Confidence, chosen, probabilities, wireOptions, options);
         var danger = response.Answers.TryGetValue(DangerId, out var risk)
             && risk?.Type == "score" && risk.Score is { } score && double.IsFinite(score)
             && score is >= 0 and <= 4 ? risk.Score : null;
+
+        // Confidence is not a safety signal (see LethalGate): the highest-confidence reading on a
+        // live frame was the end_turn that killed the player. Arithmetic is, so it gets the veto.
+        var ranking = options
+            .Select((option, index) => (Option: option,
+                Probability: ProbabilityOf(option.Id, wireOptions, probabilities, index)))
+            .OrderByDescending(item => item.Probability)
+            .Select(item => item.Option)
+            .ToList();
+        var gate = LethalGate.Apply(chosen, ranking, verdicts);
+        chosen = gate.Choice;
+
         return new ExecutionDecision
         {
             Action = chosen.Action,
@@ -179,14 +216,40 @@ internal sealed class JevExecutionDecider : IActionDecider
             Y = chosen.Y,
             Tool = chosen.Tool,
             Reason = chosen.Description,
-            Confidence = answer.Confidence,
-            Probabilities = answer.Probabilities,
+            Confidence = confidence,
+            Probabilities = probabilities,
             DangerScore = danger,
             JevElapsedMilliseconds = elapsed,
             Usage = usage,
             RequestsSpent = attempts,
-            OfferedOptionIds = options.Select(option => option.Id).ToArray()
+            OfferedOptionIds = options.Select(option => option.Id).ToArray(),
+            LethalGateReason = gate.Moved
+                ? (gate.LossRanking ? LethalGate.LossRankingReason : LethalGate.RefusedReason)
+                : null,
+            LethalGateFrom = gate.Moved ? gate.RefusedId : null,
+            StatesSurvival = gate.StatesSurvival
         };
+    }
+
+    /// <summary>The model's probability for one option, resolved through the wire alias when there is one.</summary>
+    private static double ProbabilityOf(
+        string optionId,
+        List<JevOption> wireOptions,
+        IReadOnlyDictionary<string, double>? probabilities,
+        int index)
+    {
+        if (probabilities == null)
+        {
+            return 0;
+        }
+
+        var wireId = wireOptions[index].Id;
+        if (probabilities.TryGetValue(wireId, out var byWire) && double.IsFinite(byWire))
+        {
+            return byWire;
+        }
+
+        return probabilities.TryGetValue(optionId, out var byId) && double.IsFinite(byId) ? byId : 0;
     }
 
     /// <summary>
@@ -199,21 +262,28 @@ internal sealed class JevExecutionDecider : IActionDecider
         PlayStrategy strategy)
     {
         JsonNode? state = null;
-        try
+        if (!_compactLocalState)
         {
-            using var document = JsonDocument.Parse(snapshotJson);
-            var root = document.RootElement;
-            var stateElement = root.ValueKind == JsonValueKind.Object
-                && root.TryGetProperty("state", out var nested)
-                && nested.ValueKind == JsonValueKind.Object
-                    ? nested
-                    : root;
-            state = JsonNode.Parse(stateElement.GetRawText());
+            try
+            {
+                using var document = JsonDocument.Parse(snapshotJson);
+                var root = document.RootElement;
+                var stateElement = root.ValueKind == JsonValueKind.Object
+                    && root.TryGetProperty("state", out var nested)
+                    && nested.ValueKind == JsonValueKind.Object
+                        ? nested
+                        : root;
+                state = JsonNode.Parse(stateElement.GetRawText());
+            }
+            catch (JsonException)
+            {
+                // A frame that does not parse still goes to Jev as a raw string rather than not going at all.
+                state = JsonValue.Create(snapshotJson);
+            }
         }
-        catch (JsonException)
+        else
         {
-            // A frame that does not parse still goes to Jev as a raw string rather than not going at all.
-            state = JsonValue.Create(snapshotJson);
+            state = LocalJevContext.Build(snapshotJson);
         }
 
         var criteria = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -261,7 +331,7 @@ internal sealed class JevExecutionDecider : IActionDecider
                 [ChoiceId] = new JevQuestion
                 {
                     Type = "choice",
-                    Instructions = instructions,
+                    Instructions = _compactLocalState ? LocalJevContext.Question(strategy) : instructions,
                     Criteria = criteria
                 },
                 [DangerId] = new JevQuestion
@@ -272,6 +342,104 @@ internal sealed class JevExecutionDecider : IActionDecider
                 }
             }
         };
+    }
+
+    /// <summary>
+    /// The model's distribution keyed by the canonical option ids this turn executed against.
+    /// </summary>
+    /// <remarks>
+    /// A local Laya request carries short labels (see the alias map in <see cref="DecideAsync"/>), so the
+    /// answer's keys have to be translated back or the decision log would name options the frame never
+    /// offered. Hosted requests already speak canonical ids and pass through untouched.
+    /// </remarks>
+    private static IReadOnlyDictionary<string, double>? AnswerProbabilities(
+        IReadOnlyDictionary<string, double>? probabilities,
+        List<JevOption> wireOptions,
+        List<JevOption> options)
+    {
+        if (probabilities == null || ReferenceEquals(wireOptions, options))
+        {
+            return probabilities;
+        }
+
+        var translated = new Dictionary<string, double>(StringComparer.Ordinal);
+        for (var index = 0; index < wireOptions.Count && index < options.Count; index++)
+        {
+            if (probabilities.TryGetValue(wireOptions[index].Id, out var value))
+            {
+                translated[options[index].Id] = value;
+            }
+        }
+
+        return translated;
+    }
+
+    /// <summary>
+    /// The chosen option's confidence, counted over the options that are interchangeable with it.
+    /// </summary>
+    /// <remarks>
+    /// The enumerator offers one option per physical card, so three copies of the same card arrive as
+    /// three criteria. A decision model splits its probability across them, and the per-id peak then
+    /// falls under the acceptance threshold even when the model is certain about the play. On the live
+    /// 2026-12-03 run that is what pushed a frame holding three identical Strikes into an 11k-token LLM
+    /// turn (79 s) instead of a 0.4 s Jev action.
+    ///
+    /// Two options are equivalent only when they are the same action, the same card (by id, upgrade
+    /// flag and cost) and the same target; a different card or a different target is a different
+    /// decision. The executed id stays the one the model named, so this changes only the confidence the
+    /// threshold sees, never what is played. A single-option frame keeps its own probability, which is
+    /// why the earlier "one candidate scores 1.0" observation stays true.
+    /// </remarks>
+    private static double? EquivalenceConfidence(
+        double? confidence,
+        JevOption chosen,
+        IReadOnlyDictionary<string, double>? probabilities,
+        List<JevOption> wireOptions,
+        List<JevOption> options)
+    {
+        if (probabilities == null || probabilities.Count == 0 || confidence is not { } single)
+        {
+            return confidence;
+        }
+
+        var canonical = new Dictionary<string, double>(StringComparer.Ordinal);
+        for (var index = 0; index < wireOptions.Count && index < options.Count; index++)
+        {
+            if (probabilities.TryGetValue(wireOptions[index].Id, out var value))
+            {
+                canonical[options[index].Id] = value;
+            }
+        }
+
+        var total = 0.0;
+        foreach (var option in options)
+        {
+            if (!Interchangeable(option, chosen) || !canonical.TryGetValue(option.Id, out var value))
+            {
+                continue;
+            }
+
+            total += value;
+        }
+
+        return total > 0 && total <= 1.0000001 ? Math.Min(1, total) : single;
+    }
+
+    /// <summary>Same action, same card identity, same target: choosing either leads to the same state.</summary>
+    private static bool Interchangeable(JevOption left, JevOption right) =>
+        string.Equals(left.Action, right.Action, StringComparison.Ordinal)
+        && left.CardIndex != null && right.CardIndex != null
+        && left.TargetIndex == right.TargetIndex
+        && left.OptionIndex == right.OptionIndex
+        && left.X == right.X && left.Y == right.Y
+        && string.Equals(CardIdentity(left), CardIdentity(right), StringComparison.Ordinal);
+
+    /// <summary>The card line without the hand index, so two copies of one card compare equal.</summary>
+    private static string CardIdentity(JevOption option)
+    {
+        var description = option.Description ?? string.Empty;
+        var arrow = description.IndexOf(" → ", StringComparison.Ordinal);
+        return arrow > 0 ? description[..arrow] : description;
     }
 
     /// <summary>

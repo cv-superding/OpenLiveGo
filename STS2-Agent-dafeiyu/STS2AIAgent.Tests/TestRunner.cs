@@ -1,4 +1,4 @@
-namespace STS2AIAgent.Tests;
+﻿namespace STS2AIAgent.Tests;
 
 internal static class Assert
 {
@@ -110,6 +110,11 @@ internal static class TestRunner
 
     private static IEnumerable<(string Name, Func<Task> Body)> AllTests()
     {
+        foreach (var test in SettingsExperienceRegressionTests.AllFluid()) yield return test;
+        foreach (var test in AutoPlayRecoveryTests.AllFluid()) yield return test;
+        foreach (var test in AgentLoopTests.AllFluid()) yield return test;
+        foreach (var test in AgentLoopTests.AllFallbackPlans()) yield return test;
+        foreach (var test in FluidQualityRegressionTests.All()) yield return test;
         foreach (var test in AuditRegressionTests.All()) yield return test;
         foreach (var test in AuditRemediationJevTests.All()) yield return test;
         foreach (var test in AuditRemediationSessionTests.All()) yield return test;
@@ -244,6 +249,7 @@ internal static class TestRunner
         yield return ("SettingsClone.CarriesEditableFields", () => Task.Run(SettingsStoreTests.Clone_CarriesEveryEditableField));
         yield return ("SettingsClone.IsDeep", () => Task.Run(SettingsStoreTests.Clone_IsDeep));
         yield return ("Settings.DualLayerFieldsNormalized", () => Task.Run(SettingsStoreTests.DualLayerFields_AreNormalized));
+        yield return ("Settings.JevBaseUrlIsEnough", () => Task.Run(SettingsStoreTests.HasJevConfigured_BaseUrlAloneIsEnough));
         yield return ("SettingsStore.FingerprintCase", () => Task.Run(SettingsStoreTests.Load_VerifiedPlayFingerprint_IsCaseInsensitive));
         yield return ("SettingsStore.MissingFile", () => Task.Run(SettingsStoreTests.Load_MissingFile_CreatesDefaults));
         yield return ("SettingsStore.MigrateThinking", () => Task.Run(SettingsStoreTests.Load_MigratesGlobalThinkingIntensityOntoModels));
@@ -296,8 +302,12 @@ internal static class TestRunner
         yield return ("Jev.AnswerlessIsServerError", JevClientTests.SystemOneAsync_AnswerlessBodyIsAServerError);
         yield return ("Jev.PingReportsModelCount", JevClientTests.PingAsync_ReportsTheModelCount);
         yield return ("Jev.PingReportsFailure", JevClientTests.PingAsync_ReportsTheFailureInsteadOfThrowing);
-        yield return ("Jev.BlankConfigRejected", () => Task.Run(JevClientTests.BlankConfigurationIsRejectedAtConstruction));
+        yield return ("Jev.BlankConfigSendsNoAuth", () => Task.Run(JevClientTests.BlankConfigurationSendsNoAuthHeader));
+        yield return ("Jev.BlankKeyFailureClassified", JevClientTests.BlankKeyFailureIsClassifiedNotThrown);
+        yield return ("Jev.BlankKeyAnswerParses", JevClientTests.BlankKeyAnswerParses);
         yield return ("Jev.PostsAlignedChoiceQuestion", JevClientTests.SystemOneAsync_PostsTheAlignedChoiceQuestionTheDeciderBuilds);
+        yield return ("Jev.OmitStateKeepsTheKey", JevClientTests.OmitStateStillSendsTheKey);
+        yield return ("Jev.LiveLocalModel", JevClientTests.LiveLocalModel_AnswersTheDecidersOwnQuestion);
         yield return ("JevLogic.StrategyRoundTrips", () => Task.Run(JevAgentLogicTests.PlayStrategy_RoundTripsEveryField));
         yield return ("JevLogic.StrategyParseTolerates", () => Task.Run(JevAgentLogicTests.PlayStrategy_TryParseToleratesMissingFields));
         yield return ("JevLogic.StrategyDefault", () => Task.Run(JevAgentLogicTests.PlayStrategy_DefaultIsBalancedAndMarksItsSource));
@@ -309,13 +319,45 @@ internal static class TestRunner
         yield return ("JevLogic.EmptyDecisionSerializes", () => Task.Run(JevAgentLogicTests.ExecutionDecision_EmptyDecisionSerializesToEmptyObject));
         yield return ("JevLogic.EnumerateCombat", () => Task.Run(JevAgentLogicTests.Enumerate_CombatCardsTimesTargetsAndEndTurn));
         yield return ("JevLogic.EnumerateMapNodes", () => Task.Run(JevAgentLogicTests.Enumerate_MapNodeOptions));
+        yield return ("JevLogic.NeverOffersLeaving", () => Task.Run(JevAgentLogicTests.Enumerate_NeverOffersLeavingTheRun));
         yield return ("JevLogic.EnumerateSkipsLocks", () => Task.Run(JevAgentLogicTests.Enumerate_IndexedOptionsExpandTargetsAndSkipLocks));
         yield return ("JevLogic.EnumerateNoArgFallback", () => Task.Run(JevAgentLogicTests.Enumerate_NoArgFallbackScreenYieldsSingleOptions));
         yield return ("JevLogic.EnumerateRewardCards", () => Task.Run(JevAgentLogicTests.Enumerate_RewardCardChoiceExpandsResolveRewards));
         yield return ("JevLogic.EnumerateRewardNoCards", () => Task.Run(JevAgentLogicTests.Enumerate_RewardWithoutCardsKeepsBareMacro));
         yield return ("JevLogic.EnumerateCapsAt255", () => Task.Run(JevAgentLogicTests.Enumerate_CapsAt255WithCardPlaysFirst));
         yield return ("JevLogic.EnumerateMalformedSafe", () => Task.Run(JevAgentLogicTests.Enumerate_MalformedInputDoesNotThrow));
+        yield return ("JevLogic.CombatOutcomeLethalAttack", () => Task.Run(CombatOutcomesTests.AttackIntoLethalSaysThePlayerDies));
+        yield return ("JevLogic.CombatOutcomeKillIsSafe", () => Task.Run(CombatOutcomesTests.LethalAttackSaysTheAttackDoesNotLand));
+        yield return ("JevLogic.CombatOutcomeSkipsNonCombat", () => Task.Run(CombatOutcomesTests.NonCombatScreensAreUntouched));
+        yield return ("JevLogic.CombatOutcomeNeedsHp", () => Task.Run(CombatOutcomesTests.FrameWithoutHpIsLeftAlone));
+        yield return ("JevLogic.CombatOutcomeSkipsMultiHit", () => Task.Run(CombatOutcomesTests.MultiHitLineIsLeftAlone));
+        yield return ("JevLogic.CombatOutcomeChineseBlock", () => Task.Run(CombatOutcomesTests.ChineseBlockCardIsNotReadAsDamage));
+        yield return ("JevLogic.CombatOutcomeTwoAttackers", () => Task.Run(CombatOutcomesTests.KillingOneOfTwoAttackersKeepsTheOther));
+        yield return ("CombatMath.PlayerBlock", () => Task.Run(CombatOutcomesTests.AttackSubtractsExistingPlayerBlock));
+        yield return ("CombatMath.EnemyBlockNoKill", () => Task.Run(CombatOutcomesTests.EnemyBlockPreventsFalseKill));
+        yield return ("CombatMath.EnemyBlockHp", () => Task.Run(CombatOutcomesTests.EnemyBlockAbsorbsDamageBeforeHp));
+        yield return ("CombatMath.KillThroughBlock", () => Task.Run(CombatOutcomesTests.DamageThroughEnemyBlockCanStillKill));
+        yield return ("CombatMath.UnknownDamage", () => Task.Run(CombatOutcomesTests.UnknownAttackDamageIsNotAssumedSafe));
+        yield return ("CombatMath.MissingIntent", () => Task.Run(CombatOutcomesTests.MissingOrEmptyIntentsAreNotAssumedSafe));
+        yield return ("CombatMath.UnknownIntent", () => Task.Run(CombatOutcomesTests.UnknownIntentTypeIsNotAssumedSafe));
+        yield return ("CombatMath.DeadEnemies", () => Task.Run(CombatOutcomesTests.DeadEnemiesDoNotAddIncomingOrReceivePredictedKills));
+        yield return ("CombatMath.NonAttackingTarget", () => Task.Run(CombatOutcomesTests.NonAttackingTargetDoesNotHaveAPhantomAttackStopped));
+        yield return ("CombatMath.HitCountRequired", () => Task.Run(CombatOutcomesTests.IncomingDamageFallbackRequiresKnownHitCount));
+        yield return ("CombatMath.InvalidHitCount", () => Task.Run(CombatOutcomesTests.NonPositiveOrMalformedHitCountsDoNotCreatePhantomDamage));
+        yield return ("CombatMath.UnsupportedEffects", () => Task.Run(CombatOutcomesTests.ConditionalAndWordedMultiHitEffectsAreNotExact));
+        yield return ("CombatMath.TargetlessDamage", () => Task.Run(CombatOutcomesTests.TargetlessDamageDoesNotPredictASingleTargetOutcome));
+        yield return ("CombatMath.EndNowScope", () => Task.Run(CombatOutcomesTests.EstimatesAreConditionalOnEndingNow));
+        yield return ("CombatMath.MissingEnemyBlock", () => Task.Run(CombatOutcomesTests.UnknownEnemyBlockDoesNotPredictKillButKeepsEndTurnEstimate));
+        yield return ("CombatMath.NullEnemyBlock", () => Task.Run(CombatOutcomesTests.NullEnemyBlockDoesNotPredictKillButKeepsEndTurnEstimate));
+        yield return ("CombatMath.MalformedEnemyBlock", () => Task.Run(CombatOutcomesTests.MalformedEnemyBlockDoesNotPredictKillButKeepsEndTurnEstimate));
         foreach (var test in JevStrategyAlignmentTests.All()) yield return test;
+        foreach (var test in LocalJevContextTests.All()) yield return test;
+        foreach (var test in LocalJevReplayTests.All()) yield return test;
+        foreach (var test in JevFallbackDiagnosticsTests.All()) yield return test;
+        foreach (var test in JevCombatCandidatesTests.All()) yield return test;
+        foreach (var test in LethalGateTests.All()) yield return test;
+        foreach (var test in AutoPlayVisionBudgetTests.All()) yield return test;
+        foreach (var test in JevEquivalentOptionTests.All()) yield return test;
         yield return ("StrategyUpdate.OmittedFieldsKept", () => Task.Run(PlayStrategyUpdateTests.OmittedFieldsKeepTheirCurrentValues));
         yield return ("StrategyUpdate.GoalWritable", () => Task.Run(PlayStrategyUpdateTests.AnExternalPlannerCanSetTheMacroGoal));
         yield return ("StrategyUpdate.GoalClamped", () => Task.Run(PlayStrategyUpdateTests.AnOverlongGoalIsClamped));
