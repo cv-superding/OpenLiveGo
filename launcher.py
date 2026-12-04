@@ -338,8 +338,61 @@ def find_game() -> Path | None:
     return Path(hit['path']) if hit['ok'] else None
 
 
+GAME_PID_PATH = Path(__file__).resolve().parent / 'runtime' / 'game.pid'
+
+
+def _remember_game_pid(pid: int) -> None:
+    """记住启动器拉起的游戏 PID。进程没了就当作没记过，不留下会误杀别人的旧值。"""
+    try:
+        GAME_PID_PATH.parent.mkdir(parents=True, exist_ok=True)
+        GAME_PID_PATH.write_text(str(pid), encoding='utf-8')
+    except OSError:
+        pass
+
+
+def _remembered_game_pid() -> int | None:
+    try:
+        raw = GAME_PID_PATH.read_text(encoding='utf-8').strip()
+    except OSError:
+        return None
+    try:
+        pid = int(raw)
+    except ValueError:
+        return None
+    # 只认自己启动的那个进程；PID 会被系统复用，所以还要核对进程名。
+    if not _pid_is_game(pid):
+        return None
+    return pid
+
+
+def _forget_game_pid() -> None:
+    try:
+        GAME_PID_PATH.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _pid_is_game(pid: int) -> bool:
+    try:
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
+                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    text = (out.stdout or b'').decode('gbk', errors='replace').lower()
+    return 'slaythespire2.exe' in text
+
+
+def _pid_is_alive(pid: int) -> bool:
+    try:
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
+                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return True   # 查不出来按还活着处理，别谎报已关闭
+    return str(pid) in (out.stdout or b'').decode('gbk', errors='replace')
+
+
 _state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock(),
-          'host_mode': None, 'obs_proc': None}
+          'host_mode': None, 'obs_proc': None, 'game_proc': None}
 
 
 def icon_path() -> Path:
@@ -1711,6 +1764,69 @@ class Api:
         folder = picked[0] if isinstance(picked, (list, tuple)) else picked
         return launcher_paths.remember(kind, folder)
 
+    def start_game(self) -> dict:
+        """启动游戏本体。
+
+        只做一件事：把游戏进程拉起来，让内置 Mod 去连自己的 HTTP 服务。
+        不启动主播程序、不改配置、不等 Mod 就绪——那两件事分别是「启动主播程序」
+        和游戏页的运行环境检查，混在一起会让失败原因看不清。
+        """
+        if game_running():
+            return {'ok': True, 'alreadyRunning': True, 'message': '游戏已经在运行了'}
+        hit = launcher_paths.detect('game')
+        if not hit.get('ok'):
+            return {'ok': False, 'message': '没找到游戏目录；先在游戏页点「选择目录」'}
+        root = Path(hit['path'])
+        exe = next((root / name for name in ('SlayTheSpire2.exe',) if (root / name).is_file()), None)
+        if exe is None:
+            return {'ok': False, 'message': f'游戏目录里没有 SlayTheSpire2.exe：{root}'}
+        try:
+            # 不接管 stdout：游戏自己开窗口，拉走的输出在关闭时还会卡住父进程。
+            proc = subprocess.Popen([str(exe)], cwd=str(root), creationflags=NO_WINDOW)
+            _state['game_proc'] = proc
+        except OSError as exc:
+            return {'ok': False, 'message': f'启动游戏失败：{exc}'}
+        # 记住 PID：启动器自己重启后内存里的 _state 就没了，只有落盘才能继续关掉自己拉起的游戏。
+        _remember_game_pid(proc.pid)
+        return {'ok': True, 'message': '游戏已启动；Mod 会在游戏内自己连上本地服务',
+                'path': str(root), 'pid': proc.pid}
+
+    def stop_game(self) -> dict:
+        """结束游戏进程。只关启动器自己拉起的那一个，不按名字杀别人的进程。"""
+        proc = _state.get('game_proc')
+        pid = None
+        if proc is not None and proc.poll() is None:
+            pid = proc.pid
+        else:
+            pid = _remembered_game_pid()
+        if pid is None:
+            if not game_running():
+                return {'ok': True, 'message': '游戏没有在运行'}
+            return {'ok': False,
+                    'message': '游戏不是这个启动器拉起的，请从游戏窗口或任务管理器关闭'}
+        if not _pid_is_alive(pid):
+            _forget_game_pid()
+            _state['game_proc'] = None
+            return {'ok': True, 'message': '游戏已经退出了'}
+        forced = False
+        try:
+            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True,
+                           timeout=10, creationflags=NO_WINDOW)
+            # taskkill 不带 /F 是请求关闭窗口；游戏可能弹「确认退出」，等一会儿再强杀。
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and _pid_is_alive(pid):
+                time.sleep(0.4)
+            forced = _pid_is_alive(pid)
+            if forced:
+                subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True,
+                               timeout=10, creationflags=NO_WINDOW)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {'ok': False, 'message': f'结束游戏失败：{exc}'}
+        _forget_game_pid()
+        _state['game_proc'] = None
+        return {'ok': True,
+                'message': '游戏没有响应关闭请求，已强制结束' if forced else '游戏已关闭'}
+
     def choose_venv_folder(self) -> dict:
         """选择 Python 环境目录：空目录会在下次配环境时创建，已有 venv 可直接用。"""
         if host_alive():
@@ -2063,6 +2179,8 @@ class Api:
             'gamePath': str(game_dir) if game_dir else '',
             'mod': mod,
             'hostRunning': running,
+            # 游戏本体是否在跑。和 hostRunning 分开：游戏先起、主播程序后起也能工作。
+            'gameRunning': game_running() if kind == 'sts2' else False,
             'diagnostics': diagnostics,
             'runtimeKnown': bool(diagnostics),
         }

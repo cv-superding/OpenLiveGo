@@ -1,4 +1,4 @@
-"""Offline launcher behavior regressions. Python stdlib + installed Node, no npm/browser.
+﻿"""Offline launcher behavior regressions. Python stdlib + installed Node, no npm/browser.
 
 The small DOM below implements only selectors/events used by the launcher. It executes
 unmodified app.js against real index.html and observes values, messages, API payloads,
@@ -387,7 +387,7 @@ tests.stop_and_restart_refresh_after_unlock = async h => {
 tests.game_start_respects_global_busy = async h => {
   h.run('toolBusy = true; renderGameEnvironment({hostRunning:false, games:[], game:{kind:"other"}, plugin:{}})');
   let starts = 0; h.api.start_host = async () => { starts++; return {ok: true}; };
-  const button = h.$('gameEnvGrid').children.at(-1).querySelector('button'); await button.emit('click'); assert.equal(starts, 0);
+  const button = h.$('gameEnvGrid').querySelector('[data-env-card="host"] button'); await button.emit('click'); assert.equal(starts, 0);
 };
 tests.plugin_cleanup_remains_exclusive = async h => {
   const list = deferred(), adapters = deferred(); let actions = 0;
@@ -1242,16 +1242,16 @@ tests.game_environment_uses_selected_id_not_active_runtime = async h => {
   assert.equal(h.$('gameHeroTitle').textContent,'Second'); assert.match(h.$('gameRuntimeCard').textContent,/未作为当前配置/);
   assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
   let starts=0; h.api.start_host=h.api.restart_host=async()=>{starts++; return {ok:true};};
-  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click'); assert.equal(starts,0);
+  await h.$('gameEnvGrid').querySelector('[data-env-card="host"] button').emit('click'); assert.equal(starts,0);
   await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
-  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click'); assert.equal(starts,0,'draft active is not disk active');
+  await h.$('gameEnvGrid').querySelector('[data-env-card="host"] button').emit('click'); assert.equal(starts,0,'draft active is not disk active');
   await gameTab(h,'three').emit('click'); assert.match(h.$('gameEnvGrid').textContent,/Java 服务端/);
   assert.doesNotMatch(h.$('gameEnvGrid').textContent,/http:\/\/old-default/);
 };
 tests.game_dirty_host_action_requires_explicit_save_and_never_implicitly_starts = async h => {
   await gameFlow(h); await editGame(h,'note','unsaved'); let calls=0;
   h.api.save_games=h.api.start_host=h.api.restart_host=async()=>{calls++; return {ok:true};};
-  const host=h.$('gameEnvGrid').children.at(-1).querySelector('button');
+  const host=h.$('gameEnvGrid').querySelector('[data-env-card="host"] button');
   assert.match(host.textContent,/主播/); await host.emit('click'); assert.equal(calls,0);
   assert.match(h.$('gamesHint').textContent,/保存/);
 };
@@ -1366,7 +1366,7 @@ tests.game_successful_start_clears_pending_saved_configuration = async h => {
   await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
   await h.run('saveGames()'); running=false; await h.run('loadGameEnvironment()');
   h.api.start_host=async()=>{running=true; return {ok:true};};
-  await h.$('gameEnvGrid').children.at(-1).querySelector('button').emit('click');
+  await h.$('gameEnvGrid').querySelector('[data-env-card="host"] button').emit('click');
   assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/待重启/);
   assert.match(h.$('gameRuntimeCard').textContent,/运行配置未核验/);
 };

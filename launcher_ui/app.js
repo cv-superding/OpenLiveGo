@@ -864,6 +864,8 @@ function renderGameEnvironment(env) {
   const hostCard = gameEnvCard('主播程序（不会启动游戏）', runtimeSelected
     ? (env?.hostRunning ? '运行中' : '未启动') : '本页未作为当前配置；设为当前并保存后才能操作',
     runtimeSelected && env?.hostRunning ? 'ok' : 'warn');
+  // 稳定标识：卡片顺序会变（游戏本体卡片排在后面），按钮不该靠位置去找。
+  hostCard.dataset.envCard = 'host';
   const hostAction = document.createElement('button');
   hostAction.type = 'button';
   hostAction.className = 'ghost-btn';
@@ -901,6 +903,34 @@ function renderGameEnvironment(env) {
   });
   hostCard.appendChild(hostAction);
   grid.appendChild(hostCard);
+
+  // 游戏本体和主播程序是两件事：这个按钮只拉起游戏进程，让内置 Mod 去连本地服务。
+  // 之前只有「启动主播程序」，游戏得自己去 Steam 点，容易以为启动器没配好。
+  const gameCard = gameEnvCard('游戏本体', env?.gameRunning ? '运行中' : '未启动',
+    env?.gameRunning ? 'ok' : '');
+  gameCard.dataset.envCard = 'game';
+  const gameAction = document.createElement('button');
+  gameAction.type = 'button';
+  gameAction.className = 'ghost-btn';
+  gameAction.textContent = env?.gameRunning ? '关闭游戏' : '启动游戏';
+  gameAction.disabled = toolBusy || !runtimeSelected;
+  gameAction.addEventListener('click', async (e) => {
+    if (!api || toolBusy) return;
+    const btn = e.currentTarget;
+    const wasRunning = !!gameEnv?.gameRunning;
+    btn.disabled = true;
+    try {
+      const result = wasRunning ? await api.stop_game() : await api.start_game();
+      appendLog((result && result.message) || '游戏操作完成', result && result.ok ? 'ok' : 'bad');
+    } catch (err) {
+      appendLog(`游戏操作失败：${err}`, 'bad');
+    } finally {
+      btn.disabled = false;
+      await loadGameEnvironment();
+    }
+  });
+  gameCard.appendChild(gameAction);
+  grid.appendChild(gameCard);
 }
 
 async function loadGameEnvironment() {
