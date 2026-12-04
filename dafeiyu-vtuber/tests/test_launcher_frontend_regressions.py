@@ -6,6 +6,7 @@ focus and rendered options. It deliberately does not claim CSS/layout/browser co
 """
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -149,8 +150,9 @@ function resetGuideObservations(h) {
 function assertGuideStep(h, key) {
   assert.deepEqual(h.doc.querySelectorAll('.stepper-item.is-active').map(x => x.dataset.guideStep), [key]);
   assert.deepEqual(h.doc.querySelectorAll('.guide-panel.is-active').map(x => x.dataset.guidePanel), [key]);
-  assert.equal(h.$('envLowerMain').hidden, key !== 'env');
-  assert.equal(h.doc.querySelector('.env-lower').classList.contains('is-log-only'), key !== 'env');
+  assert.equal(h.$('envLowerMain').hidden, false, 'low-frequency config must stay reachable on every step');
+  assert.ok(h.$('envLowerMain').querySelector('#pathList'), 'external program paths are never removed');
+  assert.ok(h.$('envLowerMain').querySelector('#envNetwork'), 'network settings are never removed');
 }
 function assertGuideDoesNotScroll(h) {
   assert.equal(h.doc.scrollCalls.length, 0, 'ordinary guide transitions must not request scrolling');
@@ -1377,6 +1379,322 @@ tests.game_metadata_refresh_does_not_leave_configuration_load_busy = async h => 
   meta.resolve(gameData()); await syncing; load.resolve(gameData()); await reading;
   assert.equal(h.run('gamesLoading'),false,'metadata reads cannot strand the full-load busy flag');
 };
+/* ---------- 工作台改排：页签 / 输入保留 / 状态诚实 ---------- */
+
+const workTab = (h, key) => h.doc.querySelector(`.work-tab[data-work="${key}"]`);
+const workPanel = (h, key) => h.$({creation: 'workCreation', activity: 'workActivity', test: 'workTest', music: 'workMusic'}[key]);
+const WORK_KEYS = ['creation', 'activity', 'test', 'music'];
+
+tests.console_tabs_switch_one_panel_and_keep_aria = async h => {
+  h.bind();
+  for (const key of WORK_KEYS) {
+    await workTab(h, key).emit('click');
+    assert.equal(h.run('consoleWork'), key);
+    for (const other of WORK_KEYS) {
+      assert.equal(workPanel(h, other).hidden, other !== key, `${other} panel visibility after ${key}`);
+      assert.equal(workTab(h, other).getAttribute('aria-selected'), other === key ? 'true' : 'false');
+      assert.equal(workTab(h, other).tabIndex, other === key ? 0 : -1);
+    }
+  }
+};
+
+tests.console_tabs_keyboard_arrow_wrap_home_end = async h => {
+  h.bind();
+  await workTab(h, 'creation').emit('keydown', {key: 'ArrowRight'});
+  assert.equal(h.run('consoleWork'), 'activity');
+  assert.equal(h.doc.activeElement, workTab(h, 'activity'), 'arrow keys move focus with the selection');
+  await workTab(h, 'activity').emit('keydown', {key: 'End'});
+  assert.equal(h.run('consoleWork'), 'music');
+  await workTab(h, 'music').emit('keydown', {key: 'ArrowRight'});
+  assert.equal(h.run('consoleWork'), 'creation', 'ArrowRight wraps to the first tab');
+  await workTab(h, 'creation').emit('keydown', {key: 'ArrowLeft'});
+  assert.equal(h.run('consoleWork'), 'music', 'ArrowLeft wraps to the last tab');
+  await workTab(h, 'music').emit('keydown', {key: 'Home'});
+  assert.equal(h.run('consoleWork'), 'creation');
+  assert.equal(h.doc.activeElement, workTab(h, 'creation'));
+};
+
+tests.console_tab_switch_preserves_unsubmitted_inputs = async h => {
+  h.bind();
+  h.$('testText').value = '还没发出去的弹幕';
+  h.$('mediaPrompt').value = '深海鲸鱼';
+  h.$('musicQuery').value = '晴天';
+  for (const key of ['activity', 'music', 'test', 'creation', 'test']) await workTab(h, key).emit('click');
+  assert.equal(h.$('testText').value, '还没发出去的弹幕');
+  assert.equal(h.$('mediaPrompt').value, '深海鲸鱼');
+  assert.equal(h.$('musicQuery').value, '晴天');
+};
+
+tests.console_late_media_result_lands_in_hidden_tab = async h => {
+  h.bind();
+  const pending = deferred();
+  h.api.media_list = () => pending.promise;
+  const loading = h.run('loadMediaHistory()');
+  await workTab(h, 'activity').emit('click');
+  pending.resolve({ok: true, items: [{kind: 'image', url: 'mock://a.png', mtime: 1700000000}]});
+  await loading;
+  assert.equal(h.$('mediaHistory').querySelectorAll('.media-thumb-card').length, 1,
+    'a late result must still render into its (hidden) panel');
+  assert.equal(h.$('mediaCount').textContent, '1 个');
+};
+
+tests.console_status_failure_hides_actions_instead_of_enabling_them = async h => {
+  h.bind();
+  h.api.get_status = async () => ({ok: false, message: 'host down'});
+  await h.run('pollStatus()');
+  assert.equal(h.$('consoleLive').hidden, true);
+  assert.equal(h.$('consoleEmpty').hidden, false);
+  assert.equal(h.$('btnStopHost').closest('#consoleLive').hidden, true,
+    'stop is unreachable while the program state is unknown');
+};
+
+tests.console_status_success_marks_program_running = async h => {
+  h.bind();
+  h.api.get_avatar_packs = async () => ({ok: false});
+  h.api.music_state = async () => ({ok: false});
+  h.api.media_list = async () => ({ok: false});
+  h.api.get_status = async () => ({ok: true, stream: {}, link: {}, blockers: ['obs']});
+  await h.run('pollStatus()');
+  assert.equal(h.$('consoleLive').hidden, false);
+  assert.equal(h.$('runtimeProgram').dataset.tone, 'ok');
+  assert.match(h.$('runtimeProgram').textContent, /运行中/);
+  assert.equal(h.$('btnLive').disabled, true);
+  assert.equal(h.$('btnLive').textContent, '链路未就绪');
+};
+
+tests.env_health_starts_unknown_and_follows_real_check = async h => {
+  assert.equal(h.$('healthEnv').textContent, '未检查');
+  assert.equal(h.$('healthEnv').dataset.tone, 'idle');
+  h.bind();
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true}}})");
+  assert.equal(h.$('healthEnv').textContent, '已就绪');
+  assert.equal(h.$('healthEnv').dataset.tone, 'ok');
+  assert.equal(h.$('healthKey').dataset.tone, 'warn', 'an untouched key is not success');
+  assert.match(h.$('envNextText').textContent, /第 2 步/);
+  assert.equal(h.$('envNextKicker').textContent, '下一步');
+  assert.equal(h.$('btnNextStep').dataset.guideTarget, 'key');
+  assert.equal(h.$('btnNextStep').hidden, false);
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true},config:{hasDeepseek:true,hasRoom:true},obs:{ok:true,text:'fixture'},obsScene:{ok:true},host:{ok:true}}})");
+  assert.equal(h.$('healthHost').dataset.tone, 'ok');
+  assert.equal(h.$('healthObs').textContent, '场景就绪');
+  assert.equal(h.$('btnNextStep').hidden, true, 'no next-step jump while the program already runs');
+};
+
+tests.env_next_step_jump_activates_reported_step = async h => {
+  h.bind();
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true}}})");
+  assert.equal(h.run('guideActive'), 'key');
+  h.run("activateGuideStep('host', true)");
+  await h.$('btnNextStep').emit('click');
+  assert.equal(h.run('guideActive'), 'key');
+  assert.deepEqual(h.doc.querySelectorAll('.stepper-item.is-active').map(x => x.dataset.guideStep), ['key']);
+};
+
+tests.env_check_failure_is_visible_and_never_success = async h => {
+  h.bind();
+  h.run("renderCheck({error:'bridge down'})");
+  assert.equal(h.$('envNext').dataset.tone, 'bad');
+  assert.match(h.$('envNextText').textContent, /bridge down/);
+  assert.match(h.$('healthFoot').textContent, /bridge down/);
+  assert.equal(h.$('healthEnv').textContent, '未知');
+  assert.equal(h.$('healthEnv').dataset.tone, 'idle');
+  assert.equal(h.$('btnNextStep').hidden, true);
+  assert.ok(h.logs.some(x => x.tone === 'bad'));
+};
+
+tests.env_network_jump_expands_collapsed_section = async h => {
+  h.bind();
+  h.run("activateGuideStep('host', false)");
+  h.$('envNetworkDetails').open = false;
+  await h.$('btnNetworkJump').emit('click');
+  assert.equal(h.$('envNetworkDetails').open, true, 'jump must expand the collapsed network block');
+  assert.equal(h.$('envLowerMain').hidden, false);
+};
+
+tests.console_poll_syncs_sidebar_program_status = async h => {
+  h.bind();
+  h.api.get_avatar_packs = async () => ({ok: false});
+  h.api.music_state = async () => ({ok: false});
+  h.api.media_list = async () => ({ok: false});
+  h.api.get_status = async () => ({ok: true, stream: {}, link: {}, blockers: ['obs']});
+  await h.run('pollStatus()');
+  assert.equal(h.$('statusText').textContent, '主播程序运行中');
+  assert.equal(h.$('status').dataset.tone, 'ok', 'sidebar and console chip must agree when the host answers');
+
+  // 裸 ok:false 没有原因：既不能写成「未启动」，也不能留下成功态
+  h.api.get_status = async () => ({ok: false});
+  await h.run('pollStatus()');
+  assert.equal(h.$('statusText').textContent, '程序状态未知');
+  assert.equal(h.$('status').dataset.tone, 'idle');
+  assert.equal(h.$('consoleLive').hidden, true);
+  assert.equal(h.$('consoleEmpty').hidden, false);
+  assert.equal(h.$('consoleEmptyTitle').textContent, '程序状态未知');
+  assert.doesNotMatch(h.$('consoleEmptyTitle').textContent + h.$('consoleEmptyNote').textContent, /未启动/);
+
+  h.api.get_status = async () => { throw new Error('bridge down'); };
+  await h.run('pollStatus()');
+  assert.equal(h.$('statusText').textContent, '程序状态未知');
+  assert.notEqual(h.$('status').dataset.tone, 'ok', 'a failed bridge read never stays a success');
+};
+
+tests.check_running_then_poll_failure_keeps_one_verdict = async h => {
+  h.bind();
+  h.api.get_status = async () => ({ok: false});
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: true}};
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  assert.equal(h.$('healthHost').dataset.tone, 'ok');
+  await h.run('pollStatus()');
+  // 顺序 A：检查已确认在跑，随后的裸 ok:false 不能把它改写成未启动
+  assert.match(h.$('statusText').textContent, /运行中/);
+  assert.match(h.$('statusText').textContent, /暂不可取/);
+  assert.notEqual(h.$('status').dataset.tone, 'ok');
+  assert.doesNotMatch(h.$('statusText').textContent, /未启动/);
+  assert.equal(h.$('healthHost').textContent, '运行中');
+  assert.equal(h.$('healthHost').dataset.tone, 'ok');
+  assert.equal(h.$('consoleEmptyTitle').textContent, '程序状态暂不可取');
+  assert.equal(h.$('consoleLive').hidden, true);
+  assert.doesNotMatch(h.$('statusText').textContent, /直播中|开播成功/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /未启动|已推流|开播成功/);
+};
+
+tests.poll_failure_then_check_agrees_on_running = async h => {
+  h.bind();
+  h.api.get_status = async () => ({ok: false});
+  await h.run('pollStatus()');
+  // 顺序 B：先读到失败，只表达未知
+  assert.equal(h.$('statusText').textContent, '程序状态未知');
+  assert.equal(h.$('consoleEmptyTitle').textContent, '程序状态未知');
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: true}};
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  assert.equal(h.$('statusText').textContent, '主播程序运行中');
+  assert.equal(h.$('status').dataset.tone, 'ok');
+  assert.equal(h.$('healthHost').textContent, '运行中');
+  assert.equal(h.$('healthHost').dataset.tone, 'ok');
+  assert.match(h.$('envNextText').textContent, /已运行/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /未启动/);
+};
+
+tests.poll_failure_after_stopped_check_never_claims_more = async h => {
+  h.bind();
+  h.api.get_status = async () => ({ok: false});
+  const stopped = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: false}};
+  h.run(`renderCheck({items: ${JSON.stringify(stopped)}})`);
+  assert.equal(h.$('statusText').textContent, '未启动');
+  await h.run('pollStatus()');
+  // 检查已确认没在跑：轮询失败既不改成未知/运行中，也不留下成功态
+  assert.equal(h.$('statusText').textContent, '未启动');
+  assert.equal(h.$('status').dataset.tone, 'idle');
+  assert.equal(h.$('healthHost').textContent, '未启动');
+  assert.equal(h.$('consoleEmptyTitle').textContent, '主播程序未启动');
+  assert.equal(h.$('consoleLive').hidden, true);
+};
+
+tests.poll_success_overrides_stale_check_miss = async h => {
+  h.bind();
+  h.api.get_status = async () => ({ok: true, stream: {}, link: {}, blockers: ['obs']});
+  h.api.get_avatar_packs = async () => ({ok: false});
+  h.api.music_state = async () => ({ok: false});
+  h.api.media_list = async () => ({ok: false});
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: false}};
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  assert.equal(h.$('healthHost').textContent, '未启动');
+  await h.run('pollStatus()');
+  // 环境检查的 0.8s 探测可能漏掉刚就绪的进程；状态接口有应答就是更强的证据
+  assert.equal(h.$('statusText').textContent, '主播程序运行中');
+  assert.equal(h.$('healthHost').textContent, '运行中');
+  assert.equal(h.$('healthHost').dataset.tone, 'ok');
+  assert.match(h.$('envNextText').textContent, /已运行/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /未启动/);
+  assert.equal(h.$('btnPrimary').textContent, '打开控制台');
+  assert.equal(h.run('state.primary'), 'running');
+  assert.equal(h.$('consoleLive').hidden, false);
+};
+
+tests.env_preview_with_room_points_to_stop_then_start = async h => {
+  h.bind();
+  h.run("state.hostMode = 'preview';");
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: true}};
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  const text = h.$('envNextText').textContent;
+  assert.match(text, /本地预览运行中/);
+  assert.match(text, /停止主播程序/);
+  assert.match(text, /启动直播/);
+  assert.doesNotMatch(text, /重启/, 'restart_host keeps the current preview mode, so it cannot switch to live');
+  assert.doesNotMatch(text, /已连接|已推流|开播成功/);
+  const step = h.doc.querySelector('[data-guide-status="host"]');
+  assert.match(step.textContent, /停止主播程序/);
+  assert.doesNotMatch(step.textContent, /重启/);
+  assert.ok(h.$('btnStopHost'), 'the guidance names a control that exists in the console');
+};
+
+tests.start_host_null_mode_stays_unknown = async h => {
+  h.bind();
+  let requested = '';
+  h.api.start_host = async (mode) => {
+    requested = mode;
+    return {ok: true, mode: null, message: '主播程序已经在运行了'};
+  };
+  h.run("state.envReady = true; state.hasDeepseek = true; state.hasRoom = true; state.hostMode = 'preview';");
+  await h.run('startHostFromEnv()');
+  assert.equal(requested, 'live', 'a filled room still asks for live mode');
+  assert.equal(h.run('state.hostMode'), null, 'a missing mode must stay unknown, not be guessed from the room');
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: true}, obs: {ok: true, text: 'fixture'},
+    obsScene: {ok: true}, host: {ok: true}};
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  assert.match(h.$('envNextText').textContent, /模式未知/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /正式模式启动|本地预览运行中/);
+};
+
+tests.env_next_preview_mode_matches_real_start_mode = async h => {
+  h.bind();
+  const ready = {python: {ok: true}, packages: {ok: true},
+    config: {hasDeepseek: true, hasRoom: false}, obs: {ok: true, text: 'fixture'}, obsScene: {ok: true}, host: {ok: true}};
+  h.run("state.hostMode = 'preview';");
+  h.run(`renderCheck({items: ${JSON.stringify(ready)}})`);
+  assert.match(h.$('envNextText').textContent, /本地预览运行中/);
+  assert.match(h.$('envNextText').textContent, /未连接直播间/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /已推流|开播成功/);
+  assert.equal(h.$('envNextKicker').textContent, '当前状态');
+
+  h.run("state.hostMode = 'live';");
+  h.run(`renderCheck({items: ${JSON.stringify({...ready, config: {hasDeepseek: true, hasRoom: true}})}})`);
+  assert.match(h.$('envNextText').textContent, /正式模式/);
+  assert.doesNotMatch(h.$('envNextText').textContent, /已推流|开播成功/);
+
+  h.run("state.hostMode = null;");
+  h.run(`renderCheck({items: ${JSON.stringify({...ready, config: {hasDeepseek: true, hasRoom: true}})}})`);
+  assert.match(h.$('envNextText').textContent, /模式未知/);
+};
+
+tests.env_recheck_hides_stale_next_jump_until_result = async h => {
+  h.bind();
+  h.run('renderEnvNext({envReady:true, hasDeepseek:false, hasRoom:false, obsOk:false, obsReady:false, hostAlive:false})');
+  assert.equal(h.$('btnNextStep').hidden, false);
+  assert.equal(h.$('btnNextStep').dataset.guideTarget, 'key');
+  h.run('renderEnvChecking()');
+  assert.equal(h.$('btnNextStep').hidden, true, 'a stale target must not stay clickable while rechecking');
+  assert.equal(h.$('btnNextStep').disabled, true);
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true}}})");
+  assert.equal(h.$('btnNextStep').disabled, false);
+  assert.equal(h.$('btnNextStep').hidden, false);
+  assert.equal(h.$('btnNextStep').dataset.guideTarget, 'key');
+  h.run('renderEnvChecking()');
+  h.run("renderCheck({error:'denied'})");
+  assert.equal(h.$('btnNextStep').hidden, true, 'a failed recheck leaves the jump hidden');
+  assert.equal(h.$('btnNextStep').disabled, true);
+};
+
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -1500,8 +1818,60 @@ for _name in (
     'game_saved_same_kind_active_change_requires_successful_restart',
     'game_restart_completion_does_not_clear_newer_saved_configuration',
     'game_successful_start_clears_pending_saved_configuration',
+    'console_tabs_switch_one_panel_and_keep_aria',
+    'console_tabs_keyboard_arrow_wrap_home_end',
+    'console_tab_switch_preserves_unsubmitted_inputs',
+    'console_late_media_result_lands_in_hidden_tab',
+    'console_status_failure_hides_actions_instead_of_enabling_them',
+    'console_status_success_marks_program_running',
+    'env_health_starts_unknown_and_follows_real_check',
+    'env_next_step_jump_activates_reported_step',
+    'env_check_failure_is_visible_and_never_success',
+    'env_network_jump_expands_collapsed_section',
+    'console_poll_syncs_sidebar_program_status',
+    'check_running_then_poll_failure_keeps_one_verdict',
+    'poll_failure_then_check_agrees_on_running',
+    'poll_failure_after_stopped_check_never_claims_more',
+    'poll_success_overrides_stale_check_miss',
+    'env_preview_with_room_points_to_stop_then_start',
+    'start_host_null_mode_stays_unknown',
+    'env_next_preview_mode_matches_real_start_mode',
+    'env_recheck_hides_stale_next_jump_until_result',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
+
+
+class LauncherStructureTests(unittest.TestCase):
+    """Static guarantees the reflow must keep: unique ids, visible errors, themed surfaces."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (ROOT / 'launcher_ui' / 'index.html').read_text(encoding='utf-8')
+        cls.css = (ROOT / 'launcher_ui' / 'app.css').read_text(encoding='utf-8')
+        cls.js = (ROOT / 'launcher_ui' / 'app.js').read_text(encoding='utf-8')
+
+    def test_ids_are_unique_across_the_whole_page(self):
+        ids = re.findall(r'\bid="([^"]+)"', self.html)
+        self.assertEqual(len(ids), len(set(ids)), 'a duplicate id would make $_1 pick the wrong node')
+
+    def test_field_errors_are_not_buried_in_collapsible_details(self):
+        for error_id in ('errLlmBaseUrl', 'errDeepseekKey', 'errLlmModel', 'errDouyinRoom'):
+            before = self.html[:self.html.index(f'id="{error_id}"')]
+            depth = before.count('<details') - before.count('</details>')
+            self.assertEqual(depth, 0, f'{error_id} must stay visible outside <details>')
+
+    def test_settings_action_bar_no_longer_hardcodes_a_light_gradient(self):
+        self.assertNotIn('rgba(244, 245, 247', self.css)
+        block = self.css[self.css.index('#panel-settings > .settings-actions'):]
+        self.assertIn('var(--bg)', block[:400])
+
+    def test_python_bridge_entry_points_are_still_exported(self):
+        for hook in ('window.setProgress', 'window.setSetupStep', 'window.appendLog', 'window.applyCheck'):
+            self.assertIn(hook, self.js)
+
+    def test_console_task_panels_hold_single_control_copies(self):
+        for control in ('testText', 'mediaPrompt', 'musicQuery', 'chatLog', 'mediaHistory'):
+            self.assertEqual(self.html.count(f'id="{control}"'), 1, f'{control} must exist exactly once')
 
 
 if __name__ == '__main__':

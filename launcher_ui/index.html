@@ -73,10 +73,26 @@
     <main class="main">
 
       <section class="panel is-active" id="panel-env">
-        <header class="page-head">
-          <h1>环境</h1>
-          <p>依赖、密钥、直播软件和开播准备</p>
+        <header class="page-head env-head">
+          <div class="page-head-copy">
+            <h1>环境</h1>
+            <p>依赖、密钥、直播软件和开播准备</p>
+          </div>
+          <div class="page-head-actions">
+            <button class="link-btn" id="btnGuideSkip" type="button">跳过引导</button>
+            <button class="btn btn-ghost" id="btnNetworkJump" type="button">网络与端口 <span class="jump-arrow" aria-hidden="true">↓</span></button>
+            <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
+          </div>
         </header>
+
+        <!-- 真实当前阻断 / 下一步：数据由 renderGuide 从已有检查结果写入 -->
+        <div class="env-next" id="envNext" data-tone="idle" role="status" aria-live="polite">
+          <div class="env-next-copy">
+            <span class="env-next-kicker" id="envNextKicker">正在检查</span>
+            <p id="envNextText">正在读取环境检查结果…</p>
+          </div>
+          <button class="btn btn-ghost env-next-jump" id="btnNextStep" type="button" hidden>前往这一步</button>
+        </div>
 
         <div class="progress-wrap" id="progressWrap" hidden>
           <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
@@ -86,15 +102,9 @@
         <section class="env-guide" id="envGuide" aria-labelledby="envGuideTitle">
           <div class="env-guide-head">
             <div class="env-guide-copy">
-              <span class="env-guide-kicker">新手引导</span>
-              <h2 id="envGuideTitle">第一次用？照着这 5 步走</h2>
-              <p>不用懂原理，从上到下点按钮；每一步的状态会自动更新。</p>
-            </div>
-            <div class="env-guide-tools">
-              <button class="link-btn" id="btnGuideBack" type="button">上一步</button>
-              <button class="link-btn" id="btnGuideSkip" type="button">跳过引导</button>
-              <button class="btn btn-ghost" id="btnNetworkJump" type="button">网络与端口 <span class="jump-arrow" aria-hidden="true">↓</span></button>
-              <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
+              <span class="env-guide-kicker">准备进度</span>
+              <h2 id="envGuideTitle">照着这 5 步把环境配好</h2>
+              <p>一次只处理当前这一步，其余配置在下面按需展开，不会删掉。</p>
             </div>
           </div>
 
@@ -130,6 +140,11 @@
             </li>
           </ol>
 
+          <div class="env-guide-tools">
+            <button class="link-btn" id="btnGuideBack" type="button">上一步</button>
+          </div>
+
+          <div class="env-guide-body">
           <div class="guide-panels">
             <section class="guide-panel is-active" data-guide-panel="env" aria-labelledby="guideEnvTitle">
               <div class="guide-panel-main">
@@ -141,12 +156,15 @@
                     <span>Python 环境目录</span>
                     <code id="venvPath">读取中…</code>
                   </div>
+                </div>
+                <details class="guide-inline-help">
+                  <summary>更换环境目录</summary>
+                  <p>环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
                   <div class="guide-path-actions">
                     <button class="ghost-btn" id="btnChooseVenv" type="button">更改目录</button>
                     <button class="ghost-btn" id="btnResetVenv" type="button" disabled>默认位置</button>
                   </div>
-                </div>
-                <p class="guide-path-hint">环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
+                </details>
                 <p class="guide-detail" data-guide-status="env">正在检查…</p>
               </div>
               <div class="guide-panel-actions">
@@ -234,62 +252,100 @@
             </section>
           </div>
 
+          <aside class="env-health" aria-labelledby="envHealthTitle">
+            <h2 class="block-title" id="envHealthTitle">准备情况</h2>
+            <ul class="health-list">
+              <li>
+                <span class="health-name">运行环境<i>Python 与依赖</i></span>
+                <span class="health-badge" id="healthEnv" data-tone="idle">未检查</span>
+              </li>
+              <li>
+                <span class="health-name">模型接口<i>API Key 与地址</i></span>
+                <span class="health-badge" id="healthKey" data-tone="idle">未检查</span>
+              </li>
+              <li>
+                <span class="health-name">直播间号<i>抖音 / B站</i></span>
+                <span class="health-badge" id="healthRoom" data-tone="idle">未检查</span>
+              </li>
+              <li>
+                <span class="health-name">OBS / 直播伴侣<i>路径与场景</i></span>
+                <span class="health-badge" id="healthObs" data-tone="idle">未检查</span>
+              </li>
+              <li>
+                <span class="health-name">主播程序<i>运行状态</i></span>
+                <span class="health-badge" id="healthHost" data-tone="idle">未检查</span>
+              </li>
+            </ul>
+            <p class="health-foot" id="healthFoot">只汇总已有检查结果，不会把路径检测当成 OBS 已连接或已推流。</p>
+          </aside>
+          </div>
+
           <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；游戏插件在「插件市场」按需安装。</p>
         </section>
 
         <div class="env-lower">
           <div class="env-lower-main" id="envLowerMain">
-            <h2 class="block-title">外部程序</h2>
-            <div class="paths" id="pathList">
-              <div class="path" data-kind="obs">
-                <span class="card-dot"></span>
-                <div class="path-body">
-                  <span class="path-name">OBS Studio</span>
-                  <span class="path-value" data-role="path">检测中…</span>
+            <details class="env-more" id="envPathsDetails" open>
+              <summary>
+                <span class="env-more-title">外部程序路径</span>
+                <span class="env-more-hint">OBS 与直播伴侣的位置</span>
+              </summary>
+              <div class="paths" id="pathList">
+                <div class="path" data-kind="obs">
+                  <span class="card-dot"></span>
+                  <div class="path-body">
+                    <span class="path-name">OBS Studio</span>
+                    <span class="path-value" data-role="path">检测中…</span>
+                  </div>
+                  <button class="ghost-btn" type="button" data-kind="obs">选择</button>
                 </div>
-                <button class="ghost-btn" type="button" data-kind="obs">选择</button>
-              </div>
-              <div class="path" data-kind="companion">
-                <span class="card-dot"></span>
-                <div class="path-body">
-                  <span class="path-name">抖音直播伴侣</span>
-                  <span class="path-value" data-role="path">检测中…</span>
+                <div class="path" data-kind="companion">
+                  <span class="card-dot"></span>
+                  <div class="path-body">
+                    <span class="path-name">抖音直播伴侣</span>
+                    <span class="path-value" data-role="path">检测中…</span>
+                  </div>
+                  <button class="ghost-btn" type="button" data-kind="companion">选择</button>
                 </div>
-                <button class="ghost-btn" type="button" data-kind="companion">选择</button>
               </div>
-            </div>
+            </details>
 
-            <h2 class="block-title" id="envNetworkTitle">安装与网络</h2>
-            <div class="set-group" id="envNetwork" tabindex="-1">
-              <div class="set-head">
-                <h3>网络与端口</h3>
-                <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
+            <details class="env-more" id="envNetworkDetails">
+              <summary>
+                <span class="env-more-title" id="envNetworkTitle">安装与网络</span>
+                <span class="env-more-hint">代理与端口</span>
+              </summary>
+              <div class="set-group" id="envNetwork" tabindex="-1">
+                <div class="set-head">
+                  <h3>网络与端口</h3>
+                  <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
+                </div>
+                <div class="set-fields">
+                  <label class="set-field"><span>代理模式</span>
+                    <select id="netMode">
+                      <option value="system">跟随系统代理</option>
+                      <option value="proxy">手动代理</option>
+                      <option value="direct">直连</option>
+                    </select>
+                  </label>
+                  <label class="set-field"><span>代理地址</span>
+                    <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
+                  </label>
+                  <label class="set-field"><span>代理端口</span>
+                    <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
+                  </label>
+                  <label class="set-field"><span>服务端口</span>
+                    <input id="serverPort" type="number" min="1024" max="65535" value="8765">
+                  </label>
+                </div>
+                <div class="set-actions">
+                  <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
+                  <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
+                  <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
+                </div>
+                <p class="set-note" id="netHint"></p>
               </div>
-              <div class="set-fields">
-                <label class="set-field"><span>代理模式</span>
-                  <select id="netMode">
-                    <option value="system">跟随系统代理</option>
-                    <option value="proxy">手动代理</option>
-                    <option value="direct">直连</option>
-                  </select>
-                </label>
-                <label class="set-field"><span>代理地址</span>
-                  <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
-                </label>
-                <label class="set-field"><span>代理端口</span>
-                  <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
-                </label>
-                <label class="set-field"><span>服务端口</span>
-                  <input id="serverPort" type="number" min="1024" max="65535" value="8765">
-                </label>
-              </div>
-              <div class="set-actions">
-                <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
-                <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
-                <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
-              </div>
-              <p class="set-note" id="netHint"></p>
-            </div>
+            </details>
           </div>
 
           <aside class="env-side">
@@ -303,23 +359,32 @@
       <section class="panel" id="panel-console">
         <header class="page-head">
           <h1>控制台</h1>
-          <p>OBS、平台、形象和开播状态</p>
+          <p>先看程序与开播状态，再按任务处理；生成、测试和音乐收在页签里。</p>
         </header>
 
         <div class="empty" id="consoleEmpty">
-          <p class="empty-title">主播程序未启动</p>
-          <p class="empty-note">启动后这里会显示 OBS、平台、形象和开播状态；首次使用先在环境页完成 5 步配置。</p>
-          <button class="btn btn-primary" id="btnBack" type="button">去环境页启动</button>
+          <p class="empty-title" id="consoleEmptyTitle">还没有读取主播程序状态</p>
+          <p class="empty-note" id="consoleEmptyNote">切到这里会先读取一次程序状态；读不到时不会当成已停止。首次使用先在环境页完成 5 步配置。</p>
+          <button class="btn btn-primary" id="btnBack" type="button">去环境页检查</button>
         </div>
 
         <div class="console-live" id="consoleLive" hidden>
-          <div class="live-card">
+          <section class="live-card runtime" aria-labelledby="liveState">
             <div class="live-copy">
+              <div class="runtime-tags">
+                <span class="runtime-chip" id="runtimeProgram" data-tone="ok">主播程序运行中</span>
+                <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              </div>
               <p class="live-state" id="liveState">未开播</p>
               <p class="live-time" id="liveTime"></p>
+              <p class="live-hint" id="liveHint" hidden></p>
             </div>
-            <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-          </div>
+            <div class="runtime-actions">
+              <button class="btn btn-primary" id="btnLive" type="button">开播</button>
+              <button class="btn btn-ghost" id="btnStopHost" type="button">停止主播程序</button>
+              <button class="btn btn-ghost" id="btnRestartHost" type="button">重启主播程序</button>
+            </div>
+          </section>
 
           <div class="cards four">
             <div class="card" data-link="obs"><span class="card-dot"></span><span class="card-name">OBS</span><b class="card-value" id="mObs">—</b></div>
@@ -328,20 +393,23 @@
             <div class="card" data-link="game"><span class="card-dot"></span><span class="card-name">游戏</span><b class="card-value" id="mGame">—</b></div>
           </div>
 
-          <p class="live-hint" id="liveHint" hidden></p>
+          <div class="console-work">
+            <div class="work-tabs" role="tablist" aria-label="控制台任务">
+              <button class="work-tab is-active" id="tabCreation" type="button" role="tab"
+                      aria-selected="true" aria-controls="workCreation" tabindex="0" data-work="creation">形象生成</button>
+              <button class="work-tab" id="tabActivity" type="button" role="tab"
+                      aria-selected="false" aria-controls="workActivity" tabindex="-1" data-work="activity">观众动态</button>
+              <button class="work-tab" id="tabTest" type="button" role="tab"
+                      aria-selected="false" aria-controls="workTest" tabindex="-1" data-work="test">测试互动</button>
+              <button class="work-tab" id="tabMusic" type="button" role="tab"
+                      aria-selected="false" aria-controls="workMusic" tabindex="-1" data-work="music">音乐</button>
+            </div>
 
-          <div class="actions">
-            <button class="btn btn-primary" id="btnLive" type="button">开播</button>
-            <button class="btn btn-ghost" id="btnRestartHost" type="button">重启主播程序</button>
-            <button class="btn btn-ghost" id="btnStopHost" type="button">停止主播程序</button>
-          </div>
-
-          <div class="console-grid">
-            <div class="console-col">
+            <section class="work-panel is-active" id="workCreation" role="tabpanel" aria-labelledby="tabCreation" tabindex="0">
               <section class="console-block">
                 <h2 class="block-title">形象</h2>
                 <div class="avatar-row">
-                  <select id="avatarPack" class="avatar-select"></select>
+                  <select id="avatarPack" class="avatar-select" aria-label="形象包"></select>
                   <button class="ghost-btn" id="btnReloadAvatars" type="button">刷新</button>
                   <div class="avatar-actions" id="avatarActions"></div>
                 </div>
@@ -351,20 +419,23 @@
               <section class="console-block">
                 <h2 class="block-title">AI 生成</h2>
                 <div class="media-gen">
-                  <input id="mediaPrompt" type="text" placeholder="想让她画什么？比如「深海里的鲸鱼娘，柔光，电影感」" autocomplete="off">
+                  <input id="mediaPrompt" type="text" placeholder="想让她画什么？比如「深海里的鲸鱼娘，柔光，电影感」" autocomplete="off" aria-label="生成提示词">
                   <div class="media-gen-actions">
                     <button class="btn btn-ghost" id="btnGenImage" type="button">画一张图</button>
                     <button class="btn btn-ghost" id="btnGenVideo" type="button">出视频</button>
                     <button class="btn btn-ghost" id="btnHideMedia" type="button">收起</button>
                   </div>
                 </div>
-                <div class="media-place">
-                  <span class="media-place-label">贴在画面</span>
-                  <label>左<input id="mpX" type="number" value="70" min="0" max="100" step="1">%</label>
-                  <label>上<input id="mpY" type="number" value="14" min="0" max="100" step="1">%</label>
-                  <label>宽<input id="mpW" type="number" value="26" min="5" max="100" step="1">%</label>
-                  <label>高<input id="mpH" type="number" value="30" min="5" max="100" step="1">%</label>
-                </div>
+                <details class="guide-inline-help">
+                  <summary>贴图位置与尺寸</summary>
+                  <div class="media-place">
+                    <span class="media-place-label">贴在画面</span>
+                    <label>左<input id="mpX" type="number" value="70" min="0" max="100" step="1">%</label>
+                    <label>上<input id="mpY" type="number" value="14" min="0" max="100" step="1">%</label>
+                    <label>宽<input id="mpW" type="number" value="26" min="5" max="100" step="1">%</label>
+                    <label>高<input id="mpH" type="number" value="30" min="5" max="100" step="1">%</label>
+                  </div>
+                </details>
                 <p class="test-tip">生成后贴在 OBS 画面对应位置，25 秒后自动收起。视频要等一两分钟。</p>
               </section>
 
@@ -374,12 +445,58 @@
                   <p class="test-tip">还没有生成过素材。</p>
                 </div>
               </section>
+            </section>
 
+            <section class="work-panel" id="workActivity" role="tabpanel" aria-labelledby="tabActivity" tabindex="0" hidden>
+              <div class="work-split">
+                <section class="console-block">
+                  <h2 class="block-title">观众建议</h2>
+                  <div class="paths" id="guidanceList">
+                    <div class="path">
+                      <span class="card-dot"></span>
+                      <div class="path-body">
+                        <span class="path-value">暂时还没有观众建议</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="test-tip">她回弹幕时听出的打法建议会摆在这里，打牌的 AI 每次决策前会看一眼，自己决定听不听。</p>
+                </section>
+
+                <div class="work-split-col">
+                  <section class="console-block">
+                    <h2 class="block-title">最近动态</h2>
+                    <ol class="feed" id="activityFeed" aria-live="polite"></ol>
+                  </section>
+
+                  <section class="console-block">
+                    <h2 class="block-title">记录</h2>
+                    <div class="paths">
+                      <div class="path">
+                        <span class="card-dot"></span>
+                        <div class="path-body">
+                          <span class="path-name">上一篇日记</span>
+                          <span class="path-value" id="mDiary">—</span>
+                        </div>
+                      </div>
+                      <div class="path">
+                        <span class="card-dot"></span>
+                        <div class="path-body">
+                          <span class="path-name">动态</span>
+                          <span class="path-value" id="mDynamic">—</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </section>
+
+            <section class="work-panel" id="workTest" role="tabpanel" aria-labelledby="tabTest" tabindex="0" hidden>
               <section class="console-block">
                 <h2 class="block-title">测试互动</h2>
                 <div class="test-chat">
-                  <input id="testName" type="text" placeholder="观众昵称" value="测试观众" autocomplete="off">
-                  <input id="testText" type="text" placeholder="写一条弹幕，看她会不会回" autocomplete="off">
+                  <input id="testName" type="text" placeholder="观众昵称" value="测试观众" autocomplete="off" aria-label="测试昵称">
+                  <input id="testText" type="text" placeholder="写一条弹幕，看她会不会回" autocomplete="off" aria-label="测试弹幕内容">
                 </div>
                 <div class="media-gen-actions">
                   <button class="btn btn-ghost" id="btnTestChat" type="button">发弹幕</button>
@@ -390,67 +507,36 @@
                 <ol class="chat-log" id="chatLog" aria-live="polite"></ol>
                 <p class="test-tip">和真实弹幕走完全一样的链路。注意：OBS 里的形象页未连接时，她只会处理到「准备说话」这一步，不会真的出声。</p>
               </section>
-            </div>
+            </section>
 
-            <div class="console-col">
-              <section class="console-block">
-                <h2 class="block-title">观众建议板</h2>
-                <div class="paths" id="guidanceList">
-                  <div class="path">
-                    <span class="card-dot"></span>
-                    <div class="path-body">
-                      <span class="path-value">暂时还没有观众建议</span>
+            <section class="work-panel" id="workMusic" role="tabpanel" aria-labelledby="tabMusic" tabindex="0" hidden>
+              <div class="work-split">
+                <section class="console-block">
+                  <h2 class="block-title">点歌台<span class="block-sub" id="musicBadge">读取中…</span></h2>
+                  <div class="music-now" id="musicNow"><p class="test-tip">还没有点歌。</p></div>
+                  <div class="music-queue" id="musicQueue"></div>
+                </section>
+
+                <div class="work-split-col">
+                  <section class="console-block">
+                    <div class="media-gen-actions">
+                      <button class="btn btn-ghost" id="musicNext" type="button">下一首</button>
+                      <button class="btn btn-ghost" id="musicPause" type="button">暂停</button>
+                      <button class="btn btn-ghost" id="musicClear" type="button">清空队列</button>
+                      <button class="btn btn-ghost" id="musicRescan" type="button">刷新曲库</button>
                     </div>
-                  </div>
-                </div>
-                <p class="test-tip">她回弹幕时听出的打法建议会摆在这里，打牌的 AI 每次决策前会看一眼，自己决定听不听。</p>
-              </section>
-
-              <section class="console-block">
-                <h2 class="block-title">最近动态</h2>
-                <ol class="feed" id="activityFeed" aria-live="polite"></ol>
-              </section>
-
-              <section class="console-block">
-                <h2 class="block-title">记录</h2>
-                <div class="paths">
-                  <div class="path">
-                    <span class="card-dot"></span>
-                    <div class="path-body">
-                      <span class="path-name">上一篇日记</span>
-                      <span class="path-value" id="mDiary">—</span>
+                    <div class="test-chat">
+                      <input id="musicQuery" type="text" maxlength="40" placeholder="点歌：歌名或关键词" autocomplete="off" aria-label="点歌关键词">
+                      <button class="btn btn-ghost" id="musicAdd" type="button">点歌</button>
                     </div>
-                  </div>
-                  <div class="path">
-                    <span class="card-dot"></span>
-                    <div class="path-body">
-                      <span class="path-name">动态</span>
-                      <span class="path-value" id="mDynamic">—</span>
-                    </div>
-                  </div>
+                    <label class="music-volume">音量
+                      <input id="musicVolume" type="range" min="0" max="100" step="5" aria-label="音量">
+                    </label>
+                    <p class="test-tip" id="musicHint">弹幕发「点歌 歌名」也行；歌曲放在 dafeiyu-vtuber/music/。</p>
+                  </section>
                 </div>
-              </section>
-
-              <section class="console-block">
-                <h2 class="block-title">点歌台<span class="block-sub" id="musicBadge">读取中…</span></h2>
-                <div class="music-now" id="musicNow"><p class="test-tip">还没有点歌。</p></div>
-                <div class="music-queue" id="musicQueue"></div>
-                <div class="media-gen-actions">
-                  <button class="btn btn-ghost" id="musicNext" type="button">下一首</button>
-                  <button class="btn btn-ghost" id="musicPause" type="button">暂停</button>
-                  <button class="btn btn-ghost" id="musicClear" type="button">清空队列</button>
-                  <button class="btn btn-ghost" id="musicRescan" type="button">刷新曲库</button>
-                </div>
-                <div class="test-chat">
-                  <input id="musicQuery" type="text" maxlength="40" placeholder="点歌：歌名或关键词" autocomplete="off">
-                  <button class="btn btn-ghost" id="musicAdd" type="button">点歌</button>
-                </div>
-                <label class="music-volume">音量
-                  <input id="musicVolume" type="range" min="0" max="100" step="5">
-                </label>
-                <p class="test-tip" id="musicHint">弹幕发「点歌 歌名」也行；歌曲放在 dafeiyu-vtuber/music/。</p>
-              </section>
-            </div>
+              </div>
+            </section>
           </div>
         </div>
       </section>

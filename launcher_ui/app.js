@@ -17,6 +17,10 @@ let state = {
   obsSceneOk: false,
 };
 let api = null;
+// 主播程序状态的可信证据：环境检查的进程探测；get_status 成功应答时只用于纠正漏判。
+// get_status 失败只回裸 {ok:false}（无原因），不能据此断言「未启动」，
+// 也不能推翻独立检查已确认的运行状态。
+let hostProbe = null;   // null 未知 | true 运行中 | false 检查确认未运行
 let toolBusy = false;
 let envEditorBusy = false;
 let envEditorSeq = 0;
@@ -111,12 +115,7 @@ function activateGuideStep(key, manual = true) {
   document.querySelectorAll('.guide-panel[data-guide-panel]').forEach((panel) => {
     panel.classList.toggle('is-active', panel.dataset.guidePanel === key);
   });
-  // 外部程序 / 网络与端口属于「准备环境」这一步；其余步骤不重复显示，只留运行日志。
-  const lowerMain = $('envLowerMain');
-  const envLower = document.querySelector('.env-lower');
-  const showLower = key === 'env';
-  if (lowerMain) lowerMain.hidden = !showLower;
-  if (envLower) envLower.classList.toggle('is-log-only', !showLower);
+  // 外部程序 / 网络与端口现在收在可折叠区里，任何步骤都能找到，不再整块隐藏。
   if (key === 'key' || key === 'room') loadEnvForm();
   if (manual) {
     const input = key === 'key' ? $('guideDeepseekKey')
@@ -172,7 +171,9 @@ function renderGuide(d) {
   setGuideStepState('host', hostAlive,
     hostAlive
       ? (state.hostMode === 'preview'
-          ? '本地预览运行中：未连接直播间，正式开播前在第 3 步填房间号'
+          ? (hasRoom
+              ? '本地预览运行中：未连接直播间；切正式模式要先停止主播程序，再回这里点「启动直播」'
+              : '本地预览运行中：未连接直播间，正式开播前在第 3 步填房间号')
           : '运行中：可以点「打开控制台」')
       : (hasRoom ? '未启动：点「启动直播」开播' : '未启动：可先点「本地预览」检查画面，开播前再填房间号'));
 
@@ -183,12 +184,130 @@ function renderGuide(d) {
   }
   if (obsSecondary) obsSecondary.textContent = obsOk ? '打开 OBS' : '已安装？选择目录';
 
+  renderEnvHealth({ envReady, hasDeepseek, hasRoom, obsOk, sceneOk, obsReady, hostAlive, packages: items.packages, python: items.python });
+  renderEnvNext({ envReady, hasDeepseek, hasRoom, obsOk, obsReady, hostAlive, hostMode: state.hostMode });
+
   if (guideAuto) {
     const next = !envReady ? 'env' : !hasDeepseek ? 'key'
       : !obsReady ? 'obs' : 'host';   // 房间号不再拦路：空着也能进预览
     activateGuideStep(next, false);
   } else if (guideActive && GUIDE_KEYS.includes(guideActive)) {
     activateGuideStep(guideActive, false);
+  }
+}
+
+/* 准备情况汇总：只搬运已有检查结果，不推断成功 */
+const HEALTH_LABELS = { ok: '就绪', warn: '待处理', bad: '失败', idle: '未检查' };
+
+function setHealth(id, tone, label) {
+  const node = $(id);
+  if (!node) return;
+  node.dataset.tone = tone || 'idle';
+  node.textContent = label || HEALTH_LABELS[tone] || HEALTH_LABELS.idle;
+}
+
+function renderEnvHealth(s) {
+  setHealth('healthEnv', s.envReady ? 'ok' : 'warn',
+    s.envReady ? '已就绪' : (s.python?.ok ? '依赖未装齐' : '未准备'));
+  setHealth('healthKey', s.hasDeepseek ? 'ok' : 'warn', s.hasDeepseek ? '已配置' : '待填写');
+  setHealth('healthRoom', s.hasRoom ? 'ok' : 'idle', s.hasRoom ? '已填写' : '可留空预览');
+  setHealth('healthObs', s.obsReady ? 'ok' : 'warn',
+    s.obsReady ? '场景就绪' : (s.obsOk ? '场景待生成' : '未找到 OBS'));
+  setHealth('healthHost', s.hostAlive ? 'ok' : 'idle', s.hostAlive ? '运行中' : '未启动');
+  const foot = $('healthFoot');
+  if (foot) foot.textContent = '只汇总已有检查结果，不会把路径检测当成 OBS 已连接或已推流。';
+}
+
+function renderEnvNext(s) {
+  const wrap = $('envNext');
+  const text = $('envNextText');
+  const kicker = $('envNextKicker');
+  const jump = $('btnNextStep');
+  if (!wrap || !text) return;
+  let target = 'host';
+  let tone = 'ok';
+  let message = '';
+  let kickerText = '';
+  if (!s.envReady) {
+    target = 'env'; tone = 'warn';
+    message = '先完成第 1 步：点「一键配齐 / 修复」准备 Python 环境与依赖。';
+  } else if (!s.hasDeepseek) {
+    target = 'key'; tone = 'warn';
+    message = '第 2 步：填写并保存模型接口，然后点「测试连通」确认。';
+  } else if (!s.obsReady) {
+    target = 'obs'; tone = 'warn';
+    message = s.obsOk
+      ? '第 4 步：生成 OBS 场景；生成前先退出 OBS。'
+      : '第 4 步：安装 OBS，或手动选择已安装的目录。';
+  } else if (s.hostAlive) {
+    // 只按 start_host 真实返回的模式区分；模式未知时不下结论
+    target = 'host';
+    if (s.hostMode === 'preview') {
+      tone = 'idle';
+      kickerText = '当前状态';
+      message = s.hasRoom
+        ? '本地预览运行中：未连接直播间；要正式开播，先到控制台停止主播程序，再回环境页点「启动直播」。'
+        : '本地预览运行中：未连接直播间；要正式开播，先在第 3 步填直播间号。';
+    } else if (s.hostMode === 'live') {
+      tone = 'ok';
+      message = '主播程序已按正式模式启动，开播状态以控制台为准。';
+    } else {
+      tone = 'idle';
+      kickerText = '当前状态';
+      message = '主播程序已运行；启动模式未知，请到控制台查看开播状态。';
+    }
+  } else if (!s.hasRoom) {
+    target = 'host'; tone = 'idle';
+    message = '可以点「本地预览」检查画面；要正式开播，先在第 3 步填直播间号。';
+  } else {
+    target = 'host'; tone = 'ok';
+    message = '准备就绪，可以启动直播。';
+  }
+  wrap.dataset.tone = tone;
+  if (kicker) kicker.textContent = kickerText || (tone === 'ok' ? '当前状态' : '下一步');
+  text.textContent = message;
+  if (jump) {
+    jump.disabled = false;
+    jump.hidden = s.hostAlive;
+    jump.dataset.guideTarget = target;
+    jump.textContent = tone === 'ok' ? '查看这一步' : '前往这一步';
+  }
+}
+
+function renderEnvChecking() {
+  const wrap = $('envNext');
+  if (wrap) wrap.dataset.tone = 'idle';
+  const kicker = $('envNextKicker');
+  if (kicker) kicker.textContent = '检查中';
+  const text = $('envNextText');
+  if (text) text.textContent = '正在重新检查环境…结果出来前不显示成功。';
+  // 旧结果的目标可能已经不对了：检查期间先收起，结束再按新结果重设
+  const jump = $('btnNextStep');
+  if (jump) {
+    jump.hidden = true;
+    jump.disabled = true;
+  }
+  for (const id of ['healthEnv', 'healthKey', 'healthRoom', 'healthObs', 'healthHost']) {
+    setHealth(id, 'idle', '检查中');
+  }
+}
+
+function renderEnvCheckFailed(message) {
+  for (const id of ['healthEnv', 'healthKey', 'healthRoom', 'healthObs', 'healthHost']) {
+    setHealth(id, 'idle', '未知');
+  }
+  const foot = $('healthFoot');
+  if (foot) foot.textContent = `检查没有完成：${message || '没有返回结果'}；修好后点「重新检查」。`;
+  const wrap = $('envNext');
+  if (wrap) wrap.dataset.tone = 'bad';
+  const kicker = $('envNextKicker');
+  if (kicker) kicker.textContent = '检查失败';
+  const text = $('envNextText');
+  if (text) text.textContent = message || '环境检查没有返回结果，点右上角「重新检查」重试。';
+  const jump = $('btnNextStep');
+  if (jump) {
+    jump.hidden = true;
+    jump.disabled = true;
   }
 }
 
@@ -224,10 +343,12 @@ function renderCheck(d) {
   if (!d || d.error) {
     setStatus('bad', '检查失败');
     appendLog(d?.error || '检查没有返回结果', 'bad');
+    renderEnvCheckFailed(d?.error || '');
     setBusy(false);
     return;
   }
   state.hostAlive = Boolean(d.items.host?.ok);
+  hostProbe = state.hostAlive;   // 独立检查结果：确定在跑或确定没跑
   renderSetupStepsFromCheck(d);
   renderGuide(d);
   const depsButton = $('btnInstallDeps');
@@ -243,6 +364,10 @@ function renderCheck(d) {
   $('btnPrimary').disabled = false;
 
   setStatus(state.hostAlive ? 'ok' : 'idle', state.hostAlive ? '主播程序运行中' : '未启动');
+  // 控制台空态跟着同一份独立证据走：检查确认没在跑就撤掉可能残留的运行卡片；
+  // 检查确认在跑但还没有状态细节时写「暂不可取」，不留旧结论。
+  if (!state.hostAlive) showConsoleEmpty('stopped');
+  else if ($('consoleLive').hidden) showConsoleEmpty('unreachable');
   setBusy(false);
   loadPaths();
   if (document.getElementById("panel-console").classList.contains("is-active")) startPolling();
@@ -341,6 +466,78 @@ function mini(id, text, tone) {
 
 const BLOCKER_NAME = { obs: 'OBS 未运行', platform: '平台未连接', avatar: '形象页未连接' };
 
+// 控制台空态分三种：还没确认、确认没在跑、跑着但控制台接口读不到。
+// ok:false 没有原因，只能落到「读不到」，不能落到「未启动」。
+const CONSOLE_EMPTY = {
+  idle: {
+    title: '还没有读取主播程序状态',
+    note: '切到这里会先读取一次程序状态；读不到时不会当成已停止。首次使用先在环境页完成 5 步配置。',
+  },
+  unknown: {
+    title: '程序状态未知',
+    note: '没能读到主播程序状态（接口没有返回原因）：程序可能没在运行，也可能只是暂时取不到。稍后会自动重试；也可回环境页点「重新检查」。',
+  },
+  unreachable: {
+    title: '程序状态暂不可取',
+    note: '环境检查显示主播程序在运行，但控制台状态接口暂时没有回应：开播和停止操作先不显示，稍后自动重试。',
+  },
+  stopped: {
+    title: '主播程序未启动',
+    note: '环境检查显示主播程序没有在运行。启动后这里会显示 OBS、平台、形象和开播状态；首次使用先在环境页完成 5 步配置。',
+  },
+};
+
+function showConsoleEmpty(kind) {
+  const copy = CONSOLE_EMPTY[kind] || CONSOLE_EMPTY.idle;
+  const title = $('consoleEmptyTitle');
+  const note = $('consoleEmptyNote');
+  if (title) title.textContent = copy.title;
+  if (note) note.textContent = copy.note;
+  const card = $('consoleLive');
+  const empty = $('consoleEmpty');
+  if (card) card.hidden = true;
+  if (empty) empty.hidden = false;
+}
+
+// get_status 读失败（裸 ok:false 或桥接异常）：都不带原因，只说读不到；
+// 这个分支自己从不写「确定停止」，也不推翻环境检查已确认的进程状态。
+function renderStatusReadFailed() {
+  if (hostProbe === true) {
+    setStatus('warn', '运行中 · 状态暂不可取');
+    showConsoleEmpty('unreachable');
+    return;
+  }
+  if (hostProbe === false) {
+    // 环境检查已给出「没在运行」的结论：侧栏保持那份结论，本分支不改写；
+    // 空态跟着同一份证据走，也顺手撤掉可能残留的旧成功卡片。
+    showConsoleEmpty('stopped');
+    return;
+  }
+  setStatus('idle', '程序状态未知');
+  showConsoleEmpty('unknown');
+}
+
+// get_status 能返回数据就说明程序在跑。若环境检查刚用 0.8s 探测判成「未启动」，
+// 把环境页也改回运行中，避免侧栏「运行中」和健康徽章「未启动」同屏矛盾。
+function syncEnvHostRunning() {
+  if (hostProbe !== false) return;   // 只在检查明确说过「没在运行」时纠正
+  state.hostAlive = true;
+  hostProbe = true;
+  state.primary = 'running';
+  const primary = $('btnPrimary');
+  if (primary) {
+    primary.textContent = '打开控制台';
+    primary.disabled = false;
+  }
+  setGuideStepState('host', true, '运行中：可以点「打开控制台」');
+  setHealth('healthHost', 'ok', '运行中');
+  renderEnvNext({
+    envReady: state.envReady, hasDeepseek: state.hasDeepseek, hasRoom: state.hasRoom,
+    obsOk: state.obsOk, obsReady: state.obsOk && state.obsSceneOk,
+    hostAlive: true, hostMode: state.hostMode,
+  });
+}
+
 async function pollStatus() {
   const card = document.querySelector('.live-card');
   const empty = $('consoleEmpty');
@@ -353,12 +550,21 @@ async function pollStatus() {
   if (seq !== statusSeq) return;   // 慢请求不能覆盖新状态
 
   if (!d || !d.ok) {
-    body.hidden = true;
-    empty.hidden = false;
+    // 桥接没回应，或后端代理返回裸 ok:false：两种情况都没有原因，
+    // 不能断言程序已退出，也不能把侧栏留在成功态。
+    renderStatusReadFailed();
     return;
   }
   body.hidden = false;
   empty.hidden = true;
+  syncEnvHostRunning();
+  // 侧栏和环境页读的是 check()，控制台读的是 get_status()；两边同步，避免同屏一个「运行中」一个「未启动」
+  setStatus('ok', '主播程序运行中');
+  const program = $('runtimeProgram');
+  if (program) {
+    program.textContent = '主播程序运行中';
+    program.dataset.tone = 'ok';
+  }
 
   const s = d.stream || {};
   const link = d.link || {};
@@ -1641,6 +1847,54 @@ async function loadMediaHistory() {
   }
 }
 
+/* ---------- 控制台任务页签 ---------- */
+
+// 页签只切换可见性，不销毁面板：输入、异步任务与结果都留在原节点上。
+const CONSOLE_WORKS = ['creation', 'activity', 'test', 'music'];
+const CONSOLE_PANELS = {
+  creation: 'workCreation', activity: 'workActivity', test: 'workTest', music: 'workMusic',
+};
+let consoleWork = 'creation';
+
+function selectConsoleWork(key, focus = false) {
+  if (!CONSOLE_WORKS.includes(key)) return;
+  consoleWork = key;
+  for (const tab of document.querySelectorAll('.work-tab[data-work]')) {
+    const on = tab.dataset.work === key;
+    tab.classList.toggle('is-active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    tab.tabIndex = on ? 0 : -1;
+  }
+  for (const panel of document.querySelectorAll('.work-panel')) {
+    const on = panel.id === CONSOLE_PANELS[key];
+    panel.hidden = !on;
+    panel.classList.toggle('is-active', on);
+  }
+  if (focus) {
+    const node = document.querySelector(`.work-tab[data-work="${key}"]`);
+    if (node) node.focus();
+  }
+}
+
+function bindConsoleTabs() {
+  for (const tab of document.querySelectorAll('.work-tab[data-work]')) {
+    tab.addEventListener('click', () => selectConsoleWork(tab.dataset.work));
+    tab.addEventListener('keydown', (event) => {
+      const index = CONSOLE_WORKS.indexOf(tab.dataset.work);
+      if (index < 0) return;
+      let next = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = CONSOLE_WORKS[(index + 1) % CONSOLE_WORKS.length];
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = CONSOLE_WORKS[(index - 1 + CONSOLE_WORKS.length) % CONSOLE_WORKS.length];
+      else if (event.key === 'Home') next = CONSOLE_WORKS[0];
+      else if (event.key === 'End') next = CONSOLE_WORKS[CONSOLE_WORKS.length - 1];
+      if (!next) return;
+      event.preventDefault();
+      selectConsoleWork(next, true);
+    });
+  }
+  selectConsoleWork(consoleWork);
+}
+
 function switchTab(name) {
   if (name !== 'settings' && previewAudio) {
     previewAudio.pause();
@@ -1674,6 +1928,7 @@ async function refresh(manual = false) {
   if (!api || toolBusy) return;
   setBusy(true);
   setStatus('idle', '检查中');
+  renderEnvChecking();
   try {
     renderCheck(await api.check());
     if (manual) appendLog('环境检查完成', 'ok');
@@ -1729,7 +1984,8 @@ async function startHostFromEnv() {
       appendLog('提示：这是本地预览，未连接直播间；正式开播前在第 3 步填入房间号。', 'warn');
     }
     if (result && result.ok) {
-      state.hostMode = result.mode || (preview ? 'preview' : 'live');
+      // 只认后端真实返回的模式；mode 缺失/为 null 时保持未知，不按房间号猜
+      state.hostMode = (result.mode === 'preview' || result.mode === 'live') ? result.mode : null;
       avatarLoaded = false;
       loadAvatarPacks();
     } else if (result) {
@@ -1758,8 +2014,8 @@ function scrollToEnvNetwork() {
   const panel = $('panel-env');
   const target = $('envNetwork');
   if (!panel || !target) return;
-  const lower = $('envLowerMain');
-  if (lower) lower.hidden = false;
+  const details = $('envNetworkDetails');
+  if (details) details.open = true;   // 折叠区先展开，否则滚过去也只能看到标题
   requestAnimationFrame(() => {
     const top = panel.scrollTop + target.getBoundingClientRect().top
       - panel.getBoundingClientRect().top - 18;
@@ -4668,6 +4924,10 @@ function bind() {
   $('btnPrimary').addEventListener('click', onPrimary);
   $('btnRefresh').addEventListener('click', () => refresh(true));
   $('btnNetworkJump').addEventListener('click', () => { activateGuideStep('env'); scrollToEnvNetwork(); });
+  $('btnNextStep').addEventListener('click', () => {
+    const target = $('btnNextStep').dataset.guideTarget;
+    if (target) activateGuideStep(target);
+  });
   $('btnBack').addEventListener('click', () => switchTab('env'));
   $('btnLive').addEventListener('click', toggleLive);
   $('btnSaveNetwork').addEventListener('click', saveNetwork);
@@ -4815,6 +5075,7 @@ function bind() {
   bindAvatarPicker();
   bindMediaGen();
   bindMusic();
+  bindConsoleTabs();
   loadAvatarPacks();
   loadEnvForm();
   // 回车直接发，少点一次
