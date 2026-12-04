@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using STS2AIAgent.Llm;
@@ -69,13 +69,17 @@ internal sealed class JevExecutionDecider : IActionDecider
         PlayStrategy strategy,
         CancellationToken cancellationToken)
     {
+        var endTurnWithheld = false;
         var (options, verdicts) = JevOptionEnumerator.EnumerateWithVerdicts(snapshotJson);
-        if (_compactLocalState && options.Count > 0)
+        if (options.Count > 0)
         {
-            using var frame = JsonDocument.Parse(snapshotJson);
-            var root = frame.RootElement;
-            var state = root.TryGetProperty("state", out var nested) && nested.ValueKind == JsonValueKind.Object ? nested : root;
-            options = JevCombatCandidates.Filter(state, options);
+            // Withhold end_turn only when a play's own arithmetic is at least as good. This is a
+            // property of the frame's arithmetic, not of the transport, so it applies to every
+            // decider: the card whitelist it replaces never fired on a live frame, and Laya answered
+            // end_turn at 0.979 confidence with three energy and five playable cards.
+            var beforeDominance = options.Count;
+            options = EndTurnDominance.Apply(options, verdicts);
+            endTurnWithheld = options.Count != beforeDominance;
         }
         if (options.Count == 0)
         {
@@ -86,6 +90,200 @@ internal sealed class JevExecutionDecider : IActionDecider
         // silently truncate the legal set or overflow the embedding batch on unusually large hands.
         if (_compactLocalState && options.Count > 40)
             return new ExecutionDecision { Error = "local candidate head budget exceeded", OfferedOptionIds = options.Select(o => o.Id).ToArray() };
+
+        // Combat is decided by scoring the board, not by asking a model to rank option text.
+        // Measured on this build, Laya's pick moved with option ORDER and not with the board:
+        // swapping two card descriptions left it on the same index, and deleting every enemy intent
+        // changed nothing, while its confidence stayed at 0.088-0.151. The planner reads HP, block,
+        // energy, each enemy's intent and powers, and picks the play that leaves the best position --
+        // so it answers the question the model could not. Non-combat screens keep the model.
+        if (_compactLocalState)
+        {
+            // A card reward is a deck decision, not a model call: score the offers against the deck
+            // and skip when none of them helps. This is the path that never ran before -- the frame
+            // offered choose_reward_card and the agent looped on an action that cannot be used while
+            // a card is pending.
+            var reward = DeckPlanner.Choose(snapshotJson, options);
+            if (reward.Chosen is { } card)
+            {
+                return new ExecutionDecision
+                {
+                    Action = card.Action,
+                    CardIndex = card.CardIndex,
+                    TargetIndex = card.TargetIndex,
+                    OptionIndex = card.OptionIndex,
+                    Reason = reward.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // A shop is arithmetic, not a judgement: open the shelf before leaving, then spend on what
+            // lasts. Measured on the 2026-12-03 run, the agent entered a shop with 59 gold and left at
+            // 0.30 confidence without opening the shelf or buying anything.
+            var shop = ShopPlanner.Choose(snapshotJson, options);
+            if (shop.Chosen is { } purchase)
+            {
+                return new ExecutionDecision
+                {
+                    Action = purchase.Action,
+                    CardIndex = purchase.CardIndex,
+                    TargetIndex = purchase.TargetIndex,
+                    OptionIndex = purchase.OptionIndex,
+                    Reason = shop.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // A route is arithmetic on health, gold and node types, and nothing in this build ever made
+            // it: the model got the graph and no rule about it, so it walked into a 127 HP elite at
+            // 16/80 on the 2026-12-03 run and lost 0/80 to 8/127.
+            var route = RoutePlanner.Choose(snapshotJson, options);
+            if (route.Chosen is { } node)
+            {
+                return new ExecutionDecision
+                {
+                    Action = node.Action,
+                    CardIndex = node.CardIndex,
+                    TargetIndex = node.TargetIndex,
+                    OptionIndex = node.OptionIndex,
+                    Reason = route.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // An event option is a trade-off only when the frame states one. A single option, or a
+            // list of plain leaves, is not: it was ten of the twenty model requests the 2026-12-03 run
+            // spent outside combat, and the model's own reasoning there was "I don't know the Torus
+            // card. Let's try searching? No search tool."
+            var eventPick = EventPlanner.Choose(snapshotJson, options);
+            if (eventPick.Chosen is { } eventOption)
+            {
+                return new ExecutionDecision
+                {
+                    Action = eventOption.Action,
+                    CardIndex = eventOption.CardIndex,
+                    TargetIndex = eventOption.TargetIndex,
+                    OptionIndex = eventOption.OptionIndex,
+                    Reason = eventPick.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // A deck-selection screen asks one question with a known verb -- exhaust, discard, remove,
+            // upgrade -- and the answer follows from the card list. It cost three model requests on the
+            // 2026-12-03 run and the model's own reasoning shows it was guessing the parameter shape.
+            var selection = SelectionPlanner.Choose(snapshotJson, options);
+            if (selection.Chosen is { } chosenCard)
+            {
+                return new ExecutionDecision
+                {
+                    Action = chosenCard.Action,
+                    CardIndex = chosenCard.CardIndex,
+                    TargetIndex = chosenCard.TargetIndex,
+                    OptionIndex = chosenCard.OptionIndex,
+                    Reason = selection.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // A potion is the resource whose whole purpose is the turn that would otherwise kill you,
+            // and this build never spent one there: CombatPlanner only ever considered play_card, so a
+            // lethal frame ended the turn and died. This runs before the planner because the planner
+            // cannot see potions at all.
+            var rescue = PotionRescue.Choose(snapshotJson, options);
+            if (rescue.Chosen is { } potion)
+            {
+                return new ExecutionDecision
+                {
+                    Action = potion.Action,
+                    CardIndex = potion.CardIndex,
+                    TargetIndex = potion.TargetIndex,
+                    OptionIndex = potion.OptionIndex,
+                    Reason = rescue.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            // A campfire is the same kind of decision as a shop: rest or upgrade, decided by the HP
+            // on the frame. The model has no way to read that arithmetic, and a campfire skipped is a
+            // permanent upgrade thrown away.
+            var rest = RestPlanner.Choose(snapshotJson, options);
+            if (rest.Chosen is { } campfire)
+            {
+                return new ExecutionDecision
+                {
+                    Action = campfire.Action,
+                    CardIndex = campfire.CardIndex,
+                    TargetIndex = campfire.TargetIndex,
+                    OptionIndex = campfire.OptionIndex,
+                    Reason = rest.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+
+            var plan = CombatPlanner.Choose(snapshotJson, options);
+
+            if (plan.Chosen is { } picked)
+            {
+                return new ExecutionDecision
+                {
+                    Action = picked.Action,
+                    CardIndex = picked.CardIndex,
+                    TargetIndex = picked.TargetIndex,
+                    OptionIndex = picked.OptionIndex,
+                    X = picked.X,
+                    Y = picked.Y,
+                    Tool = picked.Tool,
+                    Reason = plan.Reason,
+                    Confidence = 1,
+                    JevElapsedMilliseconds = 0,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray(),
+                    LethalGateReason = endTurnWithheld ? LethalGate.EndTurnDominatedReason : null,
+                    StatesSurvival = verdicts.TryGetValue(picked.Id, out var own)
+                        && own.Verdict == SurvivalVerdict.Survives,
+                    StatesDeath = verdicts.TryGetValue(picked.Id, out var lethal)
+                        && lethal.Verdict == SurvivalVerdict.Dies
+                };
+            }
+
+            // A combat frame the planner could not score is not a frame for the slow model: either
+            // the game is mid-animation (no actions offered) or the board states something this build
+            // cannot read. Waiting costs one step; falling back cost 8-10 seconds and 12k tokens on
+            // every turn boundary of the 2026-12-03 run, because "no play is offered" reached the
+            // model as "no opinion".
+            if (string.Equals(ReadScreen(snapshotJson), "COMBAT", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ExecutionDecision
+                {
+                    Error = "combat frame not scoreable yet",
+                    WaitingForGame = true,
+                    RequestsSpent = 0,
+                    OfferedOptionIds = options.Select(option => option.Id).ToArray()
+                };
+            }
+        }
 
         var wireOptions = _compactLocalState
             ? options.Select((option, index) => option with { Id = index < 26
@@ -183,9 +381,29 @@ internal sealed class JevExecutionDecider : IActionDecider
             option => string.Equals(option.Id, answer.Choice, StringComparison.Ordinal));
         if (chosenIndex < 0)
         {
-            // Jev named an id the enumerator did not produce; acting on it would be an illegal index.
-            return new ExecutionDecision { Error = "jev chose an unknown option", RequestsSpent = attempts,
-                Usage = usage, JevElapsedMilliseconds = elapsed };
+            // A withheld end_turn is the one id the model can name that the frame no longer offers,
+            // and it is not a bad answer -- it is the answer this build chose to stop offering. The
+            // model was asked to pick from the options it was given, so when it names the withheld
+            // one the honest reading is "end the turn was my first choice", and the best remaining
+            // option is the fallback. Reporting an error here instead would spend the turn's request
+            // and then buy a slow-model fallback to reach the same card.
+            if (endTurnWithheld && string.Equals(answer.Choice, "end_turn", StringComparison.Ordinal)
+                && options.Count > 0)
+            {
+                // Pick the least harmful remaining option by its own arithmetic rather than whichever
+                // one the enumerator happened to list first. A stated loss beats an unstated one,
+                // because the frame proved the first and said nothing about the second.
+                chosenIndex = Enumerable.Range(0, options.Count)
+                    .OrderBy(index => verdicts.TryGetValue(options[index].Id, out var stated)
+                        && stated.HpLoss is { } loss ? loss : int.MaxValue)
+                    .First();
+            }
+            else
+            {
+                // Jev named an id the enumerator did not produce; acting on it would be an illegal index.
+                return new ExecutionDecision { Error = "jev chose an unknown option", RequestsSpent = attempts,
+                    Usage = usage, JevElapsedMilliseconds = elapsed };
+            }
         }
 
         var chosen = options[chosenIndex];
@@ -223,12 +441,40 @@ internal sealed class JevExecutionDecider : IActionDecider
             Usage = usage,
             RequestsSpent = attempts,
             OfferedOptionIds = options.Select(option => option.Id).ToArray(),
-            LethalGateReason = gate.Moved
-                ? (gate.LossRanking ? LethalGate.LossRankingReason : LethalGate.RefusedReason)
-                : null,
             LethalGateFrom = gate.Moved ? gate.RefusedId : null,
-            StatesSurvival = gate.StatesSurvival
+            // A withheld end_turn is the cause of the choice when it fired, because the model was
+            // never offered the option the gate would otherwise have had to refuse. Reporting the
+            // gate's loss ranking there would credit the last step of a chain whose first step did
+            // the work.
+            LethalGateReason = endTurnWithheld
+                ? LethalGate.EndTurnDominatedReason
+                : gate.Moved
+                    ? (gate.LossRanking ? LethalGate.LossRankingReason : LethalGate.RefusedReason)
+                    : null,
+            StatesSurvival = gate.StatesSurvival,
+            StatesDeath = gate.StatesDeath
         };
+    }
+
+    /// <summary>The frame's screen name, or null when the frame does not state one.</summary>
+    private static string? ReadScreen(string snapshotJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(snapshotJson);
+            var root = document.RootElement;
+            var state = root.TryGetProperty("state", out var nested) && nested.ValueKind == JsonValueKind.Object
+                ? nested : root;
+            return state.ValueKind == JsonValueKind.Object
+                && state.TryGetProperty("screen", out var screen)
+                && screen.ValueKind == JsonValueKind.String
+                    ? screen.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The model's probability for one option, resolved through the wire alias when there is one.</summary>

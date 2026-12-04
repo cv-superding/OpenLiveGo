@@ -143,7 +143,7 @@ internal static class LethalGateTests
           "combat":{"player":{"hp":3,"max_hp":87,"block":0,"energy":3},
             "hand":[
               {"i":0,"line":"Infernal Blade","card_id":"INFERNAL_BLADE","energy_cost":1,"playable":true,"targets":[]},
-              {"i":1,"line":"防御 [1费]：获得5点格挡。","card_id":"DEFEND_IRONCLAD","energy_cost":1,"playable":true,"targets":[]}],
+              {"i":1,"line":"防御 [1费]：获得12点格挡。","card_id":"DEFEND_IRONCLAD","energy_cost":1,"playable":true,"targets":[]}],
             "enemies":[{"i":0,"hp":21,"block":0,"alive":true,
               "intents":[{"intent_type":"Attack","damage":12,"hits":1,"total_damage":12}]}]}},
          "available_actions":[{"name":"play_card","requires_index":true},{"name":"end_turn"}]}
@@ -170,7 +170,8 @@ internal static class LethalGateTests
          "available_actions":[{"name":"play_card","requires_index":true},{"name":"end_turn"}]}
         """;
 
-    // A 1 hp difference: 12 vs 11 incoming, which is the planner's own rounding noise.
+    // A 1 hp difference: the block card saves one more hp than ending the turn, which is inside
+    // the planner's own rounding noise and therefore not a reason to move.
     private const string TinyLossGapFrame = """
         {"state":{"screen":"COMBAT","turn":2,"available_actions":["play_card","end_turn"],
           "combat":{"player":{"hp":3,"max_hp":87,"block":0,"energy":3},

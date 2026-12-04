@@ -51,10 +51,13 @@ internal sealed partial class AgentOverlayHost
     private LineEdit? _jevBaseUrlEdit;
     private LineEdit? _jevApiKeyEdit;
     private LineEdit? _jevModelEdit;
+    private OptionButton? _jevProtocolOption;
     private LineEdit? _jevThresholdEdit;
     private LineEdit? _jevTimeoutEdit;
     private Button? _jevTestButton;
+    private Button? _jevLocalButton;
     private Label? _jevTestStatus;
+    private CheckBox? _fluidPlayToggle;
 
     /// <summary>The selection, seeded from settings the first time this page is built.</summary>
     private string SelectedTheme => _themeSelectedId ??= OverlayThemeCatalog.DefaultId;
@@ -349,6 +352,10 @@ internal sealed partial class AgentOverlayHost
         _settingsAnchors.Clear();
         var settings = CloneSettings(AgentRuntime.Instance.Settings);
         var firstRun = FirstRunSetup.Evaluate(settings);
+        // Refresh the Play-page display without turning preset defaults into persisted overrides.
+        var gapSeconds = StepGapSeconds();
+        _stepGap?.SetValueNoSignal(gapSeconds);
+        if (_stepGapValue != null) _stepGapValue.Text = Loc.T("{0:0.00} 秒", gapSeconds);
 
         // Not an anchored section: it is the form's own state line, and a jump button that scrolls to
         // "unsaved" would be a button whose only job is to tell the player the form is dirty.
@@ -415,6 +422,12 @@ internal sealed partial class AgentOverlayHost
         _conversationCombo = FillModelCombo(settings, settings.ConversationModelId, includeEmpty: false);
         _settingsBody.AddChild(Labeled(Loc.T("主模型（对话与游玩）"), _conversationCombo));
         WatchCombo(_conversationCombo);
+        _fluidPlayToggle = UiFactory.Check(Loc.T("流畅游玩预设（可随时关闭）"), settings.FluidPlayEnabled);
+        WatchCheck(_fluidPlayToggle);
+        _settingsBody.AddChild(_fluidPlayToggle);
+        _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("默认关闭：旧模式每轮额外等待 1.2 秒；流畅模式默认计划内动作稳定后约等 0.25 秒，模型耗时抵扣间隔。游玩页自定义间隔优先。"), 11));
+        _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("流畅模式改为动作后非阻塞解说；动画、合法性、预算、取消与故障退避仍保留。"), 11));
+        _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("预设不更换模型、端点或 Key，也不自动启用 Jev；慢速推理模型可在高级选项延长超时。"), 11));
         _showAdvanced = UiFactory.Check(Loc.T("显示高级选项"), _showAdvancedValue);
         _showAdvanced.Toggled += on =>
         {
@@ -438,10 +451,11 @@ internal sealed partial class AgentOverlayHost
             WatchLine(_maxRequestsEdit);
             _settingsBody.AddChild(Labeled(Loc.T("会话 Token 上限"), _maxTokensEdit));
             _settingsBody.AddChild(Labeled(Loc.T("会话请求上限"), _maxRequestsEdit));
-            _llmTimeoutEdit = UiFactory.Line(settings.LlmRequestTimeoutSeconds?.ToString() ?? "", Loc.T("默认 600 秒"));
+            _llmTimeoutEdit = UiFactory.Line(settings.LlmRequestTimeoutSeconds?.ToString() ?? "", Loc.T("留空：旧版 600 秒 / 流畅 90 秒"));
             WatchLine(_llmTimeoutEdit);
             _settingsBody.AddChild(Labeled(Loc.T("单次请求超时（秒）"), _llmTimeoutEdit));
             _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("服务商长时间不应答时按此时长报错，而不是一直转圈。"), 11));
+            _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("正数覆盖预设超时；留空或 0 恢复预设。流畅模式默认上限 90 秒，关闭后恢复旧版 600 秒，不改已填写的超时。"), 11));
             _budgetHint = UiFactory.Wrapped(_budgetInputError ?? Loc.T("非法预算输入会保留原来的安全上限，不会静默变成不限。"), 11);
             _settingsBody.AddChild(_budgetHint);
             _settingsBody.AddChild(UiFactory.Wrapped(Loc.T("预算护栏：达到上限时优雅停止自动游玩并提示，避免意外耗尽额度。"), 11));
@@ -503,22 +517,32 @@ internal sealed partial class AgentOverlayHost
         _jevBaseUrlEdit = UiFactory.Line(settings.JevBaseUrl, "https://api.typesafe.ai");
         _jevApiKeyEdit = UiFactory.Line(settings.JevApiKey, "API Key", secret: true);
         _jevModelEdit = UiFactory.Line(settings.JevModel, "jev-latest");
+        _jevProtocolOption = UiFactory.Combo();
+        _jevProtocolOption.AddItem(Loc.T("TypeSafe System One"));
+        _jevProtocolOption.SetItemMetadata(0, JevProtocols.SystemOne);
+        _jevProtocolOption.AddItem(Loc.T("OpenAI 兼容 chat"));
+        _jevProtocolOption.SetItemMetadata(1, JevProtocols.Chat);
+        _jevProtocolOption.Selected = string.Equals(settings.JevProtocol, JevProtocols.Chat,
+            StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         _jevThresholdEdit = UiFactory.Line(settings.JevConfidenceThreshold.ToString("0.00"), "0.35");
         _jevTimeoutEdit = UiFactory.Line(settings.JevRequestTimeoutSeconds?.ToString() ?? "", Loc.T("默认 90 秒"));
         WatchLine(_jevBaseUrlEdit);
         WatchLine(_jevApiKeyEdit);
         WatchLine(_jevModelEdit);
+        WatchCombo(_jevProtocolOption);
         WatchLine(_jevThresholdEdit);
         WatchLine(_jevTimeoutEdit);
         column.AddChild(Labeled(Loc.T("Base URL"), _jevBaseUrlEdit));
         column.AddChild(Labeled(Loc.T("API Key"), _jevApiKeyEdit));
         column.AddChild(Labeled(Loc.T("模型"), _jevModelEdit));
+        column.AddChild(Labeled(Loc.T("协议"), _jevProtocolOption));
         column.AddChild(Labeled(Loc.T("置信度阈值（0-1，低于则回退 LLM）"), _jevThresholdEdit));
         column.AddChild(Labeled(Loc.T("单次请求超时（秒）"), _jevTimeoutEdit));
 
         _jevTestButton = UiFactory.Button(Loc.T("测试 Jev 连接"), () => _ = TestJevConnectionAsync(), UiFactory.ButtonKind.Ghost);
+        _jevLocalButton = UiFactory.Button(Loc.T("使用本地 Laya"), UseLocalLaya, UiFactory.ButtonKind.Ghost);
         _jevTestStatus = UiFactory.Wrapped("", UiFactory.FontCaption);
-        column.AddChild(UiFactory.Row(_jevTestButton));
+        column.AddChild(UiFactory.Row(_jevTestButton, _jevLocalButton));
         column.AddChild(_jevTestStatus);
         return UiFactory.Card(Loc.T("Jev 执行层"), column);
     }
@@ -793,6 +817,11 @@ internal sealed partial class AgentOverlayHost
             current.Hotkey = _hotkeyEdit.Text.Trim() is { Length: > 0 } hotkey ? hotkey : "F8";
         }
 
+        if (_fluidPlayToggle != null)
+        {
+            current.FluidPlayEnabled = _fluidPlayToggle.ButtonPressed;
+        }
+
         if (_proactiveChatToggle != null)
         {
             current.ProactiveChatEnabled = _proactiveChatToggle.ButtonPressed;
@@ -853,6 +882,11 @@ internal sealed partial class AgentOverlayHost
         if (_jevModelEdit != null)
         {
             current.JevModel = _jevModelEdit.Text.Trim();
+        }
+
+        if (_jevProtocolOption is { Selected: >= 0 } protocol)
+        {
+            current.JevProtocol = protocol.GetItemMetadata(protocol.Selected).AsString();
         }
 
         if (_jevThresholdEdit != null &&

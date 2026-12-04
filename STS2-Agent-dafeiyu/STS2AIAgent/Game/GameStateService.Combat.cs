@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Godot;
@@ -15,6 +15,8 @@ using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Localization.DynamicVars;
+using MegaCrit.Sts2.Core.ValueProps;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
@@ -432,6 +434,8 @@ internal static partial class GameStateService
             rules_text = GetCardRulesText(card),
             resolved_rules_text = resolvedRulesText,
             dynamic_values = dynamicValues,
+            damage_preview = BuildCardDamagePreview(combatState, card, validTargetIndices, targetSupported),
+            block_preview = BuildCardBlockPreview(card),
             playable = targetSupported && canPlay,
             can_play_result = canPlay,
             unplayable_reason = targetSupported

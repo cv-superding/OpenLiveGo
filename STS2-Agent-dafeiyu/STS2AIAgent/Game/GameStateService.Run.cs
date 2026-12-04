@@ -1,4 +1,5 @@
-using System.Collections;
+﻿using System.Collections;
+using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Godot;
@@ -98,7 +99,7 @@ internal static partial class GameStateService
             character_id = player.Character.Id.Entry,
             character_name = player.Character.Title.GetFormattedText(),
             ascension = runState.AscensionLevel,
-            ascension_effects = BuildAscensionEffectPayloads(runState.AscensionLevel),
+            ascension_effects = BuildAscensionEffectPayloads(runState.AscensionLevel, runState.GameMode),
             floor = runState.TotalFloor,
             current_hp = player.Creature.CurrentHp,
             max_hp = player.Creature.MaxHp,
@@ -158,6 +159,7 @@ internal static partial class GameStateService
             potion_id = potion?.Id.Entry,
             name = potion?.Title.GetFormattedText(),
             description = potion != null ? RawTextOrNull(() => potion.DynamicDescription) : null,
+            resolved_description = ResolvePotionDescription(potion),
             rarity = potion?.Rarity.ToString(),
             occupied = potion != null,
             usage = potion?.Usage.ToString(),
@@ -246,7 +248,7 @@ internal static partial class GameStateService
         }
     }
 
-    private static AscensionEffectPayload[] BuildAscensionEffectPayloads(int ascensionLevel)
+    private static AscensionEffectPayload[] BuildAscensionEffectPayloads(int ascensionLevel, GameMode gameMode)
     {
         if (ascensionLevel <= 0)
         {
@@ -257,8 +259,8 @@ internal static partial class GameStateService
             .Select(level => new AscensionEffectPayload
             {
                 id = $"LEVEL_{level:D2}",
-                name = AscensionHelper.GetTitle(level).GetFormattedText(),
-                description = AscensionHelper.GetDescription(level).GetFormattedText()
+                name = AscensionHelper.GetTitle(level, gameMode).GetFormattedText(),
+                description = AscensionHelper.GetDescription(level, gameMode).GetFormattedText()
             })
             .ToArray();
     }
@@ -310,5 +312,66 @@ internal static partial class GameStateService
         }
 
         return GetCardRulesText(card);
+    }
+
+    /// <summary>
+    /// The potion's description with its <c>{Damage}</c>-style placeholders replaced by the numbers
+    /// the potion actually holds.
+    /// </summary>
+    /// <remarks>
+    /// <c>DynamicDescription</c> is the template, not the sentence: a real frame reported the Explosive
+    /// Ampoule as "对所有敌人造成[blue]{Damage}[/blue]点伤害。" -- no number at all. Every consumer of
+    /// that text is arithmetic (which target, how much, does it kill), so an unresolved placeholder is
+    /// not a shorter answer, it is no answer. The damage a potion deals is exactly the fact that makes
+    /// it worth spending, so the placeholder is filled from the potion's own dynamic vars rather than
+    /// left for a reader to guess.
+    ///
+    /// Only numeric vars are substituted. An unknown placeholder is left as written, which is honest:
+    /// the reader can then tell the text was not fully resolved instead of seeing a confident zero.
+    /// </remarks>
+    private static string? ResolvePotionDescription(PotionModel? potion)
+    {
+        if (potion == null)
+        {
+            return null;
+        }
+
+        string template;
+        try
+        {
+            template = RawTextOrNull(() => potion.DynamicDescription) ?? string.Empty;
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var dynamicVar in potion.DynamicVars.Values)
+            {
+                if (string.IsNullOrEmpty(dynamicVar.Name))
+                {
+                    continue;
+                }
+
+                var value = ((int)dynamicVar.PreviewValue).ToString(CultureInfo.InvariantCulture);
+                template = template
+                    .Replace("{" + dynamicVar.Name + "}", value, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{" + dynamicVar.Name + ":diff()}", value, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch
+        {
+            // A potion whose vars will not read keeps its template: better a placeholder the reader can
+            // see than a number this code invented.
+        }
+
+        return template;
     }
 }

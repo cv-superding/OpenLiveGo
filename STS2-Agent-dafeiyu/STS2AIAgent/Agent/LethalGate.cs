@@ -1,4 +1,4 @@
-namespace STS2AIAgent.Agent;
+﻿namespace STS2AIAgent.Agent;
 
 /// <summary>
 /// Refuses a model choice whose own combat arithmetic says the player dies, when another option's
@@ -32,6 +32,15 @@ internal static class LethalGate
     /// <summary>The diagnostic tag for a swap onto the least-bad loss when every option dies.</summary>
     public const string LossRankingReason = "lethal_gate_loss_ranking";
 
+    /// <summary>
+    /// The diagnostic tag for a frame where end_turn was never offered because a play dominated it.
+    /// </summary>
+    /// <remarks>
+    /// Recorded when <see cref="EndTurnDominance"/> withheld the option, so a reader can tell "the
+    /// model chose a card" from "the model would have ended the turn but the arithmetic was better".
+    /// </remarks>
+    public const string EndTurnDominatedReason = "end_turn_dominated";
+
     /// <summary>The outcome the gate settled on and why, for the decision log.</summary>
     /// <remarks>
     /// <see cref="LossRanking"/> is deliberately separate from <see cref="Moved"/>: a reader who
@@ -43,6 +52,7 @@ internal static class LethalGate
         bool LossRanking,
         string? RefusedId,
         bool StatesSurvival,
+        bool StatesDeath,
         string Reason);
 
     /// <summary>
@@ -76,7 +86,7 @@ internal static class LethalGate
             var why = survives
                 ? "the chosen option's own arithmetic says the player survives"
                 : "no survival arithmetic was stated for the chosen option, and nothing is inferred from an unknown";
-            return new Verdict(chosen, false, false, null, survives, why);
+            return new Verdict(chosen, false, false, null, survives, false, why);
         }
 
         var alternative = ranking
@@ -85,7 +95,7 @@ internal static class LethalGate
                 && other.Verdict == SurvivalVerdict.Survives);
         if (alternative != null)
         {
-            return new Verdict(alternative, true, false, chosen.Id, true,
+            return new Verdict(alternative, true, false, chosen.Id, true, false,
                 $"refused {chosen.Id} because its own arithmetic states the player dies; "
                 + $"moved to {alternative.Id}, the best-ranked option whose arithmetic states the player survives");
         }
@@ -99,7 +109,7 @@ internal static class LethalGate
             .ToList();
         if (losses.Count < 2)
         {
-            return new Verdict(chosen, false, false, null, false,
+            return new Verdict(chosen, false, false, null, false, true,
                 $"{chosen.Id} states the player dies and no option on this board states survival; "
                 + "refusing it would be a guess rather than a reading, so the choice stands");
         }
@@ -109,13 +119,13 @@ internal static class LethalGate
         var gap = current.Outcome.HpLoss is { } currentLoss ? currentLoss - best.Outcome.HpLoss!.Value : 0;
         if (!string.Equals(best.Option.Id, chosen.Id, StringComparison.Ordinal) && gap >= LossMarginHp)
         {
-            return new Verdict(best.Option, true, true, chosen.Id, false,
+            return new Verdict(best.Option, true, true, chosen.Id, false, true,
                 $"every ranked option states the player dies; {chosen.Id} overshoots by {gap} more hp than "
                 + $"{best.Option.Id}, which is past the {LossMarginHp} hp noise floor. This is a ranking among "
                 + "losses, not a survival claim: nothing here states the player lives");
         }
 
-        return new Verdict(chosen, false, false, null, false,
+        return new Verdict(chosen, false, false, null, false, true,
             $"every ranked option states the player dies and the best overshoot is within {LossMarginHp} hp "
             + "of the chosen one, so the difference is not evidence and the choice stands");
     }

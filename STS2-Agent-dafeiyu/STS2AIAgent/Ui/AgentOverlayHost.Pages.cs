@@ -90,9 +90,9 @@ internal sealed partial class AgentOverlayHost
     /// <summary>Pause and confirm before persisting; the old view remains until confirmation.</summary>
     private void OnPlayModeSelected(int index) => _ = ChangePlayModeAsync(index);
 
-    /// <summary>当前配置的动作间隔（秒）。未配置时与后端保持一致，按 1.2 秒算。</summary>
+    /// <summary>The configured post-settle gap, including the reversible fluid preset default.</summary>
     private static float StepGapSeconds() =>
-        (AgentRuntime.Instance.Settings.AutoPlayStepMs is int ms && ms > 0 ? ms : 1200) / 1000f;
+        (float)AgentRuntime.Instance.Settings.ResolveAutoPlayStepDelay(0, TimeSpan.Zero).TotalSeconds;
 
     /// <summary>
     /// The solo mode section: play controls and metrics, then the conversation the decisions are
@@ -118,20 +118,20 @@ internal sealed partial class AgentOverlayHost
         // 动作间隔：自动游玩每一步之间的停顿。之前正常回合之间完全没有等待，
         // 出牌快到观众跟不上；这个值每步实时读取，拖动滑块下一步就生效。
         var gapSeconds = StepGapSeconds();
-        _stepGapValue = UiFactory.Label(Loc.T("{0:0.0} 秒", gapSeconds), UiFactory.FontCaption);
+        _stepGapValue = UiFactory.Label(Loc.T("{0:0.00} 秒", gapSeconds), UiFactory.FontCaption);
         _stepGap = new HSlider
         {
             MinValue = 0.2,
             MaxValue = 5.0,
-            Step = 0.1,
+            Step = 0.05,
             Value = gapSeconds,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0, 18),
-            TooltipText = Loc.T("自动游玩每一步之间等多久；调大一点观众才看得清。"),
+            TooltipText = Loc.T("自定义动作间隔优先于预设；流畅模式仅对稳定成功动作生效，模型耗时计入间隔。调大可放慢，故障与动画等待不缩短。"),
         };
         _stepGap.ValueChanged += value =>
         {
-            if (_stepGapValue != null) _stepGapValue.Text = Loc.T("{0:0.0} 秒", value);
+            if (_stepGapValue != null) _stepGapValue.Text = Loc.T("{0:0.00} 秒", value);
             var next = CloneSettings(AgentRuntime.Instance.Settings);
             next.AutoPlayStepMs = Mathf.RoundToInt((float)value * 1000);
             AgentRuntime.Instance.SaveSettings(next);

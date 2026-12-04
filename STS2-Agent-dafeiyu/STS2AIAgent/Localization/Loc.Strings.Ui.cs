@@ -53,6 +53,8 @@ internal static partial class Loc
         map["Jev 已配置（{0}）。双层决策开启后由 Jev 逐步操作，LLM 只调整策略。"] =
             "Jev is configured ({0}). With dual-layer on, Jev takes each action and the LLM only plans strategy.";
         map["Jev 执行层"] = "Jev execution layer";
+        map["协议"] = "Protocol";
+        map["OpenAI 兼容 chat"] = "OpenAI-compatible chat";
         map["Jev 最近选择"] = "Jev's last choice";
         map["概率分布"] = "Probabilities";
         map["危险度"] = "Danger score";
@@ -80,9 +82,27 @@ internal static partial class Loc
             "In dual-layer mode Jev (the TypeSafe System One model) takes each action while the LLM only plans strategy. Enable it per mode on the play page.";
         map["置信度阈值（0-1，低于则回退 LLM）"] = "Confidence threshold (0-1; below it the LLM takes over)";
         map["测试 Jev 连接"] = "Test Jev connection";
+        map["使用本地 Laya"] = "Use local Laya";
+        map["已填入本地 Laya："] = "Filled in local Laya: ";
+        map["（无需 API Key，保存后点「测试 Jev 连接」）"] = " (no API key needed; save, then Test Jev connection)";
         map["正在测试…"] = "Testing…";
         map["你"] = "You";
         map["助手"] = "Assistant";
+
+        map["流畅游玩预设（可随时关闭）"] = "Fluid play preset (reversible)";
+        map["默认关闭：旧模式每轮额外等待 1.2 秒；流畅模式默认计划内动作稳定后约等 0.25 秒，模型耗时抵扣间隔。游玩页自定义间隔优先。"] =
+            "Off by default: legacy play adds 1.2 seconds each turn. Fluid play defaults to about 0.25 seconds after a cached action settles; model latency counts toward that gap. A custom Play-page gap takes priority.";
+        map["流畅模式改为动作后非阻塞解说；动画、合法性、预算、取消与故障退避仍保留。"] =
+            "Fluid play narrates after acting without blocking. Animation waits, legality checks, budgets, cancellation and failure backoff still apply.";
+        map["预设不更换模型、端点或 Key，也不自动启用 Jev；慢速推理模型可在高级选项延长超时。"] =
+            "The preset does not change models, endpoints or keys, or enable Jev. Increase the timeout in advanced options for slow reasoning models.";
+        map["留空：旧版 600 秒 / 流畅 90 秒"] = "Blank: legacy 600s / fluid 90s";
+        map["正数覆盖预设超时；留空或 0 恢复预设。流畅模式默认上限 90 秒，关闭后恢复旧版 600 秒，不改已填写的超时。"] =
+            "A positive value overrides the preset timeout; blank or 0 restores it. Fluid defaults to a 90-second cap; disabling it restores the legacy 600 seconds without changing an explicit timeout.";
+        map["动作间隔"] = "Action gap";
+        map["{0:0.00} 秒"] = "{0:0.00} seconds";
+        map["自定义动作间隔优先于预设；流畅模式仅对稳定成功动作生效，模型耗时计入间隔。调大可放慢，故障与动画等待不缩短。"] =
+            "A custom gap overrides the preset. Fluid pacing applies only to settled, successful actions and counts model latency toward the gap. Increase it to slow play; failure and animation waits are not shortened.";
 
         // Settings page buttons.
         map["添加端点"] = "Add endpoint";

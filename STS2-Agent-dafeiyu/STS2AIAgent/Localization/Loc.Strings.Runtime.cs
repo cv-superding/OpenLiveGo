@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace STS2AIAgent.Localization;
 
@@ -22,6 +22,9 @@ internal static partial class Loc
         // (Agent/AgentRuntime.cs, StatusWithElapsed).
         map["{0}（已等待 {1} 秒）"] = "{0} (waiting {1}s)";
         map["已执行 {0}"] = "Executed {0}";
+        map["战斗已交给外部求解器"] = "Combat handed to the external solver";
+        map["战斗已交给外部求解器，本模组负责地图、奖励、商店和篝火。"] =
+            "Combat is handled by the external solver; this mod handles the map, rewards, shop and campfires.";
         map["等待游戏可操作"] = "Waiting for the game";
         map["等待可操作状态"] = "Waiting for an actionable state";
         map["等待你选择地图节点，随后投同一格。"] = "Waiting for you to pick a map node; I will vote for the same one.";
@@ -132,6 +135,29 @@ internal static partial class Loc
         map["同伴实例：正在加入大厅"] = "Teammate instance: joining the lobby";
         map["同伴实例加入大厅失败"] = "Teammate instance failed to join the lobby";
         map["自动游玩已停止：{0}"] = "Auto-play stopped: {0}";
+
+        // Forced moves the autopilot takes without a model request. The reason is shown in the decision
+        // log and the overlay, so each one has to say what the frame forced rather than name a rule id.
+        map["确认只有「确定」按钮的提示弹窗。"] = "Confirmed a notice whose only button was OK.";
+        map["本局已结束，继续到结算。"] = "The run is over; continuing to the results.";
+        map["没有能打出的牌，也没有能用的药水，结束回合。"] = "No playable card and no usable potion; ending the turn.";
+        map["地图上只有一条路可走。"] = "Only one path on the map.";
+        map["奖励里没有需要取舍的项目，全部领取并继续。"] = "Nothing to choose among the rewards; collected all and continued.";
+        map["先领取空槽可装下的药水；其余奖励留给模型。"] = "Claimed the potion that fits an open slot; left the rest to the model.";
+        map["先领取金币或遗物；选卡留给模型。"] = "Claimed the gold or relic; left the card pick to the model.";
+        map["先领取卡牌奖励，让可选牌出现。"] = "Claimed the card reward so the offers appear.";
+        map["事件只剩一个可选项。"] = "Only one option left in the event.";
+        map["只有一个可选项。"] = "Only one option.";
+        map["休息点只有一个可用选项。"] = "Only one usable option at the rest site.";
+        map["宝箱里只有一件遗物。"] = "Only one relic in the chest.";
+        map["打开宝箱。"] = "Opened the chest.";
+        map["关闭更新日志。"] = "Closed the patch notes.";
+        map["确认并关闭时间线。"] = "Confirmed and closed the timeline overlay.";
+        map["关闭时间线菜单。"] = "Closed the timeline menu.";
+        map["战斗中只剩一张可选牌，直接选择。"] = "Only one card could be selected in combat; selected it.";
+        map["当前只有一个可执行的操作。"] = "Only one action was executable.";
+        map["模型上下文估算超出窗口，已停止发送。请检查模型窗口或输出上限。"] =
+            "The estimated model context exceeds the window, so the request was not sent. Check the model's context window or output limit.";
 
         // MCP endpoint.
         map["MCP 已打开。把下面的地址或配置贴进外部客户端。"] = "MCP is on. Paste the address or config below into an external client.";

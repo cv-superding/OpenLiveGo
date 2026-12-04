@@ -121,7 +121,9 @@ FILLER = {
 FILLER_DEFAULT = ['现在这套卡组', '身上的遗物或药水', '这局到目前为止的感觉', '接下来最缺什么']
 # 值得开口的动作；Mod 的先说后打和事后解说共用。
 NARRATED = ('play_card', 'use_potion', 'choose_map_node', 'choose_reward_card', 'skip_reward_cards', 'select_deck_card',
-            'buy_card', 'buy_relic', 'remove_card_at_shop', 'choose_event_option', 'choose_treasure_relic')
+            'buy_card', 'buy_relic', 'remove_card_at_shop', 'choose_event_option', 'choose_treasure_relic',
+            # 战斗交给外部求解器时，Mod 没有具体出牌可讲，改为每回合一句局面解说。
+            'combat_situation')
 MOVES = {'use_potion': '用一瓶药水', 'choose_map_node': '选下一个房间', 'choose_reward_card': '从奖励里拿一张牌',
          'skip_reward_cards': '跳过这次的卡牌奖励', 'select_deck_card': '从卡组里挑一张牌', 'buy_card': '买一张牌',
          'buy_relic': '买一个遗物', 'remove_card_at_shop': '在商店删一张牌', 'choose_event_option': '选事件选项',
@@ -159,6 +161,162 @@ class GameTopics:
         self.answered = set()
         self.viewer = None
         self.hook = lambda kind, **data: None   # lifecycle 接上后：心情 + 当场记事
+        self.overlap_active = {}
+        self.overlap_pending = None
+        self.overlap_lock = asyncio.Lock()
+
+    @staticmethod
+    def _overlap_reply(status, action_id):
+        return {'status': status, 'action_id': action_id}
+
+    def _overlap_identity(self, payload):
+        action_id, run_id = payload.get('action_id'), payload.get('run_id')
+        if not isinstance(action_id, str) or not action_id or not isinstance(run_id, str) or not run_id:
+            return None, None
+        return action_id, run_id
+
+    @staticmethod
+    def _overlap_expired(payload):
+        try:
+            return float(payload.get('expires_at_utc_ms')) <= time.time() * 1000
+        except (TypeError, ValueError):
+            return True
+
+    def _cancel_overlap(self, action_id, run_id, status='cancelled'):
+        for topic in list(self.scheduler.queue):
+            gate = topic.gate
+            if gate and gate.overlap and gate.action_id == action_id and gate.run_id == run_id:
+                self.scheduler.cancel(gate)
+                gate.status = status
+                return gate
+        gate = self.overlap_active.get((run_id, action_id))
+        if gate:
+            gate.cancel(status)
+            return gate
+        return None
+
+    def _drop_pending_overlap(self):
+        """新一步来了：还没被取走的上一句让位（已经开播的那句不打断）。"""
+        gate, self.overlap_pending = self.overlap_pending, None
+        if gate is None or gate.started.is_set() or gate.done.is_set():
+            return
+        self.scheduler.cancel(gate)
+        gate.cancel('cancelled')
+
+    def _release_overlap(self, gate):
+        if self.overlap_pending is gate:
+            self.overlap_pending = None
+        key = (gate.run_id, gate.action_id)
+        if self.overlap_active.get(key) is gate:
+            self.overlap_active.pop(key, None)
+
+    def _overlap_cancel(self, payload):
+        action_id, run_id = self._overlap_identity(payload)
+        if action_id is None:
+            return self._overlap_reply('skipped', payload.get('action_id'))
+        gate = self._cancel_overlap(action_id, run_id)
+        return self._overlap_reply('cancelled' if gate else 'skipped', action_id)
+
+    def _overlap_text(self, worth, what, reason):
+        if worth == 'situation':
+            return (f'局面是这样：{reason}用第一人称说一句这回合的打算，像主播开打前顺口说一句：'
+                    f'先防还是先打、为什么。不点具体牌名，不预言下回合，也不断言敌人这回合一定死。'
+                    f'一句就够，说完就继续打。')
+        if worth == 'viewer':
+            return (f'你正要{what}，你的思路是：{reason}。这一步和观众{self.viewer}的建议有关：用第一人称说一句，'
+                    f'叫出{self.viewer}的名字，说你听了他的还是没听。说一句就出手，语音会接着往下播。'
+                    f'只基于这段思路，不补充没出现的卡名。')
+        if worth == 'plan':
+            return (f'新的回合，你已经想好这回合整套怎么打：{reason}。第一步是{what}。用第一人称说一句这回合的打算'
+                    f'（先防还是先打、为什么），说一句就出手，别把话说死：只说这回合，不预言下回合，'
+                    f'也不断言敌人这回合死不了。只基于这段思路和局面卡，不补充没出现的卡名。')
+        if worth == 'lethal':
+            return (f'你正要{what}，这一下就能把它打死，你的思路是：{reason}。用第一人称说一句收掉它的话，'
+                    f'干脆、带点得意，说一句就出手，语音会接着往下播。只基于这段思路，不补充没出现的卡名。')
+        return (f'你正要{what}，你的思路是：{reason}。用第一人称说一句你要干什么、为什么，'
+                f'说一句就出手，语音会接着往下播。只基于这段思路，不补充没出现的卡名。')
+
+    async def _await_onset(self, gate, action_id):
+        """等真实起播回执，到点就放行动作。返回给 Mod 的扁平回执。
+
+        起播窗口的起点是「开始合成」，不是入队：窗口在 begin_speaking() 里才收紧，所以这里
+        必须每轮重算剩余时间，不能一次性算死——一次算死会让宽窗口把整段等待拉长到想台词的
+        时间都算进去，短窗口则永远等不到收紧的那一刻。
+        """
+        onset = asyncio.ensure_future(gate.audio_started.wait())
+        cancelled = asyncio.ensure_future(gate.cancel_event.wait())
+        try:
+            while True:
+                if gate.cancel_event.is_set() or gate.audio_started.is_set():
+                    break
+                remaining = gate.start_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                # 0.01 的上限只是轮询粒度：窗口被 begin_speaking 收紧后要在下一轮立刻生效。
+                await asyncio.wait([onset, cancelled], timeout=min(remaining, 0.01),
+                                   return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in (onset, cancelled):
+                waiter.cancel()
+        if gate.cancel_event.is_set():
+            return self._overlap_reply(gate.status or 'cancelled', action_id)
+        if gate.audio_started.is_set():
+            at = gate.audio_start_utc_ms or int(time.time() * 1000)
+            return {**self._overlap_reply('started', action_id), 'audio_start_utc_ms': at}
+        # 起播窗口内没有出声：撤掉这句未开播的台词，动作照常走，绝不再重放。
+        self.scheduler.cancel(gate)
+        gate.cancel('expired')
+        return self._overlap_reply('expired', action_id)
+
+    async def _narrate_overlap(self, payload):
+        """边说边打：只等真实起播回执（有上限），语音继续播，动作立刻执行。"""
+        action_id, run_id = self._overlap_identity(payload)
+        # 到达即记一条：没有这行就分不清「Mod 没发请求」和「发了但没出声」。
+        import logging
+        log = logging.getLogger('sts2.narrate')
+        log.info('overlap arrived action=%s id=%s budget=%s', payload.get('action'), action_id,
+                 payload.get('start_budget_ms'))
+        if action_id is None:
+            return self._overlap_reply('skipped', payload.get('action_id'))
+        if self._overlap_expired(payload):
+            log.info('overlap expired before generation id=%s', action_id)
+            return self._overlap_reply('expired', action_id)
+        action, reason = str(payload.get('action') or ''), str(payload.get('reason') or '')[:450]
+        turn = self.turn_key()
+        turn_start = action in ('play_card', 'use_potion') and turn != self.planned_turn
+        if turn_start:
+            self.planned_turn = turn  # 同一回合只说一次打算，普通牌不逐张建队列
+        worth = self.worth(action, reason, turn_start)
+        log.info('overlap worth=%s action=%s', worth, action)
+        if not worth:
+            return self._overlap_reply('skipped', action_id)
+        text = self._overlap_text(worth, self.overlap_move(payload, action), reason)
+        if self.safety.classify(text) != 'safe':
+            return self._overlap_reply('skipped', action_id)
+        screen = self.current_state.get('screen')
+        stale = [t for t in self.scheduler.queue if t.kind == 'game' and not t.gate and t.priority > 7 and t.screen == screen]
+        if stale:
+            import heapq
+            self.scheduler.queue = [t for t in self.scheduler.queue if t not in stale]
+            heapq.heapify(self.scheduler.queue)
+        gate = Gate(action_id=action_id, run_id=run_id,
+                    start_budget_ms=payload.get('start_budget_ms', 300),
+                    expires_at_utc_ms=payload.get('expires_at_utc_ms'))
+        self._drop_pending_overlap()
+        self.overlap_pending = gate
+        self.overlap_active[(run_id, action_id)] = gate
+        if not self.scheduler.offer(text, 'game', 1, f'overlap:{action_id}', ttl=GATE_START, gate=gate, screen=screen):
+            self._release_overlap(gate)
+            return self._overlap_reply('skipped', action_id)
+        try:
+            return await self._await_onset(gate, action_id)
+        except asyncio.CancelledError:
+            # Mod 断了或换局：未开播的这句直接撤掉，不留给下一场。
+            self.scheduler.cancel(gate)
+            gate.cancel('cancelled')
+            raise
+        finally:
+            self._release_overlap(gate)
 
     def offer(self, text, priority=25, key=None):
         # 牌局话题要趁热说：排队太久就作废；关键时刻（优先级≤7）用常规时效。
@@ -394,6 +552,11 @@ class GameTopics:
                 self.viewer = item['name']
                 self.last_combat_line = now
                 return 'viewer'
+        if action == 'combat_situation':
+            # 每回合一句，和「每回合第一张牌前说打算」同一个节拍；不受 combat_gap 限制，因为这里
+            # 本来就没有逐张牌的碎句需要压。
+            self.last_combat_line = now
+            return 'situation'
         if action in ('play_card', 'use_potion'):
             if LETHAL.search(reason) and not NOT_LETHAL.search(reason):
                 self.last_combat_line = now
@@ -440,9 +603,25 @@ class GameTopics:
             return self.safety.public_text(text, 60)
         return MOVES.get(action, action)
 
+    def overlap_move(self, payload, action):
+        """重叠模式的台词只用 Mod 已验证快照里的卡名/目标名，绝不用此刻可能已经变了的当前手牌。"""
+        card_name = _markup(payload.get('card_name') or '')
+        target_name = _markup(payload.get('target_name') or '')
+        if action == 'play_card' and card_name:
+            text = f'打出「{card_name}」'
+            if target_name:
+                text += f'，打{target_name}'
+            return self.safety.public_text(text, 60)
+        return self.move(action, payload.get('card_index'), payload.get('target_index'))
+
     async def narrate(self, payload):
         """先说后打：Mod 执行一步前来问。值得说就排到最前面，等她说完再回；否则立刻回。返回她说没说。"""
         self.last_gate = self.clock()
+        mode = payload.get('mode') if isinstance(payload, dict) else None
+        if mode == 'cancel':
+            return self._overlap_cancel(payload)
+        if mode == 'overlap':
+            return await self._narrate_overlap(payload)
         action, reason = str(payload.get('action') or ''), str(payload.get('reason') or '')[:450]
         turn = self.turn_key()
         turn_start = action in ('play_card', 'use_potion') and turn != self.planned_turn
@@ -452,7 +631,10 @@ class GameTopics:
         if not worth:
             return False
         what = self.move(action, payload.get('card_index'), payload.get('target_index'))
-        if worth == 'viewer':
+        if worth == 'situation':
+            text = (f'局面是这样：{reason}用第一人称说一句这回合的打算，像主播开打前顺口说一句：'
+                    f'先防还是先打、为什么。不点具体牌名，不预言下回合。一句就够，说完就出手。')
+        elif worth == 'viewer':
             text = (f'你正要{what}，你的思路是：{reason}。这一步和观众{self.viewer}的建议有关：动手之前用第一人称说一句，'
                     f'叫出{self.viewer}的名字，说你听了他的还是没听，说完就出手。只基于这段思路，不补充没出现的卡名。')
         elif worth == 'plan':

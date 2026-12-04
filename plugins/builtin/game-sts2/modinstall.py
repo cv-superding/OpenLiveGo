@@ -1,7 +1,7 @@
-"""STS2 Mod 检测/安装：宿主显式传路径，只更新 mods 内的 DLL。
+"""STS2 Mod 工具：install 保持仅更新 DLL，full_install 显式安装构建三件套。
 
 不猜插件所在目录，不下载资源，不启动游戏；覆盖前备份，游戏运行或
-进程检测失败时拒绝写入。PCK/清单必须已由用户安装完整。
+进程检测失败时拒绝写入。旧 install 仍要求 PCK/清单已安装完整。
 """
 from __future__ import annotations
 
@@ -10,12 +10,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 
 GAME_PROCESS = 'SlayTheSpire2'
 STATIC_FILES = ('STS2AIAgent.pck', 'mod_manifest.json')
+_FULL_FILES = ('STS2AIAgent.dll', 'STS2AIAgent.pck', 'mod_id.json')
+_PCK_MAGIC = b'GDPC'
+_PCK_MAX_FILES = 4096
+_PCK_MAX_ENTRY = 16 * 1024 * 1024
+_PCK_MAX_PATH = 4096
 
 
 @dataclass(frozen=True)
@@ -222,3 +230,298 @@ def install(*, paths=None) -> dict:
                 'backup': backed_up, 'missing_static': [], 'sha256': sha256(target)[:16]}
     except (OSError, ValueError) as exc:
         return {'ok': False, 'action': 'none', 'message': f'安装失败：{exc}'}
+
+
+def _full_boundary(root, path):
+    """Full installs reject links/junctions at every managed path component."""
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f'路径越过安装边界：{path}')
+    current = root
+    for part in path.relative_to(root).parts:
+        current = current / part
+        if current.is_symlink() or getattr(current, 'is_junction', lambda: False)():
+            raise ValueError(f'链接越过安装边界：{current}')
+
+
+def _full_json(path, label='清单'):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'{label}无法读取：{path}：{exc}') from exc
+    if (not isinstance(data, dict) or data.get('id') != 'STS2AIAgent'
+            or not isinstance(data.get('version'), str)
+            or not re.fullmatch(r'\d+\.\d+\.\d+(?:-[\w.]+)?', data['version'])):
+        raise ValueError(f'{label}的 STS2AIAgent id/version 无效：{path}')
+    return data
+
+
+def _pck_manifest(path):
+    """Read bounded native Godot V2/V3 indexes; never execute or extract a pack.
+
+    Layout: godotengine/godot 4.5 core/io/{file_access_pack,pck_packer}.cpp.
+    Encrypted/sparse/removal packs are not outputs of this project's builder.
+    """
+    with path.open('rb') as stream:
+        size = path.stat().st_size
+        def read(count):
+            value = stream.read(count)
+            if len(value) != count:
+                raise ValueError('PCK 头或目录被截断')
+            return value
+        def number(fmt):
+            return struct.unpack(fmt, read(struct.calcsize(fmt)))[0]
+
+        if read(4) != _PCK_MAGIC:
+            raise ValueError('PCK 文件头不是 GDPC')
+        version, major, minor, patch, flags = struct.unpack('<5I', read(20))
+        if version not in (2, 3) or major != 4 or flags & ~2 or (version == 3 and not flags & 2):
+            raise ValueError('PCK 格式/引擎版本或相对偏移/加密标志不受支持')
+        base = number('<Q')
+        header_end = 96 if version == 2 else 104
+        directory = 96 if version == 2 else number('<Q')
+        if not header_end <= base < size or not header_end <= directory <= size - 4:
+            raise ValueError('PCK 数据或目录偏移越界')
+        # Both have 16 reserved words; only V3 puts its index after data.
+        read(64)
+        stream.seek(directory)
+        count = number('<I')
+        if not 1 <= count <= _PCK_MAX_FILES:
+            raise ValueError('PCK 目录条目数无效')
+        entries = []
+        seen = set()
+        for _ in range(count):
+            length = number('<I')
+            if not 1 <= length <= _PCK_MAX_PATH:
+                raise ValueError('PCK 目录路径长度无效')
+            try:
+                name = read(length).rstrip(b'\0').decode('utf-8')
+            except UnicodeError as exc:
+                raise ValueError('PCK 路径编码无效') from exc
+            name = name.removeprefix('res://')
+            offset, entry_size = struct.unpack('<QQ', read(16))
+            digest, entry_flags = read(16), number('<I')
+            start = base + offset
+            if (not name or name in seen or '\0' in name or '\\' in name or name.startswith('/')
+                    or any(part in ('', '.', '..') for part in name.split('/'))
+                    or entry_flags or entry_size > _PCK_MAX_ENTRY
+                    or start < base or start + entry_size > size):
+                raise ValueError('PCK 目录条目无效或越界')
+            seen.add(name)
+            entries.append((name, start, entry_size, digest))
+        directory_end = stream.tell()
+        manifests = []
+        spans = []
+        for name, start, entry_size, digest in entries:
+            end = start + entry_size
+            if start < header_end or (start < directory_end and end > directory):
+                raise ValueError('PCK 数据与头/目录重叠')
+            if any(start < old_end and end > old_start for old_start, old_end in spans):
+                raise ValueError('PCK 数据条目重叠')
+            spans.append((start, end))
+            stream.seek(start)
+            payload = read(entry_size)
+            if hashlib.md5(payload).digest() != digest:
+                raise ValueError(f'PCK 内容校验失败：{name}')
+            if name == 'mod_manifest.json':
+                try:
+                    manifests.append(json.loads(payload.decode('utf-8-sig')))
+                except (UnicodeError, ValueError) as exc:
+                    raise ValueError('PCK 内部清单 JSON 无效') from exc
+        if len(manifests) != 1 or not isinstance(manifests[0], dict):
+            raise ValueError('PCK 缺少唯一的 res://mod_manifest.json 清单')
+        return manifests[0]
+
+
+def _full_package(paths):
+    root = paths.host_root
+    agent = root / 'STS2-Agent-dafeiyu'
+    package = agent / 'build/mods/STS2AIAgent'
+    build = _build_dll(paths)
+    source_manifest = agent / 'STS2AIAgent/mod_manifest.json'
+    source_id = agent / 'STS2AIAgent/mod_id.json'
+    required = [package / name for name in _FULL_FILES] + [build, source_manifest, source_id]
+    for path in required:
+        _full_boundary(root, path)
+    missing = [str(path) for path in required if not path.is_file()]
+    if missing:
+        return package, None, None, missing
+    hashes = {name: sha256(package / name) for name in _FULL_FILES}
+    manifest = _full_json(source_manifest)
+    mod_id = _full_json(package / 'mod_id.json')
+    if (mod_id != _full_json(source_id) or manifest.get('pck_name') != 'STS2AIAgent'
+            or manifest['version'] != mod_id['version']
+            or any(manifest.get(key) != value for key, value in mod_id.items())
+            or _pck_manifest(package / 'STS2AIAgent.pck') != manifest):
+        raise ValueError('完整包清单 id/version 或宿主构建清单不一致')
+    if hashes['STS2AIAgent.dll'] != sha256(build):
+        raise ValueError('完整包 DLL 与宿主 Release 构建不一致')
+    if any(sha256(package / name) != digest for name, digest in hashes.items()):
+        raise ValueError('完整包在清单校验期间变化，拒绝混合构建')
+    return package, mod_id['version'], hashes, []
+
+
+def _full_target_state(game, mods):
+    """Validate all managed targets and capture hashes with explicit ownership."""
+    _full_boundary(game, mods)
+    targets = {name: mods / name for name in _FULL_FILES}
+    for target in targets.values():
+        _full_boundary(game, target)
+        if target.exists() and not target.is_file():
+            raise ValueError(f'目标不是普通文件：{target}')
+
+    owner = targets['mod_id.json']
+    if owner.exists():
+        _full_json(owner, '已有 mod_id.json 归属')
+    elif any(targets[name].exists() for name in ('STS2AIAgent.dll', 'STS2AIAgent.pck')):
+        raise ValueError('已有 STS2AIAgent 资源缺少可确认归属的 mod_id.json')
+    return {name: sha256(path) if path.is_file() else None for name, path in targets.items()}
+
+
+def _full_cleanup(game, mods, path):
+    """Delete a transaction directory only while it still resolves inside this game's mods.
+
+    A failure path may run after `mods` was renamed and replaced with a junction elsewhere; rmtree
+    follows it and would delete unrelated files outside the game. Re-check every component first and
+    refuse rather than clean up something we can no longer prove is ours.
+    """
+    _full_boundary(game, mods)
+    _full_boundary(game, path)
+    root = mods.resolve()
+    resolved = path.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError(f'事务目录不在 mods 内，拒绝清理：{path}')
+    shutil.rmtree(path)
+
+
+def _full_game(paths):
+    # Unlike legacy install, an unreadable/invalid saved configuration is not
+    # equivalent to an absent configuration and must not select a fallback game.
+    try:
+        data = json.loads(paths.settings_path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'启动器配置无法读取：{paths.settings_path}：{exc}') from exc
+    entries = data.get('paths', {}) if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        raise ValueError(f'启动器配置 paths 必须是对象：{paths.settings_path}')
+    if 'game' in entries:
+        value = entries['game']
+        if not isinstance(value, str) or not value.strip() or '\0' in value:
+            raise ValueError(f'启动器配置 paths.game 无效：{paths.settings_path}')
+    game = find_game_dir(paths=paths)
+    if game is None:
+        raise ValueError(f'未找到游戏目录，请检查配置 {paths.settings_path} 的 paths.game')
+    return game
+
+
+def full_install(*, paths=None) -> dict:
+    """Opt-in first install / companion-resource update from the host build only.
+
+    Per-file replacements are atomic, not a crash-atomic multi-file operation.
+    Caught commit failures roll back; failed recovery retains verified backups.
+    """
+    paths = _paths(paths)
+    if paths.host_root is None or paths.settings_path is None:
+        return {'ok': False, 'action': 'none', 'message': '未配置宿主路径：需要 host_root 和 settings_path'}
+    work = None
+    changed = []
+    previous = {}
+    created_mods = False
+    try:
+        game = _full_game(paths)
+        mods = game / 'mods'
+        _full_target_state(game, mods)
+        package, version, hashes, missing = _full_package(paths)
+        if missing:
+            return {'ok': False, 'action': 'none', 'message': '缺少完整构建资源：' + ', '.join(missing),
+                    'missing_files': missing}
+        if game_running():
+            raise ValueError('游戏正在运行或进程检测失败，先完全退出再安装')
+        # The probe can take seconds, and a target can disappear or be replaced while it runs.
+        # Re-run the whole ownership/orphan check rather than re-reading only an owner that may
+        # now be gone: deleting mod_id.json mid-probe used to leave the DLL/PCK looking owned.
+        previous = _full_target_state(game, mods)
+        if previous == hashes:
+            return {'ok': True, 'action': 'current', 'message': '完整 Mod 三件套已经一致，无需操作',
+                    'version': version, 'backup': None, 'sha256': hashes}
+        created_mods = not mods.exists()
+        mods.mkdir(exist_ok=True)
+        _full_boundary(game, mods)
+        try:
+            work = Path(tempfile.mkdtemp(prefix='.sts2-full-', dir=mods))
+        except (OSError, ValueError):
+            if created_mods:
+                mods.rmdir()
+            raise
+        _full_boundary(game, work)
+        stage, backup = work / 'stage', work / 'backup'
+        _full_boundary(game, stage)
+        _full_boundary(game, backup)
+        stage.mkdir()
+        backup.mkdir()
+        for name in _FULL_FILES:
+            source = package / name
+            destination = stage / name
+            _full_boundary(paths.host_root, source)
+            _full_boundary(game, destination)
+            shutil.copy2(source, destination)
+            _full_boundary(paths.host_root, source)
+            if sha256(source) != hashes[name] or sha256(destination) != hashes[name]:
+                raise OSError(f'完整包暂存 SHA-256 校验失败：{name}')
+        # Finish and verify every backup before touching the first destination.
+        for name, digest in previous.items():
+            if digest is not None:
+                source, destination = mods / name, backup / name
+                _full_boundary(game, source)
+                _full_boundary(game, destination)
+                shutil.copy2(source, destination)
+                if sha256(destination) != digest:
+                    raise OSError(f'完整包备份 SHA-256 校验失败：{name}')
+        if game_running():
+            raise ValueError('游戏在暂存期间启动或进程检测失败，拒绝替换')
+        for name in _FULL_FILES:
+            _full_boundary(game, mods / name)
+            _full_boundary(mods, stage / name)
+            actual = sha256(mods / name) if (mods / name).is_file() else None
+            if actual != previous[name] or sha256(stage / name) != hashes[name]:
+                raise ValueError(f'目标或暂存资源在安装期间变化，校验失败：{name}')
+        for name in _FULL_FILES:
+            _full_boundary(game, mods / name)
+            os.replace(stage / name, mods / name)
+            changed.append(name)
+        if any(sha256(mods / name) != digest for name, digest in hashes.items()):
+            raise OSError('完整包目标 SHA-256 校验失败')
+        _full_cleanup(game, mods, stage)
+        kept = str(backup) if any(value is not None for value in previous.values()) else None
+        if kept is None:
+            _full_cleanup(game, mods, work)
+        return {'ok': True, 'action': 'full_installed', 'message': '已安装完整 Mod 三件套',
+                'version': version, 'backup': kept, 'sha256': hashes}
+    except (OSError, ValueError) as exc:
+        recovery_errors = []
+        for name in reversed(changed):
+            try:
+                _full_boundary(game, mods / name)
+                if previous[name] is None:
+                    (mods / name).unlink(missing_ok=True)
+                else:
+                    saved = work / 'backup' / name
+                    _full_boundary(mods, saved)
+                    if sha256(saved) != previous[name]:
+                        raise OSError(f'恢复备份校验失败：{name}')
+                    os.replace(saved, mods / name)
+            except (OSError, ValueError) as restore_exc:
+                recovery_errors.append(f'{name}：{restore_exc}')
+        if work is not None and not recovery_errors:
+            try:
+                _full_cleanup(game, mods, work)
+                if created_mods:
+                    mods.rmdir()
+            except (OSError, ValueError) as cleanup_exc:
+                recovery_errors.append(str(cleanup_exc))
+        result = {'ok': False, 'action': 'none', 'message': f'完整安装失败：{exc}'}
+        if recovery_errors:
+            result.update(rollback_failed=True, recovery_dir=str(work),
+                          message=result['message'] + '；回滚/清理失败：' + '; '.join(recovery_errors))
+        return result

@@ -242,6 +242,38 @@ internal static class JevAgentLogicTests
 
     // ---- JevOptionEnumerator: MAP ------------------------------------------
 
+    /// <summary>
+    /// Leaving the run is never offered to the execution model, on any screen.
+    /// </summary>
+    /// <remarks>
+    /// The live 2026-12-02 run quit the game twice from auto-play. The decision log recorded
+    /// <c>option_ids: ["save_and_quit"], probs: {"save_and_quit": 1}</c>: a decision model returns
+    /// confidence 1.0 for a single-candidate set (measured on the loopback Laya -- <c>save_and_quit</c>,
+    /// <c>abandon_run</c>, <c>end_turn</c> and a card play all score exactly 1.0000 alone), and the
+    /// state service publishes <c>save_and_quit</c> on every in-run screen including combat. So a frame
+    /// that enumerated nothing else cleared the confidence gate with certainty and executed it.
+    ///
+    /// The reference implementations do not have this hole because they never build a candidate from a
+    /// menu action at all: <c>alexmeckes/jev-the-spire</c> stops at unknown overlays rather than
+    /// abandoning a save, and <c>shoemoney/jev-the-spire2</c> waits on an empty candidate list
+    /// ("Waiting for the next playable state…") instead of acting. This pins the same rule here.
+    /// </remarks>
+    public static void Enumerate_NeverOffersLeavingTheRun()
+    {
+        // A MAP frame that also publishes the escape hatch: the node stays, the exit does not.
+        var map = JevOptionEnumerator.Enumerate(MapSnapshotWithQuit);
+        var mapIds = map.Select(o => o.Id).ToList();
+        Assert.False(mapIds.Contains("save_and_quit"), "save_and_quit must not be a candidate");
+        Assert.False(mapIds.Contains("abandon_run"), "abandon_run must not be a candidate");
+        Assert.True(mapIds.Contains("choose_map_node:0"), "the real decision survives the filter");
+
+        // A frame where the escape hatch is the ONLY action yields no candidates at all, which is what
+        // makes the loop wait instead of spending a confident "quit" (the exact 15:38:47 and 15:39:04
+        // records: option_ids == ["save_and_quit"], confidence 1).
+        var only = JevOptionEnumerator.Enumerate(OnlySaveAndQuitSnapshot);
+        Assert.Equal(0, only.Count);
+    }
+
     public static void Enumerate_MapNodeOptions()
     {
         var options = JevOptionEnumerator.Enumerate(MapSnapshot);
@@ -418,6 +450,47 @@ internal static class JevAgentLogicTests
   },
   "available_actions": [
     {"name": "choose_map_node", "requires_index": true, "requires_target": false}
+  ]
+}
+""";
+
+    /// <summary>A MAP frame that also publishes both ways out of the run, as the state service does.</summary>
+    private const string MapSnapshotWithQuit = """
+{
+  "state": {
+    "screen": "MAP",
+    "available_actions": ["save_and_quit", "abandon_run", "choose_map_node"],
+    "map": {
+      "options": [
+        {"i": 0, "line": "Monster (0,1)"}
+      ]
+    }
+  },
+  "available_actions": [
+    {"name": "save_and_quit", "requires_index": false, "requires_target": false},
+    {"name": "abandon_run", "requires_index": false, "requires_target": false},
+    {"name": "choose_map_node", "requires_index": true, "requires_target": false}
+  ]
+}
+""";
+
+    /// <summary>
+    /// The frame the 2026-12-02 run quit from: a combat that had dealt no hand yet, so the only action
+    /// the state service published was the escape hatch.
+    /// </summary>
+    private const string OnlySaveAndQuitSnapshot = """
+{
+  "state": {
+    "screen": "COMBAT",
+    "available_actions": ["save_and_quit"],
+    "combat": {
+      "hand": [],
+      "enemies": [{"i": 0, "name": "Louse", "current_hp": 12, "is_alive": true}],
+      "player": {"current_hp": 70, "max_hp": 80, "energy": 3, "block": 0}
+    }
+  },
+  "available_actions": [
+    {"name": "save_and_quit", "requires_index": false, "requires_target": false}
   ]
 }
 """;

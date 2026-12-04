@@ -60,7 +60,8 @@ internal sealed partial class AgentRuntime
         string? jevFallbackReason = null, string? jevAttemptedAction = null,
         double? jevAttemptedConfidence = null, long? jevElapsedMilliseconds = null,
         string? lethalGateReason = null, string? lethalGateFrom = null,
-        string? decisionSource = null, AgentTurnTimings? timings = null)
+        string? decisionSource = null, AgentTurnTimings? timings = null,
+        DecisionEvidence? evidence = null)
     {
         string? activeRun;
         // An explicit pre-action snapshot may deliberately be unknown (menu action). Do not fill
@@ -72,7 +73,7 @@ internal sealed partial class AgentRuntime
             jevFallbackReason: jevFallbackReason, jevAttemptedAction: jevAttemptedAction,
             jevAttemptedConfidence: jevAttemptedConfidence, jevElapsedMilliseconds: jevElapsedMilliseconds,
             lethalGateReason: lethalGateReason, lethalGateFrom: lethalGateFrom,
-            decisionSource: decisionSource, timings: timings);
+            decisionSource: decisionSource, timings: timings, evidence: evidence);
     }
 
     // Writers are serialized without blocking history updates on IO. A failed save stays pending

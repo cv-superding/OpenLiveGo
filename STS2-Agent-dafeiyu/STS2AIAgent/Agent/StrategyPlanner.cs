@@ -114,7 +114,7 @@ internal sealed class StrategyPlanner
 
         // The planner honors the same per-request timeout the play loop does; a stalled plan must
         // not outwait the requests it plans for.
-        var timeout = settings.LlmRequestTimeoutSeconds is > 0 ? TimeSpan.FromSeconds(settings.LlmRequestTimeoutSeconds.Value) : (TimeSpan?)null;
+        var timeout = TimeSpan.FromSeconds(settings.ResolveLlmRequestTimeoutSeconds());
         var client = _factory.Create(resolved.Endpoint, timeout);
         if (tryBeginRequest != null && !await tryBeginRequest(cancellationToken)) return (false, null);
         cancellationToken.ThrowIfCancellationRequested();

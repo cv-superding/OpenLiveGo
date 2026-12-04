@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using STS2AIAgent.Agent;
 using STS2AIAgent.Config;
 using STS2AIAgent.Llm;
@@ -204,6 +204,291 @@ internal static class ActIndexValidatorTests
 
 internal static class AgentLoopTests
 {
+    public static IEnumerable<(string Name, Func<Task> Body)> AllFluid()
+    {
+        yield return ("FluidNarration.AfterCommit", FluidNarrationReturnsReceiptBeforeSpeechAndKeepsGuidance);
+        yield return ("FluidNarration.LegacyBefore", LegacyNarrationStillPrecedesAction);
+        yield return ("FluidNarration.LatestWins", FluidNarrationQueueKeepsOnlyNewestPendingMove);
+        yield return ("FluidNarration.ExpiryAndCancel", FluidNarrationQueueDropsExpiredAndCanceledMoves);
+        yield return ("FluidNarration.FailureKeepsReceipt", FailedNarrationNeverReplaysAcceptedAction);
+        yield return ("FluidNarration.LiveTimeout", () => Task.Run(ClientCreationUsesLiveTimeoutResolver));
+        yield return ("FluidNarration.MeasuredTimings", StageTimingsMeasureActualWorkAndDoNotChangeAccounting);
+        yield return ("FluidNarration.SourcesAndCancelTiming", TimingsKeepPlanJevAndCanceledReceipts);
+        yield return ("FluidNarration.PlannerTimeout", PlannerUsesLiveTimeoutResolver);
+        yield return ("FluidNarration.NewRun", FluidNarrationNewRunDropsOldPending);
+    }
+
+    // A held narrator is an external boundary, not a held bridge: in fluid mode the accepted
+    // action and its accounting must return even while that boundary is still waiting.
+    public static async Task FluidNarrationReturnsReceiptBeforeSpeechAndKeepsGuidance()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bridge = new FakeBridge();
+        var settings = AgentSettings.CreateDefault();
+        settings.FluidPlayEnabled = true;
+        string? narrated = null;
+        var narrator = new NarrationDispatcher(async (move, token) =>
+        {
+            Assert.Equal(1, bridge.ActCalls, "Narration must follow the committed bridge action.");
+            narrated = move.Reason;
+            started.TrySetResult();
+            await release.Task.WaitAsync(token);
+        });
+        var factory = new ScriptedClientFactory(new[] { new LlmCompletion
+        {
+            Reasoning = "private-model-reasoning",
+            ToolCalls = new[] { new LlmToolCall { Id = "a", Name = "act",
+                ArgumentsJson = """{"action":"play_card","card_index":0,"reason":"public move sk-secret123456"}""" } }
+        } });
+        var loop = new AgentLoop(bridge, factory, () => settings, narration: narrator)
+        {
+            GuidanceSource = _ => Task.FromResult<ViewerGuidance?>(Board(8, ("viewer", "keep block")))
+        };
+        try
+        {
+            var turn = loop.PlayOnceAsync(CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var result = await turn.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal("play_card", result.Acted);
+            Assert.Equal(1, result.RequestsSpent);
+            Assert.Null(result.Error);
+            Assert.True(Said(factory.LastRequest, "keep block"));
+            Assert.False(narrated!.Contains("private-model-reasoning"));
+            Assert.False(narrated.Contains("sk-secret123456"));
+        }
+        finally { release.TrySetResult(); await narrator.Completion; }
+    }
+
+    public static async Task LegacyNarrationStillPrecedesAction()
+    {
+        var bridge = new FakeBridge();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var narrator = new NarrationDispatcher(async (_, token) =>
+        {
+            Assert.Equal(0, bridge.ActCalls);
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+        });
+        var factory = new ScriptedClientFactory(new[] { new LlmCompletion { ToolCalls = new[]
+        {
+            new LlmToolCall { Id = "a", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0}""" }
+        } } });
+        var turn = new AgentLoop(bridge, factory, AgentSettings.CreateDefault, narration: narrator)
+            .PlayOnceAsync(CancellationToken.None);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(turn.IsCompleted);
+            Assert.Equal(0, bridge.ActCalls);
+        }
+        finally { release.TrySetResult(); }
+        Assert.Equal("play_card", (await turn).Acted);
+    }
+
+    public static async Task FluidNarrationQueueKeepsOnlyNewestPendingMove()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var narrator = new NarrationDispatcher(async (move, token) =>
+        {
+            lock (sent) sent.Add(move.Action);
+            if (move.Action == "first")
+            {
+                firstStarted.TrySetResult();
+                await releaseFirst.Task.WaitAsync(token);
+            }
+        });
+        try
+        {
+            narrator.Enqueue(new NarrationMessage("first", null, null, null, null));
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            narrator.Enqueue(new NarrationMessage("replaced", null, null, null, null));
+            narrator.Enqueue(new NarrationMessage("latest", null, null, null, null));
+            releaseFirst.TrySetResult();
+            await narrator.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+            lock (sent) Assert.True(sent.SequenceEqual(new[] { "first", "latest" }), "Only the newest queued move may be sent.");
+        }
+        finally { releaseFirst.TrySetResult(); await narrator.DisposeAsync(); }
+    }
+
+    public static async Task FluidNarrationQueueDropsExpiredAndCanceledMoves()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var narrator = new NarrationDispatcher(async (move, token) =>
+        {
+            lock (sent) sent.Add(move.Action);
+            if (move.Action == "first")
+            {
+                firstStarted.TrySetResult();
+                await releaseFirst.Task.WaitAsync(token);
+            }
+        }, timeToLive: TimeSpan.FromMilliseconds(40));
+        using var canceled = new CancellationTokenSource();
+        try
+        {
+            narrator.Enqueue(new NarrationMessage("first", null, null, null, null));
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            narrator.Enqueue(new NarrationMessage("expired", null, null, null, null));
+            await Task.Delay(70);
+            narrator.Enqueue(new NarrationMessage("canceled", null, null, null, null), canceled.Token);
+            canceled.Cancel();
+            releaseFirst.TrySetResult();
+            await narrator.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+            lock (sent) Assert.True(sent.SequenceEqual(new[] { "first" }), "Expired and canceled speech must not be sent later.");
+        }
+        finally { releaseFirst.TrySetResult(); await narrator.DisposeAsync(); }
+    }
+
+    public static async Task FailedNarrationNeverReplaysAcceptedAction()
+    {
+        var settings = AgentSettings.CreateDefault();
+        settings.FluidPlayEnabled = true;
+        var narrator = new NarrationDispatcher((_, _) => Task.FromException(new InvalidOperationException("private secret")));
+        var bridge = new FakeBridge();
+        var factory = new ScriptedClientFactory(new[] { new LlmCompletion { ToolCalls = new[]
+        {
+            new LlmToolCall { Id = "a", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0}""" }
+        } } });
+        var result = await new AgentLoop(bridge, factory, () => settings, narration: narrator).PlayOnceAsync(CancellationToken.None);
+        await narrator.Completion;
+        Assert.Equal("play_card", result.Acted);
+        Assert.Null(result.Error);
+        Assert.Equal(1, bridge.ActCalls);
+        Assert.Equal(1, factory.Requests.Count);
+        Assert.Equal(1L, narrator.FailureCount);
+    }
+
+    public static async Task PlannerUsesLiveTimeoutResolver()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var factory = new ScriptedClientFactory(Array.Empty<LlmCompletion>());
+        var planner = new StrategyPlanner(factory, () => settings, new StrategyStore());
+        await planner.RefreshAsync("{}", CancellationToken.None);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(600), factory.LastTimeout);
+        settings.FluidPlayEnabled = true;
+        await planner.RefreshAsync("{}", CancellationToken.None);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(90), factory.LastTimeout);
+        settings.LlmRequestTimeoutSeconds = 17;
+        await planner.RefreshAsync("{}", CancellationToken.None);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(17), factory.LastTimeout);
+    }
+
+    public static async Task FluidNarrationNewRunDropsOldPending()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        await using var narrator = new NarrationDispatcher(async (move, _) =>
+        {
+            sent.Add(move.Action);
+            started.TrySetResult();
+            await release.Task;
+        });
+        var settings = AgentSettings.CreateDefault();
+        settings.FluidPlayEnabled = true;
+        var bridge = new FakeBridge();
+        var factory = new ScriptedClientFactory(new[] { new LlmCompletion { ToolCalls = new[]
+        {
+            new LlmToolCall { Id = "a", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0}""" }
+        } } });
+        var loop = new AgentLoop(bridge, factory, () => settings, narration: narrator);
+        try
+        {
+            await loop.PlayOnceAsync(CancellationToken.None);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            narrator.Enqueue(new NarrationMessage("stale", null, null, null, null));
+            bridge.CompactStateJson = """{"screen":"MAIN_MENU","run_id":"new-run","available_actions":[]}""";
+            await loop.PlayOnceAsync(CancellationToken.None);
+        }
+        finally { release.TrySetResult(); }
+        await narrator.Completion.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(sent.SequenceEqual(new[] { "play_card" }), "A new run without an action still invalidates old speech.");
+        Assert.Equal(1, bridge.ActCalls);
+    }
+
+    public static void ClientCreationUsesLiveTimeoutResolver()
+    {
+        var settings = AgentSettings.CreateDefault();
+        var factory = new ScriptedClientFactory(Array.Empty<LlmCompletion>());
+        var loop = new AgentLoop(new FakeBridge(), factory, () => settings);
+        loop.CreateClient(settings.Endpoints[0]);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(600), factory.LastTimeout);
+        settings.FluidPlayEnabled = true;
+        loop.CreateClient(settings.Endpoints[0]);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(90), factory.LastTimeout);
+        settings.LlmRequestTimeoutSeconds = 17;
+        loop.CreateClient(settings.Endpoints[0]);
+        Assert.Equal<TimeSpan?>(TimeSpan.FromSeconds(17), factory.LastTimeout);
+    }
+
+    public static async Task TimingsKeepPlanJevAndCanceledReceipts()
+    {
+        var (_, _, planned) = PlannedTurn(PlanState(string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true))));
+        await planned.PlayOnceAsync(CancellationToken.None);
+        var plan = await planned.PlayOnceAsync(CancellationToken.None);
+        using var planJson = JsonDocument.Parse(JsonSerializer.Serialize(plan));
+        Assert.True(planJson.RootElement.TryGetProperty("decisionSource", out var planSource), "A planned move must identify its source.");
+        Assert.Equal("plan", planSource.GetString());
+        Assert.Equal(0, plan.RequestsSpent);
+        var settings = AgentSettings.CreateDefault();
+        settings.DualLayerSoloEnabled = true;
+        var jev = await new AgentLoop(new FakeBridge(), new ScriptedClientFactory(Array.Empty<LlmCompletion>()), () => settings,
+            decider: new StaticDecider(new ExecutionDecision { Action = "end_turn", Confidence = 0.9, RequestsSpent = 1 }),
+            strategyStore: new StrategyStore()).PlayOnceAsync(CancellationToken.None);
+        using var jevJson = JsonDocument.Parse(JsonSerializer.Serialize(jev));
+        Assert.Equal("jev", jevJson.RootElement.GetProperty("decisionSource").GetString());
+        using var stop = new CancellationTokenSource();
+        var bridge = new FakeBridge { AfterActCompactStateJson = """{"screen":"STOP","available_actions":[]}""" };
+        var client = new ScriptedClientFactory(new[] { new LlmCompletion { ToolCalls = new[]
+        {
+            new LlmToolCall { Id = "a", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0}""" }
+        } } });
+        try
+        {
+            await new AgentLoop(bridge, client, AgentSettings.CreateDefault).PlayOnceAsync(stop.Token,
+                state => { if (state.Contains("STOP")) { stop.Cancel(); stop.Token.ThrowIfCancellationRequested(); } });
+            throw new Exception("Expected cancellation after acceptance.");
+        }
+        catch (AgentTurnCanceledException ex)
+        {
+            Assert.Equal("play_card", ex.Receipt.Acted);
+            Assert.Equal(1, ex.Receipt.RequestsSpent);
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(ex.Receipt));
+            Assert.True(json.RootElement.TryGetProperty("timings", out _), "Cancellation retains real timing and accounting.");
+        }
+    }
+
+    public static async Task StageTimingsMeasureActualWorkAndDoNotChangeAccounting()
+    {
+        var factory = new ScriptedClientFactory(new[] { new LlmCompletion { ToolCalls = new[]
+        {
+            new LlmToolCall { Id = "a", Name = "act", ArgumentsJson = """{"action":"play_card","card_index":0}""" }
+        } } }) { OnRequest = () => Thread.Sleep(25) };
+        var loop = new AgentLoop(new FakeBridge(), factory, AgentSettings.CreateDefault)
+        {
+            GuidanceSource = async _ => { await Task.Delay(20); return null; }
+        };
+        var result = await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal(1, result.RequestsSpent);
+        Assert.Equal(1, factory.Requests.Count);
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result));
+        Assert.True(json.RootElement.TryGetProperty("decisionSource", out var source), "The measured turn must serialize its decision source.");
+        Assert.Equal("model", source.GetString());
+        Assert.True(json.RootElement.TryGetProperty("timings", out var timings), "The measured turn must serialize timings.");
+        var stages = timings.GetProperty("stages");
+        Assert.True(stages.GetProperty("decision").GetDouble() >= 20);
+        Assert.True(stages.GetProperty("guidance").GetDouble() >= 15);
+        Assert.True(timings.GetProperty("totalMilliseconds").GetDouble() >= stages.GetProperty("decision").GetDouble());
+        using var legacy = JsonDocument.Parse(JsonSerializer.Serialize(new AgentTurnResult { RequestsSpent = 0 }));
+        Assert.False(legacy.RootElement.TryGetProperty("timings", out _));
+        Assert.False(legacy.RootElement.TryGetProperty("decisionSource", out _));
+    }
+
     public static async Task PauseAfterModelResponseDoesNotDispatchAct()
     {
         using var cancellation = new CancellationTokenSource();
@@ -464,6 +749,181 @@ internal static class AgentLoopTests
         Assert.Contains("\"tool\"", schema);
         Assert.Contains("\"reason\"", schema);
         Assert.Contains("shown to the player", schema, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static IEnumerable<(string Name, Func<Task> Body)> AllFallbackPlans()
+    {
+        yield return ("FallbackPlan.ReuseToolAndJson", FallbackPlanReusesOnlyTheBoundedCurrentTurn);
+        yield return ("FallbackPlan.StandaloneCannotOwnDual", StandalonePlanCannotBypassJevWhenDualIsEnabled);
+        yield return ("FallbackPlan.PlayerGuidanceWins", PlayerGuidanceOverridesFallbackPlan);
+        yield return ("FallbackPlan.ViewerGuidanceWins", ViewerGuidanceOverridesFallbackPlan);
+        yield return ("FallbackPlan.InvalidStateReplans", FallbackPlanKeepsExistingInvalidationBoundaries);
+        yield return ("FallbackPlan.TwelveStepCap", FallbackPlanKeepsTwelveStepCap);
+        yield return ("FallbackPlan.NoPlanStillUsesJev", FallbackWithoutThenStillAsksJev);
+    }
+
+    private const string FallbackPlanAct = """{"action":"play_card","card_index":0,"target_index":0,"reason":"Strike, block, Bash, end.","then":[{"action":"play_card","card_id":"DEFEND"},{"action":"play_card","card_id":"BASH","target_index":0},{"action":"end_turn"}]}""";
+    private static LlmCompletion PlanReply(bool tools = true, string? act = null) => new()
+    {
+        Content = tools ? null : act ?? FallbackPlanAct,
+        ToolCalls = tools ? new[] { new LlmToolCall { Id = "fallback-plan", Name = "act", ArgumentsJson = act ?? FallbackPlanAct } } : Array.Empty<LlmToolCall>(),
+        Usage = new LlmUsage { PromptTokens = 8, CompletionTokens = 4, TotalTokens = 12 }
+    };
+
+    private static (FakeBridge Bridge, ScriptedClientFactory Factory, StaticDecider Decider, AgentSettings Settings, AgentLoop Loop) FallbackPlannedTurn(
+        bool tools = true, Func<string, (string Id, string Text)?>? instruction = null, string? act = null)
+    {
+        var bridge = new FakeBridge
+        {
+            CompactStateJson = PlanState(string.Join(",", PlanStrike, PlanCard(1, "DEFEND"), PlanCard(2, "BASH", true))),
+            AvailableActionsJson = """[{"name":"play_card","requires_index":true},{"name":"end_turn"}]"""
+        };
+        var settings = AgentSettings.CreateDefault();
+        settings.DualLayerSoloEnabled = true;
+        settings.Models[0].SupportsTools = tools;
+        settings.Models[0].SupportsVision = false;
+        var model = new ScriptedClientFactory(new[] { PlanReply(tools, act) });
+        var decider = new StaticDecider(new ExecutionDecision
+        {
+            Action = "play_card", CardIndex = 0, TargetIndex = 0, Confidence = 0.106, Error = "jev provider request timed out",
+            RequestsSpent = 1, JevElapsedMilliseconds = 3
+        });
+        var loop = new AgentLoop(bridge, model, () => settings, decider: decider, strategyStore: new StrategyStore(),
+            confidenceThreshold: () => 0.35, peekPlayInstruction: instruction,
+            narration: new NarrationDispatcher((_, _) => Task.CompletedTask))
+        { GuidanceSource = _ => Task.FromResult<ViewerGuidance?>(null) };
+        return (bridge, model, decider, settings, loop);
+    }
+
+    private static async Task FallbackPlanReusesOnlyTheBoundedCurrentTurn()
+    {
+        foreach (var tools in new[] { true, false })
+        {
+            var (bridge, factory, decider, _, loop) = FallbackPlannedTurn(tools);
+            bridge.AfterActStates.Enqueue(PlanState(string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true))));
+            bridge.AfterActStates.Enqueue(PlanState(PlanCard(0, "BASH", true)));
+            bridge.AfterActStates.Enqueue(PlanState(""));
+            bridge.AfterActStates.Enqueue(PlanState(""));
+            var first = await loop.PlayOnceAsync(CancellationToken.None);
+            Assert.Equal("play_card", first.Acted);
+            Assert.Equal(2, first.RequestsSpent);
+            for (var step = 0; step < 3; step++)
+            {
+                var next = await loop.PlayOnceAsync(CancellationToken.None);
+                Assert.Equal(step == 2 ? "end_turn" : "play_card", next.Acted);
+                Assert.Equal("plan", next.DecisionSource);
+                Assert.Equal(0, next.RequestsSpent);
+                Assert.Null(next.JevElapsedMilliseconds);
+            }
+            Assert.Equal(1, decider.Calls, "One Jev attempt should own the fallback turn, not every card.");
+            Assert.Equal(1, factory.Requests.Count);
+            Assert.Equal(4, bridge.ActCalls);
+            // The turn/plan is over. A confident Jev, not a lingering fallback owner, decides next.
+            bridge.CompactStateJson = PlanState("").Replace("\"turn\":1", "\"turn\":2");
+            decider.Reply = _ => new ExecutionDecision { Action = "end_turn", Confidence = 0.9, RequestsSpent = 1 };
+            var after = await loop.PlayOnceAsync(CancellationToken.None);
+            Assert.Equal("jev", after.DecisionSource);
+            Assert.Equal(2, decider.Calls);
+            Assert.Equal(1, factory.Requests.Count);
+        }
+    }
+
+    private static async Task StandalonePlanCannotBypassJevWhenDualIsEnabled()
+    {
+        var (bridge, factory, decider, settings, loop) = FallbackPlannedTurn();
+        settings.DualLayerSoloEnabled = false;
+        bridge.AfterActStates.Enqueue(PlanState(string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true))));
+        await loop.PlayOnceAsync(CancellationToken.None);
+        settings.DualLayerSoloEnabled = true;
+        decider.Reply = _ => new ExecutionDecision { Action = "end_turn", Confidence = 0.9, RequestsSpent = 1 };
+        var next = await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal("end_turn", next.Acted);
+        Assert.Equal("jev", next.DecisionSource);
+        Assert.Equal(1, decider.Calls);
+        Assert.Equal(1, factory.Requests.Count);
+    }
+
+    private static async Task PlayerGuidanceOverridesFallbackPlan()
+    {
+        (string Id, string Text)? queued = null;
+        var (bridge, factory, decider, _, loop) = FallbackPlannedTurn(instruction: _ => queued);
+        bridge.AfterActStates.Enqueue(PlanState(string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true))));
+        await loop.PlayOnceAsync(CancellationToken.None);
+        queued = ("player-1", "Hold the block and inspect the enemy.");
+        await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal(1, decider.Calls);
+        Assert.Equal(1, bridge.ActCalls, "A queued player instruction must prevent the cached DEFEND.");
+        Assert.True(Said(factory.Requests[1], "Hold the block"));
+    }
+
+    private static async Task ViewerGuidanceOverridesFallbackPlan()
+    {
+        var (bridge, factory, decider, _, loop) = FallbackPlannedTurn();
+        ViewerGuidance? board = null;
+        loop.GuidanceSource = _ => Task.FromResult(board);
+        bridge.AfterActStates.Enqueue(PlanState(string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true))));
+        await loop.PlayOnceAsync(CancellationToken.None);
+        board = Board(42, ("Viewer", "Inspect before blocking"));
+        await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal(1, decider.Calls);
+        Assert.Equal(1, bridge.ActCalls);
+        Assert.True(Said(factory.Requests[1], "Inspect before blocking"));
+        Assert.True(Said(factory.Requests[1], "Steps you had not played yet"));
+    }
+
+    private static async Task FallbackPlanKeepsExistingInvalidationBoundaries()
+    {
+        var hand = string.Join(",", PlanCard(0, "DEFEND"), PlanCard(1, "BASH", true));
+        foreach (var nextState in new[]
+        {
+            PlanState(hand).Replace("\"turn\":1", "\"turn\":2"),
+            PlanState(hand).Replace("\"r1\"", "\"r2\""),
+            """{"screen":"REWARD","run_id":"r1","turn":1,"available_actions":["end_turn"]}""",
+            PlanState(hand + "," + PlanCard(2, "ANGER")),
+            PlanState(hand).Replace("\"combat\":{", "\"selection\":{},\"combat\":{")
+        })
+        {
+            var (bridge, factory, decider, _, loop) = FallbackPlannedTurn();
+            bridge.AfterActStates.Enqueue(nextState);
+            await loop.PlayOnceAsync(CancellationToken.None);
+            await loop.PlayOnceAsync(CancellationToken.None);
+            Assert.Equal(1, bridge.ActCalls, "A fallback plan must never act beyond its original frame scope.");
+            Assert.True(factory.Requests.Count > 1 || decider.Calls > 1);
+        }
+    }
+
+    private static async Task FallbackPlanKeepsTwelveStepCap()
+    {
+        var repeats = string.Join(",", Enumerable.Repeat("{\"action\":\"play_card\",\"card_id\":\"DEFEND\"}", 15));
+        var act = "{\"action\":\"play_card\",\"card_index\":0,\"target_index\":0,\"then\":[" + repeats + "]}";
+        var (bridge, factory, decider, _, loop) = FallbackPlannedTurn(act: act);
+        var cards = Enumerable.Range(0, 15).Select(i => PlanCard(i, "DEFEND")).ToArray();
+        bridge.CompactStateJson = PlanState(PlanStrike + "," + string.Join(",", cards.Select((_, i) => PlanCard(i + 1, "DEFEND"))));
+        for (var left = 15; left >= 2; left--)
+            bridge.AfterActStates.Enqueue(PlanState(string.Join(",", Enumerable.Range(0, left).Select(i => PlanCard(i, "DEFEND")))));
+        await loop.PlayOnceAsync(CancellationToken.None);
+        for (var i = 0; i < 12; i++)
+        {
+            var step = await loop.PlayOnceAsync(CancellationToken.None);
+            Assert.Equal(0, step.RequestsSpent);
+            Assert.Equal("plan", step.DecisionSource);
+        }
+        Assert.Equal(13, bridge.ActCalls);
+        Assert.Equal(1, decider.Calls);
+        await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal(2, decider.Calls, "The thirteenth cached step must not execute.");
+        Assert.Equal(13, bridge.ActCalls);
+        Assert.True(factory.Requests.Count > 1);
+    }
+
+    private static async Task FallbackWithoutThenStillAsksJev()
+    {
+        var (bridge, factory, decider, _, loop) = FallbackPlannedTurn(act: """{"action":"play_card","card_index":0,"target_index":0}""");
+        await loop.PlayOnceAsync(CancellationToken.None);
+        await loop.PlayOnceAsync(CancellationToken.None);
+        Assert.Equal(2, decider.Calls);
+        Assert.True(factory.Requests.Count > 1);
+        Assert.Equal(1, bridge.ActCalls);
     }
 
     private const string PlanStrike = """{"i":0,"card_id":"STRIKE","playable":true,"target":"enemy","targets":[0]}""";
@@ -1084,9 +1544,14 @@ internal static class AgentLoopTests
     }
 
     /// <summary>
-    /// The vision path keeps the same order: the screenshot is supporting context, and it is not the
-    /// last thing the model reads before it is told to act.
+    /// Auto-play does not attach a screenshot, and the state still comes last when nothing is attached.
     /// </summary>
+    /// <remarks>
+    /// This test used to require the rendered view on every turn. That contract was the 83-second
+    /// decision: the play model declares <c>supportsVision</c>, so each low-confidence fallback captured
+    /// and attached the frame while the compact state already carried the same hand, HP, block, energy,
+    /// intents and legal actions. Screenshots remain reachable through the explicit read tools.
+    /// </remarks>
     public static async Task PlayOnce_KeepsTheStateLastWhenVisionIsAttached()
     {
         var bridge = new FakeBridge();
@@ -1098,10 +1563,9 @@ internal static class AgentLoopTests
         await loop.PlayOnceAsync(CancellationToken.None);
 
         var messages = factory.LastRequest!.Messages;
-        Assert.Equal(1, bridge.CaptureCalls);
-        var screenshot = messages.ToList().FindIndex(message => message.ImageJpeg != null);
-        Assert.True(screenshot > 0, "the attached screenshot must be in the request");
-        Assert.True(screenshot < messages.Count - 2, "the screenshot must precede the state and the instruction");
+        Assert.Equal(0, bridge.CaptureCalls);
+        Assert.False(messages.Any(message => message.ImageJpeg != null),
+            "an auto-play turn must not attach a screenshot");
         Assert.Contains("Latest compact game state", messages[^2].Content);
         Assert.Contains("Choose the next legal action", messages[^1].Content);
     }
@@ -1165,7 +1629,7 @@ internal static class AgentLoopTests
             OptionHints = new Dictionary<string, string>(StringComparer.Ordinal) { ["play_card"] = "prefer attacks" },
             Source = "llm"
         });
-        var decider = new StaticDecider(new ExecutionDecision { Confidence = 0.1, Reason = "unsure" });
+        var decider = new StaticDecider(new ExecutionDecision { Confidence = 0.1, Reason = "unsure", Error = "jev provider request timed out" });
         var loop = new AgentLoop(bridge, factory, () => settings,
             decider: decider, strategyStore: store, confidenceThreshold: () => 0.35);
 
@@ -1205,7 +1669,7 @@ internal static class AgentLoopTests
         var settings = AgentSettings.CreateDefault();
         settings.DualLayerSoloEnabled = true;
         var store = new StrategyStore();
-        var decider = new StaticDecider(new ExecutionDecision { Confidence = 0.1, Reason = "unsure" });
+        var decider = new StaticDecider(new ExecutionDecision { Confidence = 0.1, Reason = "unsure", Error = "jev provider request timed out" });
         var loop = new AgentLoop(bridge, factory, () => settings,
             decider: decider, strategyStore: store, confidenceThreshold: () => 0.35);
 
@@ -1218,6 +1682,8 @@ internal static class AgentLoopTests
     private sealed class StaticDecider : IActionDecider
     {
         private readonly ExecutionDecision _decision;
+        public int Calls { get; private set; }
+        public Func<int, ExecutionDecision>? Reply { get; set; }
 
         public StaticDecider(ExecutionDecision decision)
         {
@@ -1226,7 +1692,8 @@ internal static class AgentLoopTests
 
         public Task<ExecutionDecision> DecideAsync(string snapshotJson, PlayStrategy strategy, CancellationToken cancellationToken)
         {
-            return Task.FromResult(_decision);
+            Calls++;
+            return Task.FromResult(Reply?.Invoke(Calls) ?? _decision);
         }
     }
 
@@ -1627,12 +2094,17 @@ internal static class AgentLoopTests
         public Action? OnRequest { get; set; }
         public Exception? CompleteThrows { get; set; }
 
-        public ILlmClient Create(LlmEndpoint endpoint, TimeSpan? requestTimeout = null) =>
-            new ScriptedClient(
+        public TimeSpan? LastTimeout { get; private set; }
+
+        public ILlmClient Create(LlmEndpoint endpoint, TimeSpan? requestTimeout = null)
+        {
+            LastTimeout = requestTimeout;
+            return new ScriptedClient(
                 _completions,
                 request => { LastRequest = request; Requests.Add(request); OnRequest?.Invoke(); },
                 CancelCompletions,
                 CompleteThrows);
+        }
     }
 
     private sealed class ScriptedClient : ILlmClient

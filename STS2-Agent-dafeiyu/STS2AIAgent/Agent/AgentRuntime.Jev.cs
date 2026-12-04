@@ -160,7 +160,7 @@ internal sealed partial class AgentRuntime
         // The play loop already owns recovery and accounting; do not hide extra attempts inside it.
         try
         {
-            var client = new JevClient(settings.JevBaseUrl, settings.JevApiKey, settings.JevModel, maxRetries: 0, requestTimeout: timeout);
+            var client = BuildJevClient(settings, timeout);
             // The recovery turn gate spans provider work and receipt accounting; the planner
             // reserves any concurrent request under the same gate. Check committed + pending
             // attempts before EACH Jev transport call, while the decider owns a single turn deadline.
@@ -168,7 +168,11 @@ internal sealed partial class AgentRuntime
                 allowAttempt: attemptsSoFar =>
                 {
                     lock (_gate) return _budgetGuard.CheckBudget(extraRequests: attemptsSoFar) == null;
-                });
+                },
+                // Local Laya needs real state too, but cannot take the full deck/glossary catalog.
+                // A local OpenAI chat adapter is not Laya and keeps the normal request shape.
+                compactLocalState: !string.Equals(settings.JevProtocol, JevProtocols.Chat, StringComparison.OrdinalIgnoreCase)
+                    && IsLoopback(settings.JevBaseUrl));
         }
         catch (JevException ex) when (ex.Kind == JevExceptionKind.Config)
         {
@@ -176,6 +180,30 @@ internal sealed partial class AgentRuntime
             return null;
         }
     }
+
+    /// <summary>
+    /// True for an endpoint on this machine, which is where a local decision model lives.
+    /// </summary>
+    /// <remarks>
+    /// Loopback is the marker rather than a separate "local model" setting: it is what actually
+    /// distinguishes "no context budget worth spending" from "a hosted service that charges for the
+    /// state it reads", and it cannot drift out of step with the URL the player typed.
+    /// </remarks>
+    private static bool IsLoopback(string? baseUrl) =>
+        Uri.TryCreate((baseUrl ?? string.Empty).Trim(), UriKind.Absolute, out var uri)
+        && uri.IsLoopback;
+
+    /// <summary>
+    /// Builds the transport the configured protocol names. The chat transport asks the endpoint the
+    /// player already has, which is why it exists; it still reads only the Jev fields, so selecting it
+    /// cannot change the play or conversation model.
+    /// </summary>
+    private static IJevClient BuildJevClient(AgentSettings settings, TimeSpan timeout) =>
+        string.Equals(settings.JevProtocol, JevProtocols.Chat, StringComparison.OrdinalIgnoreCase)
+            ? new JevChatClient(settings.JevBaseUrl, settings.JevApiKey, settings.JevModel,
+                maxRetries: 0, requestTimeout: timeout)
+            : new JevClient(settings.JevBaseUrl, settings.JevApiKey, settings.JevModel,
+                maxRetries: 0, requestTimeout: timeout);
 
     /// <summary>The cached decider and the configuration fingerprint it was built from.</summary>
     private IActionDecider? _jevDecider;
@@ -193,7 +221,8 @@ internal sealed partial class AgentRuntime
         lock (_gate)
         {
             var fingerprint = _settings.HasJevConfigured()
-                ? string.Join('\n', _settings.JevBaseUrl, _settings.JevApiKey, _settings.JevModel, _settings.JevRequestTimeoutSeconds?.ToString() ?? "")
+                ? string.Join('\n', _settings.JevBaseUrl, _settings.JevApiKey, _settings.JevModel,
+                    _settings.JevProtocol, _settings.JevRequestTimeoutSeconds?.ToString() ?? "")
                 : string.Empty;
             if (fingerprint == _jevDeciderFingerprint)
             {
@@ -252,20 +281,19 @@ internal sealed partial class AgentRuntime
     public async Task<string> TestJevConnectionAsync(CancellationToken cancellationToken)
     {
         var settings = Settings;
-        if (string.IsNullOrWhiteSpace(settings.JevApiKey))
-        {
-            return Loc.T("未配置 Jev API Key。");
-        }
-
         if (string.IsNullOrWhiteSpace(settings.JevBaseUrl))
         {
             return Loc.T("未配置 Jev Base URL。");
         }
 
+        // No key check on purpose: a local decision model has no auth, and the hosted service answers
+        // 401 itself. Requiring a key here is what stopped the settings page from ever testing a
+        // loopback endpoint.
+
         try
         {
             var timeout = TimeSpan.FromSeconds(settings.JevRequestTimeoutSeconds is > 0 ? settings.JevRequestTimeoutSeconds.Value : 90);
-            var client = new JevClient(settings.JevBaseUrl, settings.JevApiKey, settings.JevModel, requestTimeout: timeout);
+            var client = BuildJevClient(settings, timeout);
             return await client.PingAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

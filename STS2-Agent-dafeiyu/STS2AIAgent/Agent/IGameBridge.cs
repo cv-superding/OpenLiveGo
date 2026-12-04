@@ -65,6 +65,16 @@ internal sealed class AgentTurnResult
 
     public string? ActResultJson { get; init; }
 
+    /// <summary>
+    /// The exact pre-action state the accepted action was chosen from, kept only so
+    /// <see cref="DecisionEvidence.Capture"/> can reference it. Never replayed and never sent to a
+    /// provider: it exists to prove what the decision saw, not to be re-decided.
+    /// </summary>
+    public string? PreStateJson { get; init; }
+
+    /// <summary>The action arguments exactly as executed, for the same evidence reference.</summary>
+    public string? ActionJson { get; init; }
+
     public string? Error { get; init; }
 
     public bool WaitingForGame { get; init; }
@@ -95,6 +105,17 @@ internal sealed class AgentTurnResult
     /// player's node choice — so the overlay reports a player wait instead of a stall.
     /// </summary>
     public bool WaitingForPlayer { get; init; }
+
+    /// <summary>
+    /// This combat turn belongs to an installed external combat solver (see
+    /// <see cref="ExternalCombatSolverPolicy"/>), so this build took no action on purpose.
+    /// </summary>
+    /// <remarks>
+    /// Kept separate from <see cref="WaitingForGame"/>: that one runs a wall clock and stops the
+    /// session after 150 s because a frame that never becomes actionable is a hang. A delegated
+    /// combat is not a hang -- the solver is playing it -- so it polls instead of counting down.
+    /// </remarks>
+    public bool DelegatedToExternalSolver { get; init; }
 
     public bool RequiresConfiguration { get; init; }
 

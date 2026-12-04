@@ -2,6 +2,17 @@
 
 > Release attribution is recorded against tags or release commits. Post-tag maintenance is listed separately; current validation limits are maintained in [PRODUCT_PLAN_CURRENT.md](https://github.com/CharTyr/STS2-Agent/blob/main/PRODUCT_PLAN_CURRENT.md).
 
+## v0.17.0 - 2026-12-03
+
+> 上游 v0.20.0 的能力移植与本轮战斗/构筑/解说修复。稳定性来自状态读取的分段隔离与 ABI 绑定报告；成本来自上下文预算与计划收尾的零请求结束回合；可解释性来自战斗数学与决策证据。离线验收数字见本节末尾；未通关的实机结论如实保留。
+
+- **状态读取的分段隔离与兼容性报告（移植自上游 v0.20.0）。** `/state` 的 19 个可选子段各自经过 `GuardStateSection`：某个过期界面或按钮读取抛异常时，只有该子段降级为 `null` 并记录故障，不再把整帧 `/state` 拖成 500。`GET /health.compatibility` 新增 `state_builder_faults[]` 与 `api_bindings[]`（愚者箭矢/旋律、Blitz/Dread 大厅、按模式的进阶上限等跨分支绑定），`status` 由反射成员、API 绑定与状态故障三者共同判定，任一项缺失即为 `degraded`。
+- **模型调用的成本与上限（移植自上游 v0.20.0）。** 每轮工具请求前用 `ContextBudget` 估算上下文，优先裁剪带 `ContextPart.History` 标记的历史；裁剪后仍超出窗口时明确报错并保留待处理指导，而不是发出一个会被服务商静默截断的请求（半帧状态做决策比不做更糟）。整回合计划执行完且已无可出牌/可用药水、回合非致死时，零请求结束回合。
+- **战斗数学与出牌顺序（移植自上游 v0.20.0）。** 新增 `CombatMathPolicy`：按每个敌人的意图（可格挡与穿透分开）算威胁与所需格挡，按每个敌人的格挡算每张牌的实际伤害，给出斩杀选项与最大格挡方案，并把星能/箭矢/充能球资源计入约束。它是纯计算、无游戏引用，可离线验证。
+- **决策证据与观战节拍。** `DecisionEvidence` 在动作被接受时捕获受限事实（构建号、局/回合、所选卡与目标身份、前后状态引用），`decisions.jsonl` 只在开关打开且三份快照自洽时携带；默认关闭。新增 `SpectatorHighlightMs`（默认 0）：出牌前的可跟随停顿，解说正在播放时跳过，因为它已经在给节奏。
+- **本轮修复**：战斗模拟按分支状态推进易伤/力量/敏捷/虚弱而非复用根帧预览；跨分支 `seen` 剪枝不再剪掉更强的兄弟；评分基于同一根状态到终局的累计事实；穿透伤害与落盘一致；Body Slam 叠格挡后重算；Rage 只在之后打出攻击时给格挡。构筑按"对当前牌组的边际收益"评分并让 skip 成为一等候选，商店复用同一套评分并同时比较价格、删牌价与预算。解说改为以真实 `audio_started` 为行动信号，语音继续播放而不等整句结束。
+- **已知仍未覆盖的战斗机制（分支内不重算，沿用根帧 preview）**：除易伤、力量、敏捷、格挡、虚弱、敌方格挡、多段每击独立取整、Rage 触发之外的其他增益/减益（脆弱、破甲、中毒、燃烧、仪式每回合成长等）。虚弱目前不回溯重算敌人本回合 incoming（不改变本回合斩杀判定）。多段牌若帧只给总数且不能被段数整除，按 1 段处理（宁可低估不虚构斩杀）。`ignores_block` 只认 `damage_preview` 单元格上的标记，纯文本解析出的攻击一律按可被格挡处理。
+
 ## v0.16.2 - 2026-09-24
 
 > Dual-layer evidence, observability, and the small leaks. The decision log now records what each frame offered the executor and marks LLM fallbacks; the planner's input is always parseable and extreme frames degrade to a skeleton; the overlay marks fallback decisions, shows the session's Jev/fallback split, and serves the redacted diagnostics over HTTP; reasoning streaming and the screenshot path no longer leak work per frame or per failed capture; the width sentinel re-logs on change. Verified offline (882 C# tests, 423 Python tests, all gates), live on yesterday's dual-layer evidence, and smoke-checked today (invite reason, diagnostics route, invite failure feedback).

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.RegularExpressions;
 using STS2AIAgent.Agent;
 using STS2AIAgent.Server;
@@ -133,7 +133,8 @@ internal static class AgentErrorEnvelopeTests
 
     public static void AgentLoopFailureCarriesTheEnvelope()
     {
-        var source = AgentSourceFixture.Read("STS2AIAgent/Agent/AgentLoop.cs");
+        // ExecuteActAsync lives in AgentLoop.Act.cs; the loop file only calls it.
+        var source = AgentSourceFixture.Read("STS2AIAgent/Agent/AgentLoop.Act.cs");
         var act = AgentSourceFixture.DeclarationBody(source, "Error)> ExecuteActAsync(");
 
         Assert.True(act.Contains("AgentErrorEnvelope.TryReadError", StringComparison.Ordinal),
@@ -143,7 +144,9 @@ internal static class AgentErrorEnvelopeTests
         Assert.False(act.Contains("new { error = ex.Message }", StringComparison.Ordinal),
             "The catch must no longer collapse the failure to ex.Message.");
 
-        var read = AgentSourceFixture.DeclarationBody(source, "private async Task<string> ExecuteReadToolAsync(");
+        var read = AgentSourceFixture.DeclarationBody(
+            AgentSourceFixture.Read("STS2AIAgent/Agent/AgentLoop.cs"),
+            "private async Task<string> ExecuteReadToolAsync(");
         Assert.True(read.Contains("AgentErrorEnvelope.Serialize", StringComparison.Ordinal),
             "Read tools must report failures with the same envelope.");
     }

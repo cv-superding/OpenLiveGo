@@ -50,6 +50,17 @@ def configure(*, host_root, settings_path):
 DEFAULT_MODEL = 'deepseek-flash'
 DEFAULT_BASE = 'https://api.deepseek.com/v1'
 
+# 执行层（Jev）的两个默认目标。托管服务要 key；本地 Laya 走 llama-server，没有鉴权。
+# 常量放在这里，界面只从读接口取，不在 JS 里再抄一份。
+DEFAULT_JEV_BASE = 'https://api.typesafe.ai'
+DEFAULT_JEV_MODEL = 'jev-latest'
+LOCAL_LAYA_BASE = 'http://127.0.0.1:9931'
+LOCAL_LAYA_MODEL = 'local'
+# Measured on 2026-12-02 against Laya-Q8_0: confidence on real STS2 combat frames ran 0.06-0.30.
+# The hosted default of 0.35 would reject every one of those, so the local preset lowers it.
+LOCAL_LAYA_CONFIDENCE = 0.2
+JEV_PROTOCOLS = ('systemone', 'chat')
+
 
 def settings_path() -> Path:
     appdata = os.environ.get('APPDATA')
@@ -72,6 +83,15 @@ def _tail(secret: str) -> str:
     return f'…{secret[-4:]}' if len(secret) > 4 else ('已设置' if secret else '')
 
 
+def _dual_mode(data: dict) -> str:
+    """执行层是否开着。单人和联机是两个独立开关，界面只显示“任一开着”。"""
+    if bool(data.get('dualLayerSoloEnabled', False)):
+        return 'solo'
+    if bool(data.get('dualLayerCoopEnabled', False)):
+        return 'coop'
+    return 'off'
+
+
 def read(*, paths=None) -> dict:
     # paths 是宿主/启动器路径，不是 Mod 的 settings.json；后者保持 APPDATA 契约。
     try:
@@ -91,6 +111,8 @@ def read(*, paths=None) -> dict:
     md = models[0] if isinstance(models[0], dict) else {}
 
     key = str(ep.get('apiKey') or '').strip()
+    jev_key = str(data.get('jevApiKey') or '').strip()
+    protocol = str(data.get('jevProtocol') or '').strip().lower()
     return {
         'ok': True,
         'path': str(path),
@@ -112,6 +134,25 @@ def read(*, paths=None) -> dict:
         },
         'conversationModelId': data.get('conversationModelId') or '',
         'playModelId': data.get('playModelId') or '',
+        # 执行层单独一组：它决定“这一张牌怎么打”，和上面的规划模型是两套配置。
+        'jev': {
+            'baseUrl': data.get('jevBaseUrl') or DEFAULT_JEV_BASE,
+            'model': data.get('jevModel') or DEFAULT_JEV_MODEL,
+            'protocol': protocol if protocol in JEV_PROTOCOLS else JEV_PROTOCOLS[0],
+            'apiKeySet': bool(jev_key),
+            'apiKeyTail': _tail(jev_key),
+            'dualLayerSolo': bool(data.get('dualLayerSoloEnabled', False)),
+            'dualLayerCoop': bool(data.get('dualLayerCoopEnabled', False)),
+            'dualLayerMode': _dual_mode(data),
+            'confidenceThreshold': data.get('jevConfidenceThreshold', 0.35),
+        },
+        'jevDefaults': {
+            'hostedBaseUrl': DEFAULT_JEV_BASE,
+            'hostedModel': DEFAULT_JEV_MODEL,
+            'localBaseUrl': LOCAL_LAYA_BASE,
+            'localModel': LOCAL_LAYA_MODEL,
+            'localConfidence': LOCAL_LAYA_CONFIDENCE,
+        },
     }
 
 
@@ -182,6 +223,10 @@ def write(payload: dict, *, paths=None) -> dict:
         data['conversationModelId'] = model_id
         data['playModelId'] = model_id
 
+    error = _apply_jev(data, payload)
+    if error:
+        return {'ok': False, 'message': error}
+
     # 原子写：先落临时文件再替换，避免写到一半断电留下半截 JSON
     tmp = path.with_suffix('.json.tmp')
     try:
@@ -197,3 +242,65 @@ def write(payload: dict, *, paths=None) -> dict:
         return {'ok': False, 'message': f'写入失败：{exc}'}
 
     return {'ok': True, 'message': '已保存。重新打开游戏后生效。', **read(paths=paths)}
+
+
+def _apply_jev(data: dict, payload: dict) -> str | None:
+    """执行层字段。返回错误文本，或 None 表示通过。
+
+    只写 jev* / dualLayer* 这几项。规划与对话模型走上面的 endpoint/models，
+    两个按钮互不影响是硬约束：切执行层不能顺手改掉“谁来规划”。
+    """
+    preset = str(payload.get('jevPreset') or '').strip().lower()
+    if preset:
+        if preset == 'local':
+            data['jevBaseUrl'] = LOCAL_LAYA_BASE
+            data['jevModel'] = LOCAL_LAYA_MODEL
+            data['jevProtocol'] = 'systemone'
+            # 本地 llama-server 没有鉴权；留一个托管服务的旧 key 只会让人以为配错了。
+            data['jevApiKey'] = ''
+            # 实测：Laya 在战斗帧上的 confidence 只有 0.06~0.30，托管服务的默认阈值 0.35 会让它
+            # 每一手都退回 LLM，看起来像“执行层打开了但没生效”。0.20 是实测里它答对时的上沿，
+            # 超过这个数才让它真出手。
+            data['jevConfidenceThreshold'] = LOCAL_LAYA_CONFIDENCE
+        elif preset == 'hosted':
+            data['jevBaseUrl'] = DEFAULT_JEV_BASE
+            data['jevModel'] = DEFAULT_JEV_MODEL
+            data['jevProtocol'] = 'systemone'
+        else:
+            return '未知的执行层预设'
+
+    base = str(payload.get('jevBaseUrl') or '').strip()
+    if base:
+        if not (base.startswith('http://') or base.startswith('https://')):
+            return '执行层 Base URL 要以 http:// 或 https:// 开头'
+        data['jevBaseUrl'] = base.rstrip('/')
+
+    jev_model = str(payload.get('jevModel') or '').strip()
+    if jev_model:
+        data['jevModel'] = jev_model[:120]
+
+    protocol = str(payload.get('jevProtocol') or '').strip().lower()
+    if protocol:
+        if protocol not in JEV_PROTOCOLS:
+            return '执行层协议只能是 systemone 或 chat'
+        data['jevProtocol'] = protocol
+
+    jev_key = str(payload.get('jevApiKey') or '').strip()
+    if payload.get('clearJevApiKey') is True:
+        data['jevApiKey'] = ''
+    elif jev_key:
+        data['jevApiKey'] = jev_key
+
+    if 'dualLayerSoloEnabled' in payload:
+        data['dualLayerSoloEnabled'] = bool(payload['dualLayerSoloEnabled'])
+    if 'dualLayerCoopEnabled' in payload:
+        data['dualLayerCoopEnabled'] = bool(payload['dualLayerCoopEnabled'])
+
+    if 'jevConfidenceThreshold' in payload:
+        try:
+            threshold = float(payload['jevConfidenceThreshold'])
+        except (TypeError, ValueError):
+            return '置信度阈值必须是 0 到 1 之间的数字'
+        data['jevConfidenceThreshold'] = min(1.0, max(0.0, threshold))
+
+    return None

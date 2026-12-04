@@ -47,6 +47,9 @@ internal static partial class Loc
         map["在你的窗口完成选择。这是正常等待，不是故障。"] =
             "Make your choice in your window. This is a normal wait, not a problem.";
         map["正在等游戏"] = "Waiting for the game";
+        map["战斗由外部求解器接管"] = "Combat is handled by the external solver";
+        map["这场战斗由已安装的战斗求解器出牌；本模组在地图、奖励、商店和篝火继续行动。"] =
+            "The installed combat solver is playing this fight; this mod keeps handling the map, rewards, shop and campfires.";
         map["动画或转场结束后会继续。这是正常等待。"] =
             "The AI continues once the animation or transition ends. This is a normal wait.";
         map["正在请求模型"] = "Asking the model";

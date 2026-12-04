@@ -88,6 +88,17 @@ internal static class ActIndexValidator
     private const string HandTargetPath = "combat.hand[].targets";
 
     /// <summary>
+    /// Whether this action is dispatched with an index, so a caller can tell "the only action left"
+    /// from "the only action left, which still needs a value".
+    /// </summary>
+    /// <remarks>
+    /// Ported from <c>CharTyr/STS2-Agent</c> v0.20.0. <see cref="AutopilotPolicy"/> needs it to refuse
+    /// an automatic dispatch: an action that requires an index cannot be taken without choosing one,
+    /// and choosing is exactly what that policy never does.
+    /// </remarks>
+    internal static bool RequiresIndex(string action) => OptionPaths.ContainsKey(action);
+
+    /// <summary>
     /// The index rejection for these parameters, or null when they are usable. Every rejection names
     /// the offending field, the submitted value, and the indices the latest payload offers for it.
     /// </summary>
@@ -365,12 +376,12 @@ internal static class ActIndexValidator
 
     private static bool TryReadIndex(JsonElement item, out int value)
     {
-        if (item.TryGetProperty("i", out var i) && i.TryGetInt32(out value))
+        if (item.TryGetProperty("i", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out value))
         {
             return true;
         }
 
-        if (item.TryGetProperty("index", out var index) && index.TryGetInt32(out value))
+        if (item.TryGetProperty("index", out var index) && index.ValueKind == JsonValueKind.Number && index.TryGetInt32(out value))
         {
             return true;
         }
@@ -400,6 +411,7 @@ internal static class ActIndexValidator
         {
             if (card.ValueKind != JsonValueKind.Object ||
                 !card.TryGetProperty("i", out var i) ||
+                i.ValueKind != JsonValueKind.Number ||
                 !i.TryGetInt32(out var value) ||
                 value != cardIndex)
             {
@@ -414,7 +426,7 @@ internal static class ActIndexValidator
             var list = new List<int>();
             foreach (var target in targets.EnumerateArray())
             {
-                if (target.TryGetInt32(out var targetIndex))
+                if (target.ValueKind == JsonValueKind.Number && target.TryGetInt32(out var targetIndex))
                 {
                     list.Add(targetIndex);
                 }

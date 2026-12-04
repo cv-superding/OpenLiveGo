@@ -1,4 +1,4 @@
-using STS2AIAgent.Agent;
+﻿using STS2AIAgent.Agent;
 using STS2AIAgent.Config;
 using STS2AIAgent.Llm;
 
@@ -6,6 +6,142 @@ namespace STS2AIAgent.Tests;
 
 internal static class AutoPlayRecoveryTests
 {
+    public static IEnumerable<(string Name, Func<Task> Body)> AllFluid()
+    {
+        yield return ("Fluid.Pacing.CachedActionGetsShortGap", FluidCachedActionGetsShortGap);
+        yield return ("Fluid.Pacing.ModelLatencyIsNotStacked", FluidModelLatencyIsNotStacked);
+        yield return ("Fluid.Pacing.OnlySettledSuccessUsesPreset", FluidOnlySettledSuccessUsesPreset);
+        yield return ("Fluid.Pacing.CancellationStopsNextAction", FluidCancellationStopsNextAction);
+        yield return ("Fluid.Pacing.BudgetStopsBeforePreset", FluidBudgetStopsBeforePreset);
+    }
+
+    // Invoke the real recovery loop against both the old and new optional-argument shape. The old
+    // loop still runs, exposing its unconditional 1200ms spacing as a behavioral red light.
+    private static Task RunFluidLoop(
+        Func<CancellationToken, Task<AgentTurnResult>> turn,
+        CancellationToken token,
+        Func<TimeSpan, CancellationToken, Task> delay,
+        Func<AgentTurnResult, TimeSpan, TimeSpan> spacing,
+        SessionBudgetGuard? budget = null)
+    {
+        var method = typeof(AutoPlayRecovery).GetMethod(nameof(AutoPlayRecovery.RunAsync))!;
+        var args = method.GetParameters().Select(parameter => parameter.Name switch
+        {
+            "turn" => (object)turn,
+            "report" => new Action<AgentTurnResult>(_ => { }),
+            "cancellationToken" => token,
+            "delay" => delay,
+            "budgetGuard" => budget,
+            "stepInterval" => new Func<TimeSpan>(() => TimeSpan.FromMilliseconds(1200)),
+            "settledActionSpacing" => spacing,
+            _ => parameter.DefaultValue
+        }).ToArray();
+        return (Task)method.Invoke(null, args)!;
+    }
+
+    private static async Task<List<TimeSpan>> FluidDelays(AgentTurnResult result, int modelLatencyMs = 0)
+    {
+        var delays = new List<TimeSpan>();
+        var turns = 0;
+        var settings = System.Text.Json.JsonSerializer.Deserialize<AgentSettings>("{\"FluidPlayEnabled\":true}")!;
+        try
+        {
+            await RunFluidLoop(async _ =>
+            {
+                if (++turns > 1) throw new AutoPlayStoppedException("fixture complete");
+                if (modelLatencyMs > 0) await Task.Delay(modelLatencyMs);
+                return result;
+            }, CancellationToken.None, (duration, _) =>
+            {
+                delays.Add(duration);
+                return Task.CompletedTask;
+            }, (receipt, elapsed) =>
+            {
+                var resolver = typeof(AgentSettings).GetMethod("ResolveAutoPlayStepDelay");
+                Assert.NotNull(resolver);
+                return (TimeSpan)resolver!.Invoke(settings, new object[] { receipt.RequestsSpent, elapsed })!;
+            });
+        }
+        catch (AutoPlayStoppedException ex) when (ex.Message == "fixture complete") { }
+        Assert.Equal(2, turns);
+        return delays;
+    }
+
+    private static async Task FluidCachedActionGetsShortGap()
+    {
+        var delays = await FluidDelays(new AgentTurnResult { Acted = "play_card", RequestsSpent = 0 });
+        Assert.Equal("250", string.Join(",", delays.Select(delay => delay.TotalMilliseconds)));
+    }
+
+    private static async Task FluidModelLatencyIsNotStacked()
+    {
+        var delays = await FluidDelays(new AgentTurnResult { Acted = "play_card", RequestsSpent = 1 }, modelLatencyMs: 300);
+        Assert.Equal(0, delays.Count, "A settled model turn already slower than the fluid gap must not add 1200ms.");
+    }
+
+    private static async Task FluidOnlySettledSuccessUsesPreset()
+    {
+        var cases = new (AgentTurnResult Result, string Expected)[]
+        {
+            (new() { Error = "network" }, "2000,1200"),
+            (new() { WaitingForGame = true }, "1000,1200"),
+            (new() { WaitingForGame = true, WaitingForPlayer = true }, "1000,1200"),
+            (new() { Acted = "play_card", WaitingForGame = true }, "1000,1200"),
+            (new() { Acted = "play_card", WaitingForPlayer = true }, "1200"),
+            (new() { Acted = " " }, "1200"),
+            (new() { Acted = "play_card", ExecutedUnsettled = true }, "2000,1200"),
+            (new() { ReasoningBudgetExhausted = true, Error = "reasoning" }, "2000,1200"),
+            (new() { Acted = "play_card", Error = "rejected" }, "2000,1200"),
+            (new(), "2000,1200")
+        };
+        foreach (var (result, expected) in cases)
+        {
+            var delays = await FluidDelays(result);
+            Assert.Equal(expected, string.Join(",", delays.Select(delay => delay.TotalMilliseconds)));
+        }
+    }
+
+    private static async Task FluidCancellationStopsNextAction()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var turns = 0;
+        try
+        {
+            await RunFluidLoop(_ =>
+            {
+                turns++;
+                return Task.FromResult(new AgentTurnResult { Acted = "play_card", RequestsSpent = 0 });
+            }, cancellation.Token, (duration, token) =>
+            {
+                Assert.Equal(TimeSpan.FromMilliseconds(250), duration);
+                cancellation.Cancel();
+                return Task.FromCanceled(token);
+            }, (_, _) => TimeSpan.FromMilliseconds(250));
+            throw new Exception("Expected cancellation");
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        Assert.Equal(1, turns);
+    }
+
+    private static async Task FluidBudgetStopsBeforePreset()
+    {
+        var turns = 0;
+        try
+        {
+            await RunFluidLoop(_ =>
+            {
+                turns++;
+                return Task.FromResult(new AgentTurnResult { Acted = "play_card", RequestsSpent = 1 });
+            }, CancellationToken.None,
+                (_, _) => throw new Exception("Budget stop must happen before pacing"),
+                (_, _) => throw new Exception("Budget stop must happen before spacing resolution"),
+                new SessionBudgetGuard(null, 1));
+            throw new Exception("Expected budget stop");
+        }
+        catch (AutoPlayStoppedException ex) { Assert.Equal(StopKindPolicy.Budget, ex.Kind); }
+        Assert.Equal(1, turns);
+    }
+
     public static async Task HttpFailuresKeepStatusWithoutStreamReplay()
     {
         foreach (var status in new[] { 401, 403, 404, 408, 429, 500, 503 })
@@ -429,7 +565,7 @@ internal static class AutoPlayRecoveryTests
     {
         var body = AgentSourceFixture.WithoutWhitespace(
             AgentSourceFixture.DeclarationBody(
-                AgentSourceFixture.Read("STS2AIAgent/Agent/AgentLoop.cs"),
+                AgentSourceFixture.Read("STS2AIAgent/Agent/AgentLoop.Act.cs"),
                 "private async Task<(string? Action, string ResultJson, string? Fingerprint, bool Unsettled, string? Error)> ExecuteActAsync("));
 
         Assert.Contains(

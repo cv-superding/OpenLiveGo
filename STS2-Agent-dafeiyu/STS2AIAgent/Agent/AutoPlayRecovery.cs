@@ -25,6 +25,18 @@ internal sealed class AutoPlayRecovery
         // indistinguishable from a hang: past the limit the run stops with a visible reason instead
         // of retrying silently forever. The limit is wall-clock, not turns -- a turn that waits out
         // its own 20-second timeout must not stretch the budget into tens of minutes.
+        // A delegated combat is not a hang: an installed external solver is playing that fight, so
+        // this loop polls instead of running the "waiting for the game" clock down. Nothing failed,
+        // so it must not spend the model retry budget either.
+        if (result.DelegatedToExternalSolver)
+        {
+            _waitingForGameSince = default;
+            _failures = 0;
+            _unsettled = 0;
+            _reasoningBudgetExhausted = 0;
+            return (null, null, TimeSpan.FromMilliseconds(250));
+        }
+
         if (result.WaitingForGame)
         {
             // A wait on the human player (the companion waiting for the host's map pick) is not a
@@ -149,7 +161,8 @@ internal sealed class AutoPlayRecovery
         Func<CancellationToken, Task>? afterTurn = null,
         Action<AgentTurnResult>? reportInterrupted = null,
         SemaphoreSlim? turnGate = null,
-        Func<TimeSpan>? stepInterval = null)
+        Func<TimeSpan>? stepInterval = null,
+        Func<AgentTurnResult, TimeSpan, TimeSpan>? settledActionSpacing = null)
     {
         var recovery = new AutoPlayRecovery();
         delay ??= Task.Delay;
@@ -174,6 +187,7 @@ internal sealed class AutoPlayRecovery
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (turnGate != null) await turnGate.WaitAsync(cancellationToken);
+            var turnStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             AgentTurnResult result;
             string? budgetReason;
             try
@@ -201,6 +215,7 @@ internal sealed class AutoPlayRecovery
                 // A waiting model turn must see this turn's receipt before it can start.
                 turnGate?.Release();
             }
+            var turnElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(turnStarted);
             cancellationToken.ThrowIfCancellationRequested();
             if (budgetReason != null) throw new AutoPlayStoppedException(budgetReason, StopKindPolicy.Budget);
             var next = recovery.Observe(result);
@@ -213,9 +228,15 @@ internal sealed class AutoPlayRecovery
                 if (budgetReason != null) throw new AutoPlayStoppedException(budgetReason, StopKindPolicy.Budget);
             }
             if (next.Delay > TimeSpan.Zero) await delay(next.Delay, cancellationToken);
-            // Pacing is separate from the recovery backoff above: recovery only waits when something
-            // went wrong, so a healthy loop used to run with no gap at all.
-            var spacing = stepInterval?.Invoke() ?? TimeSpan.Zero;
+            // Only confirmed, successful actions may use the preset. Keep every failure, animation,
+            // player wait and no-progress backoff in the legacy lane, including its extra spacing.
+            var settledSuccess = next.Delay == TimeSpan.Zero && result.Error == null &&
+                !string.IsNullOrWhiteSpace(result.Acted) && !result.ExecutedUnsettled &&
+                !result.WaitingForGame && !result.WaitingForPlayer && !result.ReasoningBudgetExhausted;
+            var spacing = settledSuccess && settledActionSpacing != null
+                ? settledActionSpacing(result, turnElapsed)
+                : stepInterval?.Invoke() ?? TimeSpan.Zero;
+            cancellationToken.ThrowIfCancellationRequested();
             if (spacing > TimeSpan.Zero) await delay(spacing, cancellationToken);
         }
     }

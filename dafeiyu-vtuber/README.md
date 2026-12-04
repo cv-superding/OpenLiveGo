@@ -25,7 +25,8 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 
 ## 特点
 
-- **先说后打**：Mod 每次出手前先问主播程序。值得说的一步，她先说完 Mod 才出牌，声音和画面对得上；不值得说的立刻放行。主播程序没开时不影响游戏。
+- **边说边打**：开启 Mod 的 `narrationOverlapEnabled` 后，收到播放器起播回执即继续动作，不等整句结束。主播程序按句合成，播放当前句时预合成下一句，最多两句在途；换局、取消或起播超时会取消未播内容。保留原先说后打模式，主播程序未开时不影响游戏。
+- **免费中文语音**：设置 `TTS_PROVIDER=edge`、`EDGE_TTS_VOICE=zh-CN-XiaoxiaoNeural` 可用 Edge 在线朗读，无需语音 API Key。有形象页时由浏览器播放；`audio.local_playback: true` 可在没有形象页时使用 Windows 本地播放器。起播依据浏览器 `playing` 或 WPF 播放位置前进，不把进程启动当成起播；不代表已测量物理扬声器输出。
 - **整回合规划**（Mod 补丁）：战斗中 AI 一次想好整回合的出牌顺序，后面几张不再调用模型；抽到新牌、弹出选择、目标死亡时把原计划交回去修改，而不是从零想。
 - **观众引导打法**：她回弹幕时顺便判断这是不是打法主意，是就挂到“观众建议板”上。打牌的 AI 在最近的衔接点看到建议，自己权衡要不要听（类似 Codex 的“引导”，不是排队执行的指令）；它采纳或拒绝谁的建议，她出手前会点名说一句。
 - **像人一样聊天**：回弹幕时叫出对方昵称；有心情、有直播间气氛；认得回头客；下播后写日记、整理熟人印象和直播间的梗，可选自动发一条 B站动态。
@@ -98,6 +99,7 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 ## 许可
 
 - 本仓库的代码和文档：[MIT](LICENSE)。
+- 分句并行合成/顺序送播适配自 [Open-LLM-VTuber 的 TTSTaskManager](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/blob/992309c0aa19845960228f880013d4685fde93b5/src/open_llm_vtuber/conversations/tts_manager.py)；Windows WPF 播放生命周期适配自 [sts2-coach](https://github.com/proto-git/sts2-coach/blob/81ec2d9ec52bd99d0e2ae5c91ce9ebaca159fab2/src/main/tts.ts)。两者均保留 MIT 许可及版权，见 `third_party/`；未复制 Live2D 模型或整套应用。位置起播回执、有限预合成和动作取消是本地适配，不是上游已有功能。
 - 形象素材 `overlay/avatar/packs/whale-maid/`、`overlay/avatar/packs/dsh-whale/`：**CC BY-NC-SA 4.0，仅限非商业使用**，署名见各目录的 `ATTRIBUTION.md`。
   - 原型「溟月」：B站 @上善无形；女仆鲸鱼娘（大肥鱼）设计：B站 @ZipZipPipe；dsh-whale 动画来自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)。
   - 这是社区二创形象，**不是 DeepSeek 官方形象**。原作者声明“不可以以任何形式商业化”，直播时请在直播间简介写明署名；想商用请换成自己的形象（改 `overlay/avatar/avatar.json` 的 `pack`）。

@@ -70,10 +70,28 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
                 continue
             if not hub.player_id:
                 continue  # Don't spend TTS credit if the avatar disappeared while thinking.
+            gate = topic.gate
+            overlap = gate is not None and getattr(gate, 'overlap', False)
+            if overlap:
+                # 起播窗口从「开始合成」才收紧：想台词的几秒（2-5s）不该吃掉给语音的预算。
+                gate.begin_speaking()
+                if gate.expired():
+                    log.info('Narration window closed before synthesis id=%s', gate.action_id)
+                    continue
             audio = await tts.synthesize(line['text'])
             voiced = time.monotonic()
+            if overlap and (gate.expired() or gate.cancel_event.is_set()):
+                # 合成期间窗口到点：这段音频作废，绝不晚播。动作那边早已放行，不会再等。
+                tts.store.protected.discard(audio['id'])
+                log.info('Discarded expired narration audio id=%s status=%s', gate.action_id, gate.status)
+                continue
             speech = {**line, **audio, 'topic_kind': topic.kind, 'source_ids': tuple(getattr(topic, 'source_ids', ()))}
-            reason = await hub.play(speech)
+            # 形象页真的出声时才放行动作：起播回执只通知一次，不是播放完成。
+            hub.on_audio_started = gate.audio_onset if overlap else None
+            try:
+                reason = await hub.play(speech)
+            finally:
+                hub.on_audio_started = None
             spoken = line['text'] if reason == 'ended' else None
             if spoken and plugins:
                 await plugins.on_speech(spoken)

@@ -1,6 +1,7 @@
 using System.Reflection;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Debug;
@@ -97,9 +98,15 @@ internal static class ReflectedGameMembers
         new(typeof(NUnlockRelicsScreen), "_relics", MemberKind.Field, false, "unlock.items"),
         new(typeof(NUnlockCardsScreen), "_cards", MemberKind.Field, false, "unlock.items"),
         new(typeof(NUnlockPotionsScreen), "_potions", MemberKind.Field, false, "unlock.items"),
-        new(typeof(NUnlockEpochScreen), "_unlockedEpochs", MemberKind.Field, false, "unlock.items"),
+        new(typeof(NUnlockTimelineScreen), "_erasToUnlock", MemberKind.Field, false, "unlock.items"),
         new(typeof(NUnlockCharacterScreen), "_character", MemberKind.Field, false, "unlock.items"),
         new(typeof(NUnlockCharacterScreen), "_epoch", MemberKind.Field, false, "unlock.items"),
+        // The player-scoped choice overloads are non-public while their read twins
+        // (GetOptionsForPlayer / GetEventForPlayer) are public. Without them the write path falls back
+        // to ChooseLocalOption, which resolves the same LocalPlayer the read path could not, so the
+        // options would be read through the slot index and chosen through the broken id.
+        new(typeof(RestSiteSynchronizer), "ChooseOption", MemberKind.Method, false, "choose_rest_option"),
+        new(typeof(EventSynchronizer), "ChooseOptionForEvent", MemberKind.Method, false, "choose_event_option"),
     };
 
     private static readonly Lazy<IReadOnlyDictionary<(Type, string), (Entry Entry, MemberInfo? Member)>> Resolved =
@@ -133,7 +140,7 @@ internal static class ReflectedGameMembers
             Field(typeof(NUnlockRelicsScreen), "_relics"),
             Field(typeof(NUnlockCardsScreen), "_cards"),
             Field(typeof(NUnlockPotionsScreen), "_potions"),
-            Field(typeof(NUnlockEpochScreen), "_unlockedEpochs"),
+            Field(typeof(NUnlockTimelineScreen), "_erasToUnlock"),
             Field(typeof(NUnlockCharacterScreen), "_character"),
             Field(typeof(NUnlockCharacterScreen), "_epoch"),
         }
@@ -201,11 +208,31 @@ internal static class ReflectedGameMembers
     /// The <c>compatibility</c> block of <c>GET /health</c>: whether this mod can still read the
     /// game it is running inside, and what stops working if it cannot.
     /// </summary>
-    internal static object BuildHealthSection()
+    internal static object BuildHealthSection() => BuildHealthSnapshot().Compatibility;
+
+    /// <summary>
+    /// The <c>status</c> and <c>compatibility</c> of <c>GET /health</c>, derived from one read so the
+    /// two can never disagree.
+    /// </summary>
+    /// <remarks>
+    /// <paramref name="stateFaults"/> is the per-section fault list from
+    /// <see cref="GameStateService.SectionFaults"/>: an active fault means one room or overlay
+    /// reader is throwing. That is exactly the breakage that leaves every other section readable,
+    /// so it must not be reported as <c>ready</c>.
+    /// </remarks>
+    internal static (string Status, object Compatibility) BuildHealthSnapshot(
+        IReadOnlyList<StateSectionFaultTracker.FaultSnapshot>? stateFaults = null)
     {
         var probes = Probes;
         var missing = Missing;
-        return new
+        var faults = stateFaults ?? GameStateService.SectionFaults.Snapshot();
+        var apiBindings = GameApiCompatibility.BuildHealthBindings();
+        var status = missing.Count == 0
+            && apiBindings.All(binding => !string.Equals(binding.status, "missing", StringComparison.Ordinal))
+            && faults.All(fault => !fault.active)
+            ? "ready"
+            : "degraded";
+        var compatibility = new
         {
             reflected_members_checked = probes.Count,
             reflected_members_missing = missing.Count,
@@ -214,7 +241,10 @@ internal static class ReflectedGameMembers
             missing_members = missing
                 .Select(probe => new { member = probe.Id, feature = probe.Feature })
                 .ToArray(),
+            api_bindings = apiBindings,
+            state_builder_faults = faults,
         };
+        return (status, compatibility);
     }
 
     /// <summary>
@@ -224,5 +254,5 @@ internal static class ReflectedGameMembers
     /// This used to be the literal <c>"ready"</c>, which made it the one field on the endpoint that
     /// could never be wrong and never be useful.
     /// </remarks>
-    internal static string ResolveStatus() => Missing.Count == 0 ? "ready" : "degraded";
+    internal static string ResolveStatus() => BuildHealthSnapshot().Status;
 }

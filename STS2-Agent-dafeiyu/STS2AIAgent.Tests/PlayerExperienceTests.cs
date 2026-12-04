@@ -391,6 +391,7 @@ internal static class PlayerExperienceTests
         CompanionProcessExited = false,
         WaitingForGame = false,
         WaitingForPlayer = false,
+        DelegatedToExternalSolver = false,
         RequestingModel = false,
         FinishingSubmittedAction = false,
         StopKind = null,

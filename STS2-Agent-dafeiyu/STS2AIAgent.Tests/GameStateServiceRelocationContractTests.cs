@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -34,10 +34,25 @@ namespace STS2AIAgent.Tests;
 /// flag the strategy text tells a model to trust. The player-played bomb stays out: it damages
 /// enemies, not the player who played it.
 ///
+/// <c>BuildStatePayload</c> was regenerated on 2026-12-03 when every optional state section began
+/// building behind its own guard (<c>GuardStateSection</c>): one stale overlay reader now drops only
+/// its own section and records a fault, instead of failing the whole <c>/state</c> with a 500. That is
+/// a deliberate body change, not a relocation.
+///
+/// <c>BuildHandCardPayload</c> was regenerated on 2026-12-03 when the hand card payload gained
+/// <c>block_preview</c>: block had no preview while damage did, so a block card was scored on its
+/// rules-text number and a board with Dexterity understated the defence available.
+///
 /// <c>GetAvailableMapNodes</c> and <c>BuildMapPayload</c> were regenerated on 2026-09-23 when the
 /// clickable-node filter moved from the stale <c>NMapPoint.IsEnabled</c> cache to the game's own
 /// travelability rule (<c>IsMapNodeClickable</c>): during the travel animation the cache kept
 /// <c>choose_map_node</c> advertised while the game ignored the click.
+///
+/// Six declarations were regenerated for the v0.114.0 API migration: the run ascension builders now
+/// pass the current <c>GameMode</c>, character-select payloads choose the standard or Blitz unlock
+/// maximum from the lobby mode, and unlock timeline entries read the model held by <c>EpochSlotData</c>.
+/// The changes are limited to those API-dependent declarations; all other pre-split hashes remain
+/// unchanged.
 /// </remarks>
 internal static class GameStateServiceRelocationContractTests
 {
@@ -57,7 +72,7 @@ internal static class GameStateServiceRelocationContractTests
         ["_crystalSphereEntityLookupWarningLogged"] = ("STS2AIAgent/Game/GameStateService.cs", "8cfbf4ecee8d49d9b44920162e162489a0d3efd8e49f94016e9dd3e42a7354af"),
         ["_crystalSphereButtonLookupWarningLogged"] = ("STS2AIAgent/Game/GameStateService.cs", "c16d410de6049f3e70e37296414fe3bd8af1ec1751280ab8f8e96eb0c9f86c82"),
         ["StartRunLobbyMaxPlayersField"] = ("STS2AIAgent/Game/GameStateService.cs", "19edb0e3c9f24ab60b3a0446ceb73aac1f773e4b31d22142439eb6ca3dcf973a"),
-        ["BuildStatePayload"] = ("STS2AIAgent/Game/GameStateService.cs", "819a16b1a8a7994557570d3317291a290f751a4934d85925b6c1f3308ebd9710"),
+        ["BuildStatePayload"] = ("STS2AIAgent/Game/GameStateService.cs", "ac2fad3e9d7ced68b0265ca927e88bdd7be7378fbc2b836cfca3bd3db937282b"),
         ["BuildSessionPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "c5ba61aed0a963ac73c60c7ac9890a010329625a5db703557d300b66ffc53795"),
         ["BuildAvailableActionsPayload"] = ("STS2AIAgent/Game/GameStateService.cs", "f94bfce253aebe76836b96be74844eac681be85f9448f50c96a7617bcd7fb1ad"),
         ["EnumerateAvailableActions"] = ("STS2AIAgent/Game/GameStateService.cs", "933b45a4c8c765a5bfd09471d850e956f54385168d3dc3ab02eed2643b9a66da"),
@@ -97,7 +112,7 @@ internal static class GameStateServiceRelocationContractTests
         ["GetCardRulesText"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "506dbaee5b3640bbf9daaeeafa27b35ea08cffd57f9ca95bd407430c8fbc4e44"),
         ["GetResolvedCardRulesText"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "b88f83a47ffc60f13ed0eab6218f415e99462d25d45aff0d1b5b88df53ce4bca"),
         ["BuildCardDynamicValuePayloads"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "ad1b70543b3a7dabfd053fdc19f1779e7f50111114a56381ef53eabff933755f"),
-        ["BuildAscensionEffectPayloads"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "5ed14eb94a37b66e63ac7412ae0ff234c75250bb7afde037fdd2061fc1f89b99"),
+        ["BuildAscensionEffectPayloads"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "291ee4ed6fd0e63df5e7d1a5f1ec79e61b5bf256b3909e992afc8a76c10f0597"),
         ["TryCoerceText"] = ("STS2AIAgent/Game/GameStateService.cs", "bcbd545c25921f20cf18e1887341635b364af4685b7c631290832b09e74cd08d"),
         ["NormalizeCardRulesText"] = ("STS2AIAgent/Game/GameStateService.cs", "9038d00cc5f79647568411e56dd18468d8b5104a1f19afd67cbbb578c1893e2a"),
         ["GetProceedButton"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "3677b9f438d88ed0cd3d9851593dd6bb406088d4bc58c450ae16af334349375d"),
@@ -123,18 +138,18 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildCombatPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "2b54101bd86e153369f9c157d59e4eaf62126e9a0a85caf146a0dd3a23918ead"),
         ["BuildCombatLethalRiskPayloads"] = ("STS2AIAgent/Game/GameStateService.CombatRisks.cs", "f8085db67fa7a5e0affb594b75fdfb232d34985b267badd28ea6024e346b10be"),
         ["IsSandpitPower"] = ("STS2AIAgent/Game/GameStateService.CombatRisks.cs", "c423a99fb0c84cd3e162998b8b4c44c59ded64397b1577867da1e608c3f82696"),
-        ["BuildRunPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "508e174d94ea305e2302be42f5db73510ebe2da5b4ac9c7008e972048d20cd11"),
+        ["BuildRunPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "eab8b8a6268ce9c92bee47213bbc877f3a0c3de16d0fb15a54485ecb8a13ff2c"),
         ["ResolveBossId"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "70aecade3371139e3fdb777685e7b1648c90ad859bc9d90a8de5592e1283949d"),
         ["IsCardSelected"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "205981806775d8b3741743ab0d2d9d07459ba3484dc5b3b9d3265bd08dd23ece"),
         ["TryGetMemberValue"] = ("STS2AIAgent/Game/GameStateService.cs", "e836d94766bdb94033d236744ba1614100023dc4fcfa20c663e207041f9022d9"),
         ["BuildMultiplayerPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "fd638afff65048407a7b5a592a642176c7f8b8867ab0022c471b55ea25c158cd"),
-        ["BuildMultiplayerLobbyPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "0370cd7fb6abc690af47ac5b0f3cc7db1424d214f5efa840af620d5761add1aa"),
+        ["BuildMultiplayerLobbyPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "e5d4a53c059b5b957168447544aaa9a01bcd73c88d81e1260a5afe4935a582de"),
         ["BuildMapPayload"] = ("STS2AIAgent/Game/GameStateService.Map.cs", "fe1149246895f8ccb82a3e6627328ac4442037e59e73f540bf3accf4580785e2"),
         ["BuildSelectionPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "9043e2ec637810972058b06ea3d437ebc2b428539922bdbbd4feadbcb0c067e3"),
-        ["BuildCharacterSelectPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "c7e28df2cbbdb89eb640d940a41803dc11bf66babcaef667e55b6a8e2a3e1d96"),
-        ["BuildEventPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "072fb8972e2738c52551e7c6e4902daa8d62747f826cfeb60060a58f5c6f5da6"),
+        ["BuildCharacterSelectPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "04a9f92ecd84c20ecfcef19144dd67fd30f0c268d6038915ab11194fdbfafbfa"),
+        ["BuildEventPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "2cb47c1e54cda1fc2b3e39f92f783fe5c4caa2582428eb60218a2081dac35e05"),
         ["BuildCrystalSpherePayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "c25d3e74c33cb001be8e1d6dbdceda1fc15c77f49149793c26f6b45eb1b66fcd"),
-        ["BuildRestPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "378745fd9c1683082eda3041e03a6f6b445ca3df1a180fd5d4ddaa9333e92830"),
+        ["BuildRestPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "00fc258f44a69faf226b363c7a8a256daabd5b04a0423a96e5ba6c2c17e88860"),
         ["BuildShopPayload"] = ("STS2AIAgent/Game/GameStateService.Shop.cs", "1b4998ed24c5a309edd3b6d9056b2b7f825a0a548307f0d875ae35fb7dc8946d"),
         ["BuildTimelinePayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "55429d92bc128646dbe1fd75b3fe7ec0557b5a09893811da0988f4a7fc11b198"),
         ["BuildUnlockPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "381074670c939c328228fa0fb3211e2a6cc85817f6cea702bcb143a395b4bc0c"),
@@ -145,7 +160,7 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildModalPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "e50fe34507468878d3af92cf543889a8dbc320d1a93a086db164e3c0b973d7b6"),
         ["BuildGameOverPayload"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "b152e93a13d1239bf1c9817b9cb33220f397ac755ea3667968fdf6175c2cc1ce"),
         ["VerifyGameOverProgressSave"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "f417813a51c483c31608d612aefbe040cce4bdf6a97e4a6ec5f81f49b9dbfe0d"),
-        ["BuildHandCardPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "a87ed5050ecad5b3090e532eb44314d1517664e6e260bde204b1e9810da61353"),
+        ["BuildHandCardPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "1de6d43608fbe09782fccae3b31490cd0fb08f11a27a51aa7658101d5812e767"),
         ["GetModelIdEntry"] = ("STS2AIAgent/Game/GameStateService.cs", "a6bc7fd47caee58200cf2b4af006c24a62f11e89f3154de19bec4fb4abe8e745"),
         ["BuildEnemyPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "61cf445651f34aa4415d3861c84c2fbf8aebb6de39f790eb3456cded6735b6f6"),
         ["BuildCreaturePowerPayloads"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "7ea2af1581dd4849d763f28fc645165e99d43ad3f8374857a3cf7942e4409042"),
@@ -166,10 +181,10 @@ internal static class GameStateServiceRelocationContractTests
         ["BuildBundleCardPayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "0e7bab63649d7b4cc9f7253a0467dcce4980bc27090df0fb812d82bac3d49d81"),
         ["BuildRewardAlternativePayload"] = ("STS2AIAgent/Game/GameStateService.Rewards.cs", "8d867e11fadb06fd2c15b4f52f5e15231fcdd96741d1c5d73ca620bbd8ff38a2"),
         ["BuildRunRelicPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "a636c4d8583df7923a0e74cf971b8a617e7490e67056337817b5bbda2f4f1bdf"),
-        ["BuildRunPotionPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "afcda41a6fb11ca24f1f38bb776de8b13237df6f27c8b1aea67ca6d94573ce16"),
+        ["BuildRunPotionPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "06a37fca5f1656a65642b6a61e1fe244c077b9ff5f4de74e016e5c3970782478"),
         ["RawTextOrNull"] = ("STS2AIAgent/Game/GameStateService.cs", "18842f331110953fa0b4999e7efe9383feedc6b654f8a3f91c62670c1cb95579"),
         ["GetEventOptionWillKillPlayer"] = ("STS2AIAgent/Game/GameStateService.Rooms.cs", "14b90dc6f74d6704bba17aa3c1c627e498dafb0096c2ba73e80c1e77510dad6e"),
-        ["BuildCharacterSelectPlayerPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "3d8050b088e35e015cc63476fdf7a2ea5a75f1b9c144d5b616f1af9e6841ca00"),
+        ["BuildCharacterSelectPlayerPayload"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "7bc5f5557868792ea0ea5ae4cd309ae9738cd17301e9c7fd47ac0fa288afeb49"),
         ["BuildRunPlayerSummaryPayload"] = ("STS2AIAgent/Game/GameStateService.Run.cs", "cebd0b5eb78ee4f0028d3bbef2db3694be84694d190d7d8399897348ea50e003"),
         ["BuildCombatPlayerSummaryPayload"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "f3a846917b3a8fe485a377a164a2e9bd3e649684150da7a42c6d3a46df3312e0"),
         ["GetCardTargetIndexSpace"] = ("STS2AIAgent/Game/GameStateService.Combat.cs", "df45d23fd058b00cec7086bba4173505b24d06bc266174689090914d58cb292a"),
@@ -236,7 +251,7 @@ internal static class GameStateServiceRelocationContractTests
         ["GetUnlockConfirmButton"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "62bebc6303eea80e9beb95523f209d5c1859513a4b3e026bec9c53bb3e519e46"),
         ["IsUnlockConfirmButtonUsable"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "d2fb2142d2b1f3826e9b41ceea1aca7bc453170da6881d13800f856c19f2ebc1"),
         ["LogUnlockConfirmProbe"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "b2480b799797a1fa2ca54e264da0f3fd4081af2d327c5ceac5e25fbbcdde8cb2"),
-        ["GetUnlockItemNames"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "a7eb70439ba6f3d838d416f2325e7ba090518caa81177dc53e5e4f80f7d0751c"),
+        ["GetUnlockItemNames"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "c49ec20e9ea980ad33c4d1a6ff2a9567eb35ebd56a4f8f224f09832f9d2580b3"),
         ["SafeModelTitle"] = ("STS2AIAgent/Game/GameStateService.cs", "bc3c7e4468de06622a53636724fadc6ead3912a53f8b93af5d1f5aaed17e9b8b"),
         ["GetTimelineBackButton"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "3da84f75dc97860bd0440d1e5bc3cd9724162244cc501217b2317d5b5da7a795"),
         ["GetTimelineInspectCloseButton"] = ("STS2AIAgent/Game/GameStateService.Menus.cs", "a47939649b81fed486f3f7ec67f3477cb8a0aad35a3c6baaa4b1f6495dbf2075"),

@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using STS2AIAgent.Llm;
 
 namespace STS2AIAgent.Agent;
@@ -65,6 +65,12 @@ internal sealed record ExecutionDecision
     public string? Error { get; init; }
 
     /// <summary>
+    /// True when the frame is not decidable yet because the game is still settling, not because the
+    /// decider failed. The caller waits for the next frame instead of buying a model fallback.
+    /// </summary>
+    public bool WaitingForGame { get; init; }
+
+    /// <summary>
     /// Why the lethal gate replaced the model's choice, or null when it did not.
     /// </summary>
     /// <remarks>
@@ -88,6 +94,16 @@ internal sealed record ExecutionDecision
     /// for it is low, and the caller may accept it on that basis.
     /// </remarks>
     public bool StatesSurvival { get; init; }
+
+    /// <summary>
+    /// True when the combat arithmetic states the chosen option leaves the player dead.
+    /// </summary>
+    /// <remarks>
+    /// The only condition that still sends a legal Jev choice to the slow model. "Not known" is not
+    /// death, so an unstated outcome acts normally rather than falling back: a 14k-token fallback
+    /// triggered by a small probability was the stall this build spent its budget on.
+    /// </remarks>
+    public bool StatesDeath { get; init; }
 
     /// <summary>
     /// Every option id the frame offered, in the order the enumerator produced them. The decision log

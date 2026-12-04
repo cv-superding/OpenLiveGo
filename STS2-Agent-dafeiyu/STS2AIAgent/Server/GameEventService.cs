@@ -96,6 +96,8 @@ internal sealed class GameEventService
                 state_fingerprint = entry.state_fingerprint,
                 requests_spent = entry.requests_spent,
                 total_tokens = entry.total_tokens,
+                run_id = entry.run_id,
+                evidence = entry.evidence,
                 timestamp_utc = entry.timestamp
             });
         }

@@ -32,6 +32,9 @@ internal sealed record PlayerFacingSnapshot
 
     public required bool WaitingForPlayer { get; init; }
 
+    /// <summary>An installed external combat solver is playing this fight, so this build is idle on purpose.</summary>
+    public required bool DelegatedToExternalSolver { get; init; }
+
     public required bool RequestingModel { get; init; }
 
     public required bool FinishingSubmittedAction { get; init; }
@@ -211,6 +214,16 @@ internal static class PlayerFacingSession
                 Loc.T("可以邀请 AI 队友"),
                 s.FirstRun.Hint,
                 Loc.T("回到主菜单，点「邀请 AI 队友」。"),
+                null);
+        }
+
+        if (s.DelegatedToExternalSolver)
+        {
+            return new PlayerFacingView(
+                "delegated_combat",
+                Loc.T("战斗由外部求解器接管"),
+                s.Status,
+                Loc.T("这场战斗由已安装的战斗求解器出牌；本模组在地图、奖励、商店和篝火继续行动。"),
                 null);
         }
 

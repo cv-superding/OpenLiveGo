@@ -32,6 +32,55 @@ internal sealed class AgentSettings
     /// </summary>
     public int? AutoPlayStepMs { get; set; }
 
+    /// <summary>Opt-in fluid pacing and non-blocking post-action narration. False preserves legacy behavior.</summary>
+    public bool FluidPlayEnabled { get; set; }
+
+    /// <summary>Wait briefly for actual audio start, then play while speech continues. Opt-in only.</summary>
+    public bool NarrationOverlapEnabled { get; set; }
+
+    /// <summary>Maximum pre-action wait for the narrator's audio-start ACK, in milliseconds.</summary>
+    public int NarrationStartBudgetMs { get; set; } = 300;
+
+    public int ResolveNarrationStartBudgetMs() => NarrationStartBudgetMs > 0
+        ? Math.Clamp(NarrationStartBudgetMs, 1, 2000) : 300;
+
+    public string ResolveNarrationMode() => NarrationOverlapEnabled ? "overlap" : FluidPlayEnabled ? "fluidafter" : "before";
+
+    /// <summary>
+    /// Records a restricted evidence receipt with each accepted decision (build id, run/turn, card
+    /// identity, pre/post state references). Off by default: the references are hashes and the
+    /// payload is bounded, but they are still per-decision disk writes.
+    /// </summary>
+    public bool DecisionEvidenceEnabled { get; set; }
+
+    /// <summary>Upper bound on <see cref="SpectatorHighlightMs"/>; anything larger is a stalled turn.</summary>
+    public const int MaxSpectatorHighlightMs = 2000;
+
+    /// <summary>
+    /// A pause between highlighting a play and making it, so a viewer can follow the move. Off by
+    /// default; this is the fallback beat when no narrator is speaking, because a real audio start
+    /// already provides one. Ported from CharTyr/STS2-Agent v0.20.0.
+    /// </summary>
+    public int SpectatorHighlightMs { get; set; }
+
+    public int ResolveSpectatorHighlightMs() => SpectatorHighlightMs > 0
+        ? Math.Clamp(SpectatorHighlightMs, 1, MaxSpectatorHighlightMs) : 0;
+
+    /// <summary>A preset supplies defaults only; explicit timeout overrides remain reversible.</summary>
+    public int ResolveLlmRequestTimeoutSeconds() =>
+        LlmRequestTimeoutSeconds is > 0 ? LlmRequestTimeoutSeconds.Value : FluidPlayEnabled ? 90 : 600;
+
+    public TimeSpan ResolveAutoPlayStepDelay(int requestsSpent, TimeSpan elapsed)
+    {
+        var interval = TimeSpan.FromMilliseconds(AutoPlayStepMs is > 0
+            ? AutoPlayStepMs.Value : FluidPlayEnabled ? 250 : 1200);
+        // A cached plan did not wait for the model, so retain a small, visible post-settle gap.
+        // For model turns, count the time already spent instead of stacking an unconditional pause.
+        if (!FluidPlayEnabled || requestsSpent <= 0) return interval;
+        var spent = elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
+        return spent < interval ? interval - spent : TimeSpan.Zero;
+    }
+
     public string Hotkey { get; set; } = "F8";
 
     /// <summary>
@@ -51,6 +100,25 @@ internal sealed class AgentSettings
 
     /// <summary>Companion picks the preselected character and readies up by itself. Set false to choose for it via the companion API.</summary>
     public bool CompanionAutoSelectCharacter { get; set; } = true;
+
+    /// <summary>
+    /// After a run ends, clear the timeline unlock screens and start the next run without waiting for
+    /// the player.
+    /// </summary>
+    /// <remarks>
+    /// Measured on 2026-12-03: the run ended, the game opened the timeline, and the session stopped with
+    /// <c>run_end</c> and parked there. Nothing in the build answered a timeline epoch, the unlock
+    /// screen it opens, or the character-select embark, so the only way forward was the player's mouse.
+    /// Off by default: starting runs is the one action here that spends the player's time and changes
+    /// their progress, and it must be asked for.
+    /// </remarks>
+    public bool AutoStartNextRun { get; set; }
+
+    /// <summary>
+    /// Character id to play when <see cref="AutoStartNextRun"/> starts a run. Null keeps whichever
+    /// character the game preselects.
+    /// </summary>
+    public string? AutoStartCharacterId { get; set; }
 
     public List<ModelRoleTestRecord> RoleTests { get; set; } = new();
 
@@ -107,14 +175,32 @@ internal sealed class AgentSettings
     public string JevModel { get; set; } = "jev-latest";
 
     /// <summary>
+    /// Wire protocol the Jev execution layer speaks. <c>systemone</c> is the TypeSafe
+    /// <c>/v1/systemone</c> service; <c>chat</c> asks an ordinary OpenAI-compatible endpoint the same
+    /// typed questions, so an endpoint the player already has can execute actions.
+    /// </summary>
+    /// <remarks>
+    /// A separate setting rather than a second endpoint list on purpose: the play and conversation
+    /// models are configured elsewhere, and this layer must not be able to change them. Switching it
+    /// only changes how the execution layer is asked, never which model plans strategy.
+    /// </remarks>
+    public string JevProtocol { get; set; } = JevProtocols.SystemOne;
+
+    /// <summary>
     /// Confidence below which a Jev decision falls back to the LLM for that turn. Clamped to 0..1.
     /// </summary>
     public double JevConfidenceThreshold { get; set; } = 0.35;
 
     /// <summary>True when the Jev execution model has enough configuration to be usable.</summary>
+    /// <remarks>
+    /// A base URL alone is enough. The hosted TypeSafe service needs a key, but a local decision model
+    /// (Laya behind llama-server on 127.0.0.1) has no auth at all, and requiring one made the whole
+    /// execution layer refuse to start against it. Whether a key is actually needed is the endpoint's
+    /// call: it answers 401 if it wants one, which the settings page reports.
+    /// </remarks>
     public bool HasJevConfigured()
     {
-        return !string.IsNullOrWhiteSpace(JevApiKey) && !string.IsNullOrWhiteSpace(JevBaseUrl);
+        return !string.IsNullOrWhiteSpace(JevBaseUrl);
     }
 
     public STS2AIAgent.Agent.SessionBudgetGuard CreateBudgetGuard(int initialTokens = 0, int initialRequests = 0)
@@ -316,6 +402,12 @@ internal sealed class AgentSettings
             JevModel = "jev-latest";
         }
 
+        // An unrecognised protocol falls back to the service this setting has always meant, so a
+        // hand-edited or older settings file keeps working instead of pointing the layer nowhere.
+        JevProtocol = string.Equals(JevProtocol?.Trim(), JevProtocols.Chat, StringComparison.OrdinalIgnoreCase)
+            ? JevProtocols.Chat
+            : JevProtocols.SystemOne;
+
         if (double.IsNaN(JevConfidenceThreshold) || double.IsInfinity(JevConfidenceThreshold))
         {
             JevConfidenceThreshold = 0.35;
@@ -356,6 +448,19 @@ internal sealed class AgentSettings
 
         return new ResolvedModel(endpoint, model);
     }
+}
+
+/// <summary>
+/// The wire protocols the Jev execution layer can speak. Kept beside the settings that store one so
+/// the config, the runtime and the settings page cannot drift onto different spellings.
+/// </summary>
+internal static class JevProtocols
+{
+    /// <summary>The TypeSafe <c>/v1/systemone</c> decision service.</summary>
+    public const string SystemOne = "systemone";
+
+    /// <summary>An ordinary OpenAI-compatible <c>/chat/completions</c> endpoint.</summary>
+    public const string Chat = "chat";
 }
 
 internal sealed class LlmEndpoint

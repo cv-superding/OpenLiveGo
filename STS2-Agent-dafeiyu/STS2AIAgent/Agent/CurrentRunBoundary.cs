@@ -14,6 +14,16 @@ internal sealed class CurrentRunBoundary
     private string? _seed;
 
     /// <summary>
+    /// When true, leaving the run for the menu or the timeline does not stop the session: the
+    /// screens between two runs are walked by <see cref="NextRunPolicy"/> instead.
+    /// </summary>
+    /// <remarks>
+    /// Off by default, so a session that ends still stops visibly rather than wandering through
+    /// menus on its own. On, the session survives the timeline unlock walk and the next embark.
+    /// </remarks>
+    public bool AllowNextRun { get; set; }
+
+    /// <summary>
     /// The run identity observed so far, or null before one is known. Used to attribute a decision to
     /// the run it was made in, so a session spanning two runs can report them separately.
     /// </summary>
@@ -33,7 +43,19 @@ internal sealed class CurrentRunBoundary
 
     public void Check(string? screen, string? phase, string? seed)
     {
-        if (_enteredRun && (
+        // The end of a run is not always the end of the session. After a death the game opens the
+        // timeline, whose session phase is "menu" -- the same value the main menu reports -- so
+        // treating "menu" as "the player left" stopped auto-play on the very frame the unlock queue
+        // needed answering. Measured on 2026-12-03: the run ended and the session parked on TIMELINE
+        // with run_end, and the only way to the next run was the player's mouse.
+        //
+        // AllowNextRun decides which behaviour the session wants. Off (the default) keeps the old
+        // rule: leaving the run stops with a visible reason. On, the boundary stays quiet and
+        // NextRunPolicy walks the unlock screens and the next embark.
+        //
+        // A changed run identity still stops in both modes: that is the case where continuing would
+        // play a run the player did not start.
+        if (_enteredRun && !AllowNextRun && (
             screen is "MAIN_MENU" or "CHARACTER_SELECT" or "MULTIPLAYER_LOBBY" or "MULTIPLAYER_LOAD" ||
             phase is "character_select" or "multiplayer_lobby" or "menu"))
         {
@@ -48,7 +70,7 @@ internal sealed class CurrentRunBoundary
             _enteredRun = true;
             if (seed != "run_unknown") _seed ??= seed;
         }
-        else if (screen is "GAME_OVER" or "UNLOCK" or "MAP" or "COMBAT" or "REWARD" or "EVENT" or "REST" or "SHOP" or "CHEST")
+        else if (screen is "GAME_OVER" or "UNLOCK" or "TIMELINE" or "MAP" or "COMBAT" or "REWARD" or "EVENT" or "REST" or "SHOP" or "CHEST")
         {
             _enteredRun = true;
         }

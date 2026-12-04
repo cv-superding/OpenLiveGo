@@ -2006,8 +2006,11 @@ function fieldHtml(f, scope) {
   if (f.kind === 'select') {
     // 运行时缺省是 elevenlabs；界面别默认显示 edge，否则用户以为用的是免费引擎。
     const selected = f.value || (f.key === 'TTS_PROVIDER' ? 'elevenlabs' : '');
+    // choices 可以是纯字符串，也可以是 {value,label}：协议要显示中文，存进去必须是 systemone。
     const opts = (f.choices || [])
-      .map((c) => `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`)
+      .map((c) => (typeof c === 'object'
+        ? `<option value="${esc(c.value)}"${c.value === selected ? ' selected' : ''}>${esc(c.label)}</option>`
+        : `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`))
       .join('');
     return `<label class="set-field" for="${id}">${label}<select id="${id}" data-scope="${scope}" data-key="${esc(f.key)}">${opts}</select></label>`;
   }
@@ -2221,6 +2224,40 @@ function renderSettingsBody(env, mod) {
       <div class="set-head"><h3 id="settingsTitle-mod">游戏 Mod</h3><p>大模型接口，决定她在游戏里怎么打牌</p></div>
       <div class="set-fields">${mf}</div>
     </div>`;
+
+    // 执行层是独立一组：它只决定「这一张牌怎么打」，和上面的规划模型互不影响。
+    // 预设按钮写的是同一个 payload，服务端按 jevPreset 一次改好三项（地址/模型/协议）。
+    const jev = mod.jev || {};
+    const defaults = mod.jevDefaults || {};
+    const local = defaults.localBaseUrl || 'http://127.0.0.1:9931';
+    const jf = [
+      { key: 'jevBaseUrl', name: '执行层地址', kind: 'text', value: jev.baseUrl || '' },
+      { key: 'jevModel', name: '执行层模型', kind: 'text', value: jev.model || '' },
+      {
+        key: 'jevProtocol', name: '协议', kind: 'select', value: jev.protocol || 'systemone',
+        choices: [{ value: 'systemone', label: 'TypeSafe System One' }, { value: 'chat', label: 'OpenAI 兼容 chat' }],
+      },
+      { key: 'jevApiKey', name: '执行层 API Key', kind: 'secret', secret: true, set: jev.apiKeySet, value: jev.apiKeyTail || '' },
+      {
+        key: 'jevDualMode', name: '启用执行层', kind: 'select', value: jev.dualLayerMode || 'off',
+        choices: [
+          { value: 'off', label: '关闭（全部交给规划模型）' },
+          { value: 'solo', label: '单人模式开启' },
+          { value: 'coop', label: '联机队友开启' },
+        ],
+      },
+      { key: 'jevConfidenceThreshold', name: '置信度下限', kind: 'text', value: String(jev.confidenceThreshold ?? 0.35) },
+    ].map((f) => fieldHtml(f, 'mod')).join('');
+    sections.push({ target: 'settingsGroup-jev', label: '执行层' });
+    html += `<div class="set-group" id="settingsGroup-jev" tabindex="-1" role="region" aria-labelledby="settingsTitle-jev">
+      <div class="set-head"><h3 id="settingsTitle-jev">执行层</h3><p>逐步决策由它来做；规划仍走上面的模型。本地 Laya 不需要 Key。</p></div>
+      <div class="set-fields">${jf}</div>
+      <div class="field-row">
+        <button type="button" class="ghost-btn" data-jev-preset="local">使用本地 Laya</button>
+        <button type="button" class="ghost-btn" data-jev-preset="hosted">用托管 Jev</button>
+      </div>
+      <em class="field-help" data-jev-hint>本地 Laya 需要 llama-server 在 ${esc(local)} 上跑着；模型名填 local。</em>
+    </div>`;
   }
 
   body.innerHTML = html;
@@ -2232,6 +2269,7 @@ function renderSettingsBody(env, mod) {
   bindTtsPreview();
   bindTtsProvider();
   bindDouyinCheck();
+  bindJevPresets();
 
   // 只提交用户改过的非密钥字段：打开设置页再点保存，
   // 不该把没填过的 TTS_PROVIDER 顺手写成一个隐式默认值。
@@ -2247,6 +2285,45 @@ function renderSettingsBody(env, mod) {
 }
 
 /* 抖音直播间的「验证」：粘贴完立刻试解析，不用等重启才发现连错房间 */
+function bindJevPresets() {
+  document.querySelectorAll('[data-jev-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const which = btn.dataset.jevPreset;
+      const mod = (settingsCache && settingsCache.mod) || {};
+      const defaults = mod.jevDefaults || {};
+      const set = (key, value) => {
+        const node = document.querySelector(`#settingsBody [data-scope="mod"][data-key="${key}"]`);
+        if (node) node.value = value;
+      };
+      if (which === 'local') {
+        set('jevBaseUrl', defaults.localBaseUrl || 'http://127.0.0.1:9931');
+        set('jevModel', defaults.localModel || 'local');
+        set('jevProtocol', 'systemone');
+        // 实测 Laya 的 confidence 只有 0.06~0.30；沿用 0.35 会让它每一手都退回 LLM。
+        set('jevConfidenceThreshold', String(defaults.localConfidence ?? 0.2));
+        // 本地服务没有鉴权，旧 key 留着只会让人以为配错了。
+        jevClearKeyPending = true;
+      } else {
+        set('jevBaseUrl', defaults.hostedBaseUrl || 'https://api.typesafe.ai');
+        set('jevModel', defaults.hostedModel || 'jev-latest');
+        set('jevProtocol', 'systemone');
+        set('jevConfidenceThreshold', '0.35');
+        jevClearKeyPending = false;
+      }
+      const hint = document.querySelector('#settingsGroup-jev [data-jev-hint]');
+      if (hint) {
+        hint.textContent = which === 'local'
+          ? '已填入本地 Laya（置信度下限同时降到 0.2）。确认 llama-server 在跑，然后保存。'
+          : '已填入托管 Jev。还需要填 API Key，否则会被 401 拒绝。';
+        hint.dataset.tone = 'ok';
+      }
+      appendLog(which === 'local' ? '已填入本地 Laya 执行层配置，记得保存' : '已填入托管 Jev 执行层配置，记得保存', 'ok');
+    });
+  });
+}
+
+let jevClearKeyPending = false;
+
 function bindDouyinCheck() {
   document.querySelectorAll('[data-douyin-check]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2316,6 +2393,18 @@ async function saveSettings() {
     const secret = el.type === 'password';
     if (el.dataset.scope === 'mod') {
       if (!v) return;                       // Mod 配置空值不提交
+      // 执行层开关是一个下拉，但 Mod 里是两个独立布尔：这里翻成它认的字段。
+      if (key === 'jevDualMode') {
+        if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
+        mod.dualLayerSoloEnabled = v === 'solo';
+        mod.dualLayerCoopEnabled = v === 'coop';
+        return;
+      }
+      if (key === 'jevConfidenceThreshold') {
+        if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
+        mod.jevConfidenceThreshold = v;
+        return;
+      }
       if (secret) { mod[key] = v; return; }
       if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
       mod[key] = v;
@@ -2325,6 +2414,10 @@ async function saveSettings() {
     if (Object.prototype.hasOwnProperty.call(envOriginal, key) && envOriginal[key] === v) return;
     env[key] = v;                           // 非密钥空串 = 清除写错的值
   });
+
+  // 「使用本地 Laya」要清掉旧 key：本地 llama-server 不鉴权，留着只会让人以为没生效。
+  // 密钥框留空本来表示「不修改」，所以这里得显式要求清除。
+  if (jevClearKeyPending) mod.clearJevApiKey = true;
 
   // 模型端点列表：每一行单独校验。不能只看「整张表里有没有一个 key」——
   // 老端点有 key、新加的那行没填时，服务端会静默丢掉新端点。
@@ -2395,6 +2488,7 @@ async function saveSettings() {
     appendLog(`保存失败：${err}`, 'bad');
   } finally {
     btn.disabled = false;
+    jevClearKeyPending = false;
     // 失败或保存期间又改了表单时不重读，避免清空当前输入。
     if (reloadAfterSave) loadSettings(true, true);
   }

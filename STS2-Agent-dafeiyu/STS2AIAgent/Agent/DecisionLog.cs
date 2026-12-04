@@ -26,7 +26,8 @@ internal sealed record DecisionLogEntry(
     string? lethal_gate_reason = null,
     string? lethal_gate_from = null,
     string? decision_source = null,
-    AgentTurnTimings? timings = null);
+    AgentTurnTimings? timings = null,
+    DecisionEvidence? evidence = null);
 
 /// <summary>
 /// What one run has cost so far: how many decisions were recorded for it and what they spent.
@@ -106,7 +107,8 @@ internal sealed class DecisionLog
         string? lethalGateReason = null,
         string? lethalGateFrom = null,
         string? decisionSource = null,
-        AgentTurnTimings? timings = null)
+        AgentTurnTimings? timings = null,
+        DecisionEvidence? evidence = null)
     {
         var safeSource = Clean(source, "unknown", 48);
         var safeAction = Clean(action, "unknown", 96);
@@ -147,7 +149,10 @@ internal sealed class DecisionLog
                 CleanOptional(lethalGateReason, 96),
                 CleanOptional(lethalGateFrom, 96),
                 SafeDecisionSource(decisionSource),
-                SafeTimings(timings));
+                SafeTimings(timings),
+                evidence is { } facts && string.Equals(facts.chosen_action, safeAction, StringComparison.Ordinal)
+                    && (facts.run_id == null || string.Equals(facts.run_id, safeRunId, StringComparison.Ordinal))
+                    ? facts.Sanitize() : null);
 
             _entries.Add(entry);
             if (_entries.Count > _capacity)

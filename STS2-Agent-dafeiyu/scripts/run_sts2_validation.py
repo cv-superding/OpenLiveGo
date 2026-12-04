@@ -1932,6 +1932,29 @@ def suite_patch_check(args: argparse.Namespace) -> dict[str, Any]:
             + json.dumps(missing, ensure_ascii=False)
         )
 
+    # A binding that is absent in this branch is fine; one that is *missing* while its types exist is
+    # the game having changed under a feature this mod claims to support. An active state-builder
+    # fault means one room or overlay reader is throwing, which is a real breakage even when every
+    # reflected member still resolves.
+    missing_bindings = [
+        binding for binding in (compatibility.get("api_bindings") or [])
+        if isinstance(binding, dict) and binding.get("status") == "missing"
+    ]
+    if missing_bindings:
+        raise ValidationError(
+            "game API bindings are missing, so those features cannot work on this build: "
+            + json.dumps(missing_bindings, ensure_ascii=False)
+        )
+    active_faults = [
+        fault for fault in (compatibility.get("state_builder_faults") or [])
+        if isinstance(fault, dict) and fault.get("active")
+    ]
+    if active_faults:
+        raise ValidationError(
+            "state builders are throwing, so /state is degraded: "
+            + json.dumps(active_faults, ensure_ascii=False)
+        )
+
     deep_load = suite_mod_load(
         argparse.Namespace(base_url=args.base_url, timeout_sec=args.timeout_sec, deep_check=True)
     )
@@ -1965,6 +1988,8 @@ def suite_patch_check(args: argparse.Namespace) -> dict[str, Any]:
         "status": data.get("status"),
         "reflected_members_checked": compatibility.get("reflected_members_checked"),
         "reflected_members_missing": compatibility.get("reflected_members_missing"),
+        "api_bindings": compatibility.get("api_bindings"),
+        "state_builder_faults": compatibility.get("state_builder_faults"),
         "deep_load": deep_load,
         "invariants": invariants,
         "action_surface_replay": replay,

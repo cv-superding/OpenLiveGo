@@ -64,6 +64,7 @@ internal sealed partial class AgentRuntime
     private string? _stopRole;
     private bool _waitingForGame;
     private bool _waitingForPlayer;
+    private bool _delegatedToExternalSolver;
     private bool _requestingModel;
     private volatile bool _requestingModelStatus;
     private readonly List<string> _diagnosticEvents = new();
@@ -517,7 +518,9 @@ internal sealed partial class AgentRuntime
             {
                 // The boundary is scoped to one automatic session, so a run that started while
                 // auto-play was paused is the session's run rather than an identity change.
-                _runBoundary = new CurrentRunBoundary();
+                // AllowNextRun is read at session start: with it on, the session survives the timeline
+                // unlock walk and the next embark instead of stopping at the first menu frame.
+                _runBoundary = new CurrentRunBoundary { AllowNextRun = _settings.AutoStartNextRun };
                 var started = _playSession.TryStart(AutoPlayLoopAsync, _lifetime.Token);
                 if (started == null) return;
 
@@ -531,6 +534,7 @@ internal sealed partial class AgentRuntime
                 _stopRole = null;
                 _waitingForGame = false;
                 _waitingForPlayer = false;
+                _delegatedToExternalSolver = false;
                 _requestingModel = true;
             }
         }
@@ -1042,7 +1046,8 @@ internal sealed partial class AgentRuntime
                 finally { ClearLiveThought(); FlushSessionIfDirty(); _turnGate.Release(); }
             },
             reportInterrupted: result => RecordTurnReceipt(result), turnGate: _turnGate,
-            stepInterval: () => AutoPlayStepInterval);
+            stepInterval: () => AutoPlayStepInterval,
+            settledActionSpacing: (result, elapsed) => Settings.ResolveAutoPlayStepDelay(result.RequestsSpent, elapsed));
         }
         finally { CancelStrategyRefresh(); FlushSessionIfDirty(); RaiseChanged(); }
     }
@@ -1228,6 +1233,7 @@ internal sealed partial class AgentRuntime
             CompanionProcessExited = LocalDualInstanceLauncher.CompanionProcessExited,
             WaitingForGame = _waitingForGame,
             WaitingForPlayer = _waitingForPlayer,
+            DelegatedToExternalSolver = _delegatedToExternalSolver,
             RequestingModel = _requestingModel || _requestingModelStatus,
             FinishingSubmittedAction = PlayPhase == "stopping",
             StopKind = _stopKind,

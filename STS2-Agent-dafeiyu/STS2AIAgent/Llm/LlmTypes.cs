@@ -1,4 +1,4 @@
-using STS2AIAgent.Config;
+﻿using STS2AIAgent.Config;
 
 namespace STS2AIAgent.Llm;
 
@@ -58,8 +58,17 @@ internal sealed class LlmRequest
     public Action<string>? OnReasoningDelta { get; init; }
 }
 
+/// <summary>
+/// Which part of the prompt a message came from. Internal accounting metadata only: it lets
+/// <see cref="Agent.ContextBudget"/> report what each budget slice is spent on, and is never
+/// serialized into a provider message.
+/// </summary>
+internal enum ContextPart { Other, State, Static, Guidance, History, Tools }
+
 internal sealed class LlmMessage
 {
+    public ContextPart ContextPart { get; init; }
+
     public required string Role { get; init; }
 
     public string? Content { get; init; }
@@ -77,10 +86,10 @@ internal sealed class LlmMessage
     /// </summary>
     public string? Reasoning { get; init; }
 
-    public static LlmMessage System(string content) => new() { Role = "system", Content = content };
+    public static LlmMessage System(string content, ContextPart part = ContextPart.Other) => new() { Role = "system", Content = content, ContextPart = part };
 
-    public static LlmMessage User(string content, byte[]? imageJpeg = null) =>
-        new() { Role = "user", Content = content, ImageJpeg = imageJpeg };
+    public static LlmMessage User(string content, byte[]? imageJpeg = null, ContextPart part = ContextPart.Other) =>
+        new() { Role = "user", Content = content, ImageJpeg = imageJpeg, ContextPart = part };
 
     public static LlmMessage Assistant(string? content, IReadOnlyList<LlmToolCall>? toolCalls = null, string? reasoning = null) =>
         new() { Role = "assistant", Content = content, ToolCalls = toolCalls, Reasoning = reasoning };

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace STS2AIAgent.Agent;
 
@@ -58,7 +58,7 @@ internal readonly record struct FrameScope(string? Screen, int? Round);
 /// will accept. Everything is defensive: a field that is missing or the wrong type skips that option
 /// rather than throwing, because a malformed frame is the wrong moment to crash the decision loop.
 /// </remarks>
-internal static class JevOptionEnumerator
+internal static partial class JevOptionEnumerator
 {
     /// <summary>Hard cap on options; combat card plays are added first so they survive truncation.</summary>
     private const int MaxOptions = 255;
@@ -391,6 +391,14 @@ internal static class JevOptionEnumerator
                     continue;
                 }
 
+                // A pending card choice is its own action; resolve_rewards and
+                // collect_rewards_and_proceed are both unusable while one is open.
+                if (string.Equals(name, "choose_reward_card", StringComparison.OrdinalIgnoreCase))
+                {
+                    RewardOptions.Expand(state, options);
+                    continue;
+                }
+
                 // resolve_rewards is a flow macro, not a concrete pick: left bare it executes with no
                 // index and the game side takes the first card by default. Expand it over the card
                 // reward list so choosing it is a real deck-building decision, with an explicit skip.
@@ -511,7 +519,7 @@ internal static class JevOptionEnumerator
                 continue;
             }
 
-            var line = ReadItemLine(potion);
+            var line = ReadPotionLine(potion);
             var targets = ReadTargetList(potion);
             if (targets.Count == 0)
             {
@@ -628,8 +636,7 @@ internal static class JevOptionEnumerator
     }
 
     private static string DescribePotion(string action, string line, int potionIndex)
-    {
-        var what = string.IsNullOrEmpty(line) ? $"potion {potionIndex}" : line;
+    {        var what = string.IsNullOrEmpty(line) ? $"potion {potionIndex}" : line;
         return string.Equals(action, "use_potion", StringComparison.OrdinalIgnoreCase)
             ? $"Use {what}"
             : $"Discard {what}";
@@ -731,7 +738,7 @@ internal static class JevOptionEnumerator
         return false;
     }
 
-    private static void AddOption(
+    internal static void AddOption(
         List<JevOption> options,
         string id,
         string action,
@@ -842,7 +849,7 @@ internal static class JevOptionEnumerator
     /// <c>name [cost]：rules</c>, with the cost bracket omitted when the frame states no cost so a
     /// non-card item is never given a fabricated one.
     /// </remarks>
-    private static string ReadCardLine(JsonElement item)
+    internal static string ReadCardLine(JsonElement item)
     {
         var line = ReadItemLine(item);
         if (item.ValueKind != JsonValueKind.Object)
@@ -914,7 +921,7 @@ internal static class JevOptionEnumerator
             : null;
     }
 
-    private static bool TryReadIndex(JsonElement item, out int index)
+    internal static bool TryReadIndex(JsonElement item, out int index)
     {
         if (item.TryGetProperty("i", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out index))
         {
@@ -930,7 +937,7 @@ internal static class JevOptionEnumerator
         return false;
     }
 
-    private static bool TryGetProperty(JsonElement parent, string name, out JsonElement value)
+    internal static bool TryGetProperty(JsonElement parent, string name, out JsonElement value)
     {
         if (parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out value))
         {
@@ -941,7 +948,7 @@ internal static class JevOptionEnumerator
         return false;
     }
 
-    private static bool TryGetArray(JsonElement parent, string name, out JsonElement array)
+    internal static bool TryGetArray(JsonElement parent, string name, out JsonElement array)
     {
         if (parent.ValueKind != JsonValueKind.Object || !parent.TryGetProperty(name, out array))
         {

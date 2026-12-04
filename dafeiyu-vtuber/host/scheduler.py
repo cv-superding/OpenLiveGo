@@ -23,10 +23,72 @@ class Topic:
     source_ids: tuple = field(default=(), compare=False)  # 触发这句话的观众事件 id；播放回执据此溯源
 
 
+def _seconds(value, scale):
+    """Mod 用毫秒整数表达预算：非法值当作没给，绝不猜一个窗口出来。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number / scale if number > 0 else 0.0
+
+
 class Gate:
-    """先说后打：游戏那边等着这句话。开始想台词时 started，说完（或放弃）时 done。"""
-    def __init__(self):
+    """先说后打：游戏那边等着这句话。开始想台词时 started，说完（或放弃）时 done。
+
+    重叠模式（mode=overlap）多等一层：等的是「音频真的出声」，既不是排到队，也不是念完。
+    起播窗口从开始合成（begin_speaking）才收紧，所以想台词的几秒不吃窗口；窗口到点还没出声
+    就撤掉这句，动作照常走，绝不补播。
+    """
+    def __init__(self, action_id=None, run_id=None, start_budget_ms=None, expires_at_utc_ms=None,
+                 clock=time.monotonic):
         self.started, self.done = asyncio.Event(), asyncio.Event()
+        self.audio_started, self.cancel_event = asyncio.Event(), asyncio.Event()
+        self.action_id, self.run_id = action_id, run_id
+        self.overlap = action_id is not None
+        self.audio_start_utc_ms = None
+        self.start_deadline = float('inf')  # 没开始合成就不吃起播窗口
+        self._clock, self._status = clock, None
+        self.start_budget_s = _seconds(start_budget_ms, 1000)
+        self.expires_at_utc_ms = _seconds(expires_at_utc_ms, 1)
+
+    @property
+    def status(self):
+        return self._status
+
+    @status.setter
+    def status(self, value):
+        # 取消和过期只有一个出口：等的人醒来时必须能读到原因。
+        self._status = value
+        self.cancel_event.set()
+
+    def begin_speaking(self):
+        """合成开始：起播窗口从这里计时，且不晚于 Mod 给的过期时刻。
+
+        先说后打的老模式没有起播窗口（它等的是说完），所以这里对它是空操作。
+        """
+        if not self.overlap or self.start_deadline != float('inf'):
+            return self.start_deadline
+        deadline = self._clock() + self.start_budget_s
+        if self.expires_at_utc_ms > 0:
+            # 过期时刻是墙钟毫秒，换算成「还剩几秒」再叠到单调钟上，避免两种时钟混算。
+            remaining = (self.expires_at_utc_ms / 1000) - time.time()
+            deadline = min(deadline, self._clock() + remaining)
+        self.start_deadline = deadline
+        return deadline
+
+    def expired(self):
+        """窗口到点还没出声：这句不能再播。老模式永远不算过期。"""
+        if not self.overlap:
+            return False
+        return not self.audio_started.is_set() and self._clock() >= self.start_deadline
+
+    def audio_onset(self):
+        """形象那边真的出声了：记下时刻，放行动作。"""
+        self.audio_start_utc_ms = int(time.time() * 1000)
+        self.audio_started.set()
+
+    def cancel(self, status='cancelled'):
+        self.status = status
 
 
 class Scheduler:

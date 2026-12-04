@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Godot;
@@ -201,55 +201,6 @@ internal sealed class CombatPayload
     public bool end_turn_will_kill_player { get; init; }
 
     public CombatLethalRiskPayload[] lethal_risks { get; init; } = Array.Empty<CombatLethalRiskPayload>();
-}
-
-internal sealed class CombatActionReadinessPayload
-{
-    public bool can_use_combat_actions { get; init; }
-
-    public string reason { get; init; } = string.Empty;
-
-    public bool actions_settled { get; init; }
-
-    public string? running_action_type { get; init; }
-
-    public string? ready_action_type { get; init; }
-
-    public bool modal_open { get; init; }
-
-    public string? modal_type { get; init; }
-
-    public bool player_actions_disabled { get; init; }
-
-    public bool is_paused { get; init; }
-
-    public bool local_ready_to_end_turn { get; init; }
-
-    public bool all_players_ready_to_end_turn { get; init; }
-
-    public bool ending_turn_phase_one { get; init; }
-
-    public bool ending_turn_phase_two { get; init; }
-
-    public string? end_turn_kick { get; init; }
-
-    public bool combat_in_progress { get; init; }
-
-    public bool combat_over_or_ending { get; init; }
-
-    public string? combat_room_mode { get; init; }
-
-    public bool? hand_in_card_play { get; init; }
-
-    public bool? hand_in_card_selection { get; init; }
-
-    public string? hand_mode { get; init; }
-
-    public bool local_turn_ready { get; init; }
-
-    public bool snapshot_stable { get; init; }
-
-    public bool player_action_phase { get; init; }
 }
 
 internal sealed class RunPayload
@@ -652,6 +603,22 @@ internal sealed class ShopPayload
     public ShopCardRemovalPayload? card_removal { get; init; }
 }
 
+/// <summary>
+/// One entry of a Blitz shop (game v0.113.0), where the shelf is a pick-3-of-3 choice rather than a
+/// gold purchase.
+/// </summary>
+internal sealed class ShopBlitzEntryPayload
+{
+    public int index { get; init; }
+    public string entry_type { get; init; } = string.Empty;
+    public string name { get; init; } = string.Empty;
+    public string description { get; init; } = string.Empty;
+    public string status { get; init; } = string.Empty;
+    public bool is_stocked { get; init; }
+    public bool is_cursed { get; init; }
+    public bool is_rare { get; init; }
+}
+
 internal sealed class ShopCardPayload
 {
     public int index { get; init; }
@@ -802,70 +769,6 @@ internal sealed class MapGraphNodePayload
     public MapCoordPayload[] children { get; init; } = Array.Empty<MapCoordPayload>();
 }
 
-internal sealed class CombatPlayerPayload
-{
-    public int current_hp { get; init; }
-
-    public int max_hp { get; init; }
-
-    public int block { get; init; }
-
-    public int energy { get; init; }
-
-    public int stars { get; init; }
-
-    public int focus { get; init; }
-
-    public CombatPowerPayload[] powers { get; init; } = Array.Empty<CombatPowerPayload>();
-
-    public int base_orb_slots { get; init; }
-
-    public int orb_capacity { get; init; }
-
-    public int empty_orb_slots { get; init; }
-
-    public CombatOrbPayload[] orbs { get; init; } = Array.Empty<CombatOrbPayload>();
-
-    public CombatPetPayload[] pets { get; init; } = Array.Empty<CombatPetPayload>();
-
-    public bool pet_missing { get; init; }
-
-    public int cards_played_this_turn { get; init; }
-
-    public int attacks_played_this_turn { get; init; }
-
-    public int skills_played_this_turn { get; init; }
-}
-
-internal sealed class CombatPlayerSummaryPayload
-{
-    public string player_id { get; init; } = string.Empty;
-
-    public int slot_index { get; init; }
-
-    public bool is_local { get; init; }
-
-    public bool is_connected { get; init; }
-
-    public string character_id { get; init; } = string.Empty;
-
-    public string character_name { get; init; } = string.Empty;
-
-    public int current_hp { get; init; }
-
-    public int max_hp { get; init; }
-
-    public int block { get; init; }
-
-    public int energy { get; init; }
-
-    public int stars { get; init; }
-
-    public int focus { get; init; }
-
-    public bool is_alive { get; init; }
-}
-
 internal sealed class RunPlayerSummaryPayload
 {
     public string player_id { get; init; } = string.Empty;
@@ -887,165 +790,6 @@ internal sealed class RunPlayerSummaryPayload
     public int gold { get; init; }
 
     public bool is_alive { get; init; }
-}
-
-internal sealed class CombatPetPayload
-{
-    public int index { get; init; }
-
-    public string pet_id { get; init; } = string.Empty;
-
-    public string name { get; init; } = string.Empty;
-
-    public int current_hp { get; init; }
-
-    public int max_hp { get; init; }
-
-    public int block { get; init; }
-
-    public CombatPowerPayload[] powers { get; init; } = Array.Empty<CombatPowerPayload>();
-}
-
-internal sealed class CombatOrbPayload
-{
-    public int slot_index { get; init; }
-
-    public string orb_id { get; init; } = string.Empty;
-
-    public string name { get; init; } = string.Empty;
-
-    public decimal passive_value { get; init; }
-
-    public decimal evoke_value { get; init; }
-
-    public bool is_front { get; init; }
-}
-
-internal sealed class CombatHandCardPayload
-{
-    public int index { get; init; }
-
-    public string card_id { get; init; } = string.Empty;
-
-    public string name { get; init; } = string.Empty;
-
-    public bool upgraded { get; init; }
-
-    public string target_type { get; init; } = string.Empty;
-
-    public bool requires_target { get; init; }
-
-    public string? target_index_space { get; init; }
-
-    public int[] valid_target_indices { get; init; } = Array.Empty<int>();
-
-    public bool costs_x { get; init; }
-
-    public bool star_costs_x { get; init; }
-
-    public int energy_cost { get; init; }
-
-    public int star_cost { get; init; }
-
-    public string rules_text { get; init; } = string.Empty;
-
-    public string resolved_rules_text { get; init; } = string.Empty;
-
-    public CardDynamicValuePayload[] dynamic_values { get; init; } = Array.Empty<CardDynamicValuePayload>();
-
-    public bool playable { get; init; }
-
-    public bool can_play_result { get; init; }
-
-    public string? unplayable_reason { get; init; }
-
-    public string? unplayable_reason_raw { get; init; }
-
-    public string? unplayable_preventer_id { get; init; }
-
-    public string? unplayable_preventer_type { get; init; }
-}
-
-internal sealed class CombatEnemyPayload
-{
-    public int index { get; init; }
-
-    public string enemy_id { get; init; } = string.Empty;
-
-    public string name { get; init; } = string.Empty;
-
-    public int current_hp { get; init; }
-
-    public int max_hp { get; init; }
-
-    public int? base_max_hp { get; init; }
-
-    public int block { get; init; }
-
-    public bool is_alive { get; init; }
-
-    public bool is_hittable { get; init; }
-
-    public CombatPowerPayload[] powers { get; init; } = Array.Empty<CombatPowerPayload>();
-
-    public string? intent { get; init; }
-
-    public string? move_id { get; init; }
-
-    public CombatEnemyIntentPayload[] intents { get; init; } = Array.Empty<CombatEnemyIntentPayload>();
-}
-
-internal sealed class CombatEnemyIntentPayload
-{
-    public int index { get; init; }
-
-    public string intent_type { get; init; } = string.Empty;
-
-    public string? label { get; init; }
-
-    public int? damage { get; init; }
-
-    public int? hits { get; init; }
-
-    public int? total_damage { get; init; }
-
-    public int? status_card_count { get; init; }
-}
-
-internal sealed class CombatLethalRiskPayload
-{
-    public string risk_id { get; init; } = string.Empty;
-
-    public string source { get; init; } = string.Empty;
-
-    public bool will_kill_player { get; init; }
-
-    public string reason { get; init; } = string.Empty;
-
-    public int? incoming_damage { get; init; }
-
-    public int? damage_after_block { get; init; }
-
-    public int? player_hp { get; init; }
-
-    public int? player_block { get; init; }
-
-    public string? power_id { get; init; }
-
-    public int? power_amount { get; init; }
-}
-
-internal sealed class CombatPowerPayload
-{
-    public int index { get; init; }
-
-    public string power_id { get; init; } = string.Empty;
-
-    public string name { get; init; } = string.Empty;
-
-    public int? amount { get; init; }
-
-    public bool is_debuff { get; init; }
 }
 
 internal sealed class RewardPayload
@@ -1257,6 +1001,12 @@ internal sealed class RunPotionPayload
     public string? name { get; init; }
 
     public string? description { get; init; }
+
+    /// <summary>
+    /// <see cref="description"/> with the potion's <c>{Damage}</c>-style placeholders filled in, so the
+    /// number it deals is readable rather than left as a template.
+    /// </summary>
+    public string? resolved_description { get; init; }
 
     public string? rarity { get; init; }
 

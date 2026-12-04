@@ -27,6 +27,14 @@ internal static class ReflectedMemberResolver
     public static MethodInfo? Method(Type declaringType, string name, bool isStatic) =>
         Guarded(() => declaringType.GetMethod(name, Flags(isStatic)));
 
+    /// <summary>
+    /// The method with this exact parameter list, or null. Needed where a name alone is ambiguous: the
+    /// game carries several overloads of the same helper, and binding the wrong one would run the
+    /// wrong code rather than fail.
+    /// </summary>
+    public static MethodInfo? Method(Type declaringType, string name, bool isStatic, Type[] parameters) =>
+        Guarded(() => declaringType.GetMethod(name, Flags(isStatic), null, parameters, null));
+
     public static PropertyInfo? Property(Type declaringType, string name, bool isStatic) =>
         Guarded(() => declaringType.GetProperty(name, Flags(isStatic)));
 

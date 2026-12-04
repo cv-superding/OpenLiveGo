@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Godot;
@@ -83,7 +83,7 @@ internal static partial class GameStateService
 
         try
         {
-            var eventModel = RunManager.Instance.EventSynchronizer.GetLocalEvent();
+            var eventModel = ResolveLocalEvent();
             if (eventModel == null)
             {
                 return null;
@@ -168,8 +168,8 @@ internal static partial class GameStateService
 
         try
         {
-            var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
             var localPlayer = GetLocalPlayer(runState);
+            var options = ResolveRestOptions(localPlayer);
             if (options == null)
             {
                 return new RestPayload

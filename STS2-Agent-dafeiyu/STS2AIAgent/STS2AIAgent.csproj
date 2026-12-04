@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <Import Project="local.props" Condition="Exists('local.props')" />
 
   <PropertyGroup>
@@ -32,5 +32,13 @@
     <EmbeddedResource Include="../skills/sts2-mcp-player/SKILL.md" LogicalName="STS2AIAgent.Sts2McpPlayer.Skill.md" />
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/screen-playbooks.md" LogicalName="STS2AIAgent.Sts2McpPlayer.ScreenPlaybooks.md" />
     <EmbeddedResource Include="../skills/sts2-mcp-player/references/strategy.md" LogicalName="STS2AIAgent.Sts2McpPlayer.Strategy.md" />
+    <!--
+      The mechanics index, embedded so the prompt can state what a power or a monster actually
+      does instead of leaving the model to infer it from an id. Only the rows for the ids on the
+      current frame are injected (see Agent/GameKnowledge.cs), so the whole 300 KB is never sent.
+    -->
+    <EmbeddedResource Include="../docs/game-knowledge/powers.md" LogicalName="STS2AIAgent.GameKnowledge.powers.md" />
+    <EmbeddedResource Include="../docs/game-knowledge/monster-behaviors.md" LogicalName="STS2AIAgent.GameKnowledge.monster-behaviors.md" />
+    <EmbeddedResource Include="../docs/game-knowledge/cards.md" LogicalName="STS2AIAgent.GameKnowledge.cards.md" />
   </ItemGroup>
 </Project>

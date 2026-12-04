@@ -202,7 +202,7 @@ internal static partial class GameActionService
         var previousGold = inventory.Player.Gold;
         var previousCardId = entry.CreationResult?.Card.Id.Entry;
         var purchaseTimeout = TimeSpan.FromSeconds(10);
-        var purchaseTask = entry.OnTryPurchaseWrapper(inventory);
+        var purchaseTask = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry);
         var completedPurchaseTask = await WaitForGameTaskAsync(purchaseTask, purchaseTimeout);
         var purchaseOutcome = ClassifyGameTaskWait(purchaseTask, completedPurchaseTask == null);
         if (purchaseOutcome == GameTaskWaitOutcome.TimedOut)
@@ -294,7 +294,7 @@ internal static partial class GameActionService
         var previousGold = inventory.Player.Gold;
         var previousRelicId = entry.Model?.Id.Entry;
         var purchaseTimeout = TimeSpan.FromSeconds(10);
-        var purchaseTask = entry.OnTryPurchaseWrapper(inventory);
+        var purchaseTask = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry);
         var completedPurchaseTask = await WaitForGameTaskAsync(purchaseTask, purchaseTimeout);
         var purchaseOutcome = ClassifyGameTaskWait(purchaseTask, completedPurchaseTask == null);
         if (purchaseOutcome == GameTaskWaitOutcome.TimedOut)
@@ -386,7 +386,7 @@ internal static partial class GameActionService
         var previousGold = inventory.Player.Gold;
         var previousPotionId = entry.Model?.Id.Entry;
         var purchaseTimeout = TimeSpan.FromSeconds(10);
-        var purchaseTask = entry.OnTryPurchaseWrapper(inventory);
+        var purchaseTask = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry);
         var completedPurchaseTask = await WaitForGameTaskAsync(purchaseTask, purchaseTimeout);
         var purchaseOutcome = ClassifyGameTaskWait(purchaseTask, completedPurchaseTask == null);
         if (purchaseOutcome == GameTaskWaitOutcome.TimedOut)
@@ -456,7 +456,7 @@ internal static partial class GameActionService
         // Fire-and-forget: merchant card removal opens deck selection and blocks
         // until the player confirms a card. Do not await the full task here, but a
         // purchase that already failed must not look like a pending transition.
-        var purchaseTask = entry.OnTryPurchaseWrapper(inventory);
+        var purchaseTask = RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(entry);
         ObserveBackgroundResult(purchaseTask, "remove_card_at_shop");
         var stable = await WaitForShopCardRemovalTransitionAsync(TimeSpan.FromSeconds(10));
 

@@ -413,7 +413,7 @@ internal static partial class GameActionService
 
             try
             {
-                _ = RunManager.Instance.ProceedFromTerminalRewardsScreen();
+                RunManager.Instance.ProceedFromTerminalRewardsScreen();
             }
             catch (Exception ex)
             {

@@ -221,7 +221,7 @@ internal static partial class GameStateService
                 : 4,
             players = lobby?.Players
                 .OrderBy(player => player.slotId)
-                .Select(player => BuildCharacterSelectPlayerPayload(player, lobby.LocalPlayer.id))
+                .Select(player => BuildCharacterSelectPlayerPayload(player, lobby.LocalPlayer.id, lobby.GameMode))
                 .ToArray() ?? Array.Empty<CharacterSelectPlayerPayload>(),
             characters = GetMultiplayerLobbyCharacters()
                 .Select((character, index) => new CharacterSelectOptionPayload
@@ -272,7 +272,7 @@ internal static partial class GameStateService
                 modifier_ids = lobby.Modifiers.Select(modifier => modifier.Id.Entry).ToArray(),
                 players = lobby.Players
                     .OrderBy(player => player.slotId)
-                    .Select(player => BuildCharacterSelectPlayerPayload(player, localPlayer.id))
+                    .Select(player => BuildCharacterSelectPlayerPayload(player, localPlayer.id, lobby.GameMode))
                     .ToArray(),
                 characters = buttons.Select((button, index) => new CharacterSelectOptionPayload
                 {
@@ -305,7 +305,7 @@ internal static partial class GameStateService
         }
     }
 
-    private static CharacterSelectPlayerPayload BuildCharacterSelectPlayerPayload(StartRunLobbyPlayer player, ulong localPlayerId)
+    private static CharacterSelectPlayerPayload BuildCharacterSelectPlayerPayload(StartRunLobbyPlayer player, ulong localPlayerId, GameMode gameMode)
     {
         return new CharacterSelectPlayerPayload
         {
@@ -315,7 +315,7 @@ internal static partial class GameStateService
             character_id = player.character?.Id.Entry,
             character_name = player.character?.Title.GetFormattedText(),
             is_ready = player.isReady,
-            max_multiplayer_ascension_unlocked = player.maxMultiplayerAscensionUnlocked
+            max_multiplayer_ascension_unlocked = gameMode == GameMode.Blitz ? player.maxBlitzAscension : player.maxStandardAscension
         };
     }
 
@@ -674,7 +674,11 @@ internal static partial class GameStateService
                 case System.Collections.IEnumerable items:
                     foreach (var item in items)
                     {
-                        if (item is AbstractModel itemModel)
+                        if (item is EpochSlotData epochSlot)
+                        {
+                            names.Add(epochSlot.Model.Title.GetFormattedText());
+                        }
+                        else if (item is AbstractModel itemModel)
                         {
                             names.Add(SafeModelTitle(itemModel));
                         }

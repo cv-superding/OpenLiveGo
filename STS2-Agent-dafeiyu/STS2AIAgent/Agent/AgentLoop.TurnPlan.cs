@@ -1,4 +1,5 @@
 using System.Text.Json;
+using STS2AIAgent.Config;
 
 namespace STS2AIAgent.Agent;
 
@@ -31,10 +32,53 @@ internal sealed partial class AgentLoop
         public required List<string> Hand { get; set; }
         public required int Total { get; init; }
         public required string? Summary { get; init; }
+        // Only a plan produced after this loop actually fell back from Jev may own dual-layer steps.
+        public bool JevFallbackOwned { get; set; }
+    }
+
+    /// <summary>
+    /// True while the current turn's model call is the Jev fallback, so the plan it returns may
+    /// continue the turn without asking Jev again. A plan written by a plain LLM turn never sets it.
+    /// </summary>
+    private bool _planMayOwnDual;
+
+    /// <summary>
+    /// The slow half of the dual-layer engine, and the one place a model-written turn plan may own
+    /// the rest of a dual-layer turn.
+    /// </summary>
+    /// <remarks>
+    /// Jev already answered and refused this frame, so replaying that plan's remaining legal steps
+    /// costs no extra round trip; asking the slow model once per card is where the 20-30 s gaps in the
+    /// 2026-12-02 run came from. A plan from an ordinary LLM turn still never runs under Jev, and the
+    /// existing plan guards (same turn, same hand, live card and target, twelve-step cap) are
+    /// unchanged. Lives here rather than in <c>AgentLoop.cs</c> because that file is at its budget.
+    /// </remarks>
+    private async Task<AgentTurnResult> PlayFallbackWithModelAsync(
+        Config.AgentSettings settings, ResolvedModel resolved, string stateJson, AgentTurnResult pending,
+        bool dualLayerOn, CancellationToken cancellationToken, Action<string>? checkState, Action<string>? reportPhase,
+        (string Id, string Text)? playInstruction, TurnClock clock)
+    {
+        _planMayOwnDual = dualLayerOn && pending.JevElapsedMilliseconds != null;
+        try
+        {
+            var strategy = dualLayerOn && _strategyStore is { } strategyStore ? strategyStore.Current : null;
+            clock.Source = "model";
+            return await PlayWithModelAsync(settings, resolved, stateJson, pending, cancellationToken, checkState, reportPhase,
+                playInstruction, strategy);
+        }
+        finally
+        {
+            _planMayOwnDual = false;
+        }
     }
 
     private TurnPlan? _turnPlan;
     private string? _actStateJson;
+    /// <summary>
+    /// The action arguments of the most recent accepted act, verbatim. Kept only so the evidence
+    /// reference can name what was executed; nothing re-decides from it.
+    /// </summary>
+    private string? _lastActArguments;
     private string? _steer;
 
     /// <summary>
@@ -136,7 +180,7 @@ internal sealed partial class AgentLoop
                 }
 
                 var upgraded = item.TryGetProperty("upgraded", out var up) && up.ValueKind == JsonValueKind.True;
-                int? target = item.TryGetProperty("target_index", out var t) && t.TryGetInt32(out var ti) ? ti : null;
+                int? target = item.TryGetProperty("target_index", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var ti) ? ti : null;
                 steps.Enqueue(new PlannedStep("play_card", CardKey(cardId, upgraded), target,
                     target is { } index && enemies.TryGetValue(index, out var id) ? id : null,
                     string.IsNullOrEmpty(reason) ? null : reason));
@@ -149,7 +193,8 @@ internal sealed partial class AgentLoop
                 {
                     RunId = Text(root, "run_id"), Turn = turn, Steps = steps,
                     Hand = hand.Select(card => card.Key).ToList(), Total = steps.Count + 1,
-                    Summary = string.IsNullOrEmpty(summary) ? null : summary.Length > 300 ? summary[..300] : summary
+                    Summary = string.IsNullOrEmpty(summary) ? null : summary.Length > 300 ? summary[..300] : summary,
+                    JevFallbackOwned = _planMayOwnDual
                 };
             }
         }
@@ -215,6 +260,15 @@ internal sealed partial class AgentLoop
             if (plan.Steps.Count == 0 || step.Action == "end_turn")
             {
                 _turnPlan = null;
+                // The plan was the whole turn and it just finished. If nothing playable or usable is
+                // left and the turn is not fatal, the only remaining step is ending it -- asking the
+                // model for that answer costs a request per turn and buys no judgement. Ported from
+                // CharTyr/STS2-Agent v0.20.0.
+                var autoEnd = await TryAutoEndTurnAsync(cancellationToken, checkState);
+                if (autoEnd != null)
+                {
+                    return autoEnd;
+                }
             }
 
             return new AgentTurnResult
@@ -230,7 +284,7 @@ internal sealed partial class AgentLoop
             throw new AgentTurnCanceledException(new AgentTurnResult
             {
                 Acted = accepted, ActResultJson = response, ExecutedUnsettled = accepted != null,
-                Reasoning = reasoning, RequestsSpent = 0
+                Reasoning = reasoning, RequestsSpent = 0, DecisionSource = "plan"
             }, ex, cancellationToken);
         }
         catch (AutoPlayStoppedException ex)
@@ -239,10 +293,32 @@ internal sealed partial class AgentLoop
             ex.Receipt = new AgentTurnResult
             {
                 Acted = accepted, ActResultJson = response, ExecutedUnsettled = accepted != null,
-                Reasoning = reasoning, RequestsSpent = 0
+                Reasoning = reasoning, RequestsSpent = 0, DecisionSource = "plan"
             };
             throw;
         }
+    }
+
+    /// <summary>
+    /// Ends the turn without a model request when the plan has run out and the frame has nothing
+    /// playable or usable left. Only <c>combat_no_moves</c> qualifies: it is the rule that says every
+    /// card in hand is unplayable and no potion is usable, so there is no judgement to make. A frame
+    /// whose end turn would kill the player is left to the safety rails.
+    /// </summary>
+    private async Task<AgentTurnResult?> TryAutoEndTurnAsync(CancellationToken token, Action<string>? checkState)
+    {
+        token.ThrowIfCancellationRequested();
+        var stateJson = await _bridge.GetCompactStateJsonAsync(token);
+        checkState?.Invoke(stateJson);
+        // TryAutopilotAsync re-reads the frame and applies the same legality and dispatch checks a
+        // model act gets; the guard here only keeps it to the one rule that carries no judgement.
+        var decision = AutopilotPolicy.Decide(stateJson, nonCombatOnlyEnabled: false, playerInstructionQueued: false);
+        if (!decision.ShouldAct || !string.Equals(decision.RuleId, "combat_no_moves", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return await TryAutopilotAsync(stateJson, playerInstructionQueued: false, token, checkState, reportPhase: null);
     }
 
     private static bool StillHolds(TurnPlan plan, JsonElement root, List<HandCard> hand)
@@ -343,7 +419,7 @@ internal sealed partial class AgentLoop
 
         foreach (var card in hand.EnumerateArray())
         {
-            if (card.ValueKind != JsonValueKind.Object || !card.TryGetProperty("i", out var i) || !i.TryGetInt32(out var index))
+            if (card.ValueKind != JsonValueKind.Object || !card.TryGetProperty("i", out var i) || i.ValueKind != JsonValueKind.Number || !i.TryGetInt32(out var index))
             {
                 continue;
             }
@@ -354,7 +430,7 @@ internal sealed partial class AgentLoop
             int[]? targets = null;
             if (Text(card, "target") != null && card.TryGetProperty("targets", out var list) && list.ValueKind == JsonValueKind.Array)
             {
-                targets = list.EnumerateArray().Where(item => item.TryGetInt32(out _)).Select(item => item.GetInt32()).ToArray();
+                targets = list.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out _)).Select(item => item.GetInt32()).ToArray();
             }
 
             cards.Add(new HandCard(index, key, playable, targets));
@@ -375,7 +451,7 @@ internal sealed partial class AgentLoop
 
         foreach (var enemy in enemies.EnumerateArray())
         {
-            if (enemy.ValueKind == JsonValueKind.Object && enemy.TryGetProperty("i", out var i) && i.TryGetInt32(out var index)
+            if (enemy.ValueKind == JsonValueKind.Object && enemy.TryGetProperty("i", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var index)
                 && !(enemy.TryGetProperty("alive", out var alive) && alive.ValueKind == JsonValueKind.False)
                 && !(enemy.TryGetProperty("hittable", out var hit) && hit.ValueKind == JsonValueKind.False))
             {
@@ -391,7 +467,7 @@ internal sealed partial class AgentLoop
         && root.TryGetProperty("combat", out var combat) && combat.ValueKind == JsonValueKind.Object;
 
     private static int? ReadTurn(JsonElement root) =>
-        root.TryGetProperty("turn", out var turn) && turn.TryGetInt32(out var value) ? value : null;
+        root.TryGetProperty("turn", out var turn) && turn.ValueKind == JsonValueKind.Number && turn.TryGetInt32(out var value) ? value : null;
 
     private static string CardKey(string cardId, bool upgraded) => upgraded ? cardId + "+" : cardId;
 

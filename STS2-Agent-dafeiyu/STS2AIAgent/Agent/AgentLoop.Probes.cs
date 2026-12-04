@@ -32,8 +32,7 @@ internal sealed partial class AgentLoop
     /// </summary>
     internal ILlmClient CreateClient(LlmEndpoint endpoint)
     {
-        var seconds = _settings().LlmRequestTimeoutSeconds;
-        var timeout = seconds is > 0 ? TimeSpan.FromSeconds(seconds.Value) : (TimeSpan?)null;
+        var timeout = TimeSpan.FromSeconds(_settings().ResolveLlmRequestTimeoutSeconds());
         return _factory.Create(endpoint, timeout);
     }
 

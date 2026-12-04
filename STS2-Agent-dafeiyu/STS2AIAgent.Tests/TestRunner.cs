@@ -1,4 +1,4 @@
-﻿namespace STS2AIAgent.Tests;
+namespace STS2AIAgent.Tests;
 
 internal static class Assert
 {
@@ -356,6 +356,34 @@ internal static class TestRunner
         foreach (var test in JevFallbackDiagnosticsTests.All()) yield return test;
         foreach (var test in JevCombatCandidatesTests.All()) yield return test;
         foreach (var test in LethalGateTests.All()) yield return test;
+        foreach (var test in EndTurnDominanceTests.All()) yield return test;
+        foreach (var test in CombatPlannerTests.All()) yield return test;
+        foreach (var test in ExactKillRegressionTests.All()) yield return test;
+        foreach (var test in CombatOrderingRegressionTests.All()) yield return test;
+        foreach (var test in DeckStrategyRegressionTests.All()) yield return test;
+        foreach (var test in NarrationOverlapRegressionTests.All()) yield return test;
+        foreach (var test in DeckPlannerTests.All()) yield return test;
+        foreach (var test in DecisionBenchmarkTests.All()) yield return test;
+        foreach (var test in DeckbuildingTests.All()) yield return test;
+        foreach (var test in ShopPlannerTests.All()) yield return test;
+        foreach (var test in RestPlannerTests.All()) yield return test;
+        foreach (var test in PotionRescueTests.All()) yield return test;
+        foreach (var test in TargetAndSelectionTests.All()) yield return test;
+        foreach (var test in AutopilotTests.All()) yield return test;
+        foreach (var test in PromptStateDietTests.All()) yield return test;
+        foreach (var test in SurvivalPricingTests.All()) yield return test;
+        foreach (var test in RoutePlannerTests.All()) yield return test;
+        foreach (var test in GameKnowledgeTests.All()) yield return test;
+        foreach (var test in CombatMathTests.All()) yield return test;
+        foreach (var test in CombatMathAdapterTests.All()) yield return test;
+        foreach (var test in CombatMathPolicyTests.All()) yield return test;
+        foreach (var test in CombatExchangeTests.All()) yield return test;
+        foreach (var test in ExternalCombatSolverPolicyTests.All()) yield return test;
+        foreach (var test in NextRunPolicyTests.All()) yield return test;
+        foreach (var test in CombatSituationNarrationTests.All()) yield return test;
+        foreach (var test in MapStallRegressionTests.All()) yield return test;
+        foreach (var test in ExternalSolverStallTests.All()) yield return test;
+        foreach (var test in EventPlannerTests.All()) yield return test;
         foreach (var test in AutoPlayVisionBudgetTests.All()) yield return test;
         foreach (var test in JevEquivalentOptionTests.All()) yield return test;
         yield return ("StrategyUpdate.OmittedFieldsKept", () => Task.Run(PlayStrategyUpdateTests.OmittedFieldsKeepTheirCurrentValues));

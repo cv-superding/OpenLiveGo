@@ -95,9 +95,9 @@ internal static class GameTaskBoundingContractTests
         AssertBounded(source, "ExecuteCrystalClearCellAsync", "awaitminigame.CellClicked");
         AssertBounded(source, "ExecuteChooseEventOptionAsync", "awaitNEventRoom.Proceed");
         AssertBounded(source, "ExecuteChooseRestOptionAsync", "awaitchooseTask");
-        AssertBounded(source, "ExecuteBuyCardAsync", "awaitentry.OnTryPurchaseWrapper");
-        AssertBounded(source, "ExecuteBuyRelicAsync", "awaitentry.OnTryPurchaseWrapper");
-        AssertBounded(source, "ExecuteBuyPotionAsync", "awaitentry.OnTryPurchaseWrapper");
+        AssertBounded(source, "ExecuteBuyCardAsync", "awaitRunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry");
+        AssertBounded(source, "ExecuteBuyRelicAsync", "awaitRunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry");
+        AssertBounded(source, "ExecuteBuyPotionAsync", "awaitRunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry");
         AssertBounded(source, "ExecuteHostMultiplayerLobbyAsync", "awaitstartHostTask");
         AssertBounded(source, "ExecuteJoinMultiplayerLobbyAsync", "awaitscene.JoinToHost");
         AssertBounded(source, "ExecuteConsoleCommandCoreAsync", "awaitresult.task");
@@ -146,7 +146,7 @@ internal static class GameTaskBoundingContractTests
     /// Walks every await in a game-driving file. An await passes when it targets one of our own
     /// members — those carry their own deadline — or a task a bounding call handed back. It fails
     /// when it targets a game API directly, which is the shape a bare
-    /// <c>await entry.OnTryPurchaseWrapper(...)</c> takes, and when it targets a task variable nobody
+    /// <c>await RunManager.Instance.MerchantSynchronizer.PurchaseLocalEntry(...)</c> takes, and when it targets a task variable nobody
     /// bounded, which is the older <c>await closeTask;</c> shape. Matching on the awaited expression
     /// rather than on a line means argument lists, generics, nested parentheses and multi-line call
     /// sites cannot hide behind their spelling.

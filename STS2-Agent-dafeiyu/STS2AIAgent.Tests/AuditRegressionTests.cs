@@ -1,4 +1,4 @@
-using STS2AIAgent.Agent;
+﻿using STS2AIAgent.Agent;
 using STS2AIAgent.Config;
 using STS2AIAgent.Llm;
 
@@ -55,10 +55,21 @@ internal static partial class AgentTurnIntegrityTests
             decider: decider, strategyStore: new StrategyStore());
     }
 
+    /// <summary>
+    /// A Jev decision the loop must send to the slow model.
+    /// </summary>
+    /// <remarks>
+    /// This used to mean "a decision with low confidence", which stopped being a fallback reason:
+    /// the threshold measured the wording of the prompt rather than the move, and every
+    /// low-confidence turn cost a 14k-32k-token fallback. The remaining reason to fall back is a
+    /// stated death, so these accounting tests now say that explicitly and keep testing what they
+    /// were written for -- that a fallback still reports the Jev request it already spent.
+    /// </remarks>
     private static AuditDecider UncertainDecider() => new()
     {
         Decision = new ExecutionDecision { Action = "play_card", CardIndex = 0, Confidence = 0.1,
-            RequestsSpent = 1, Usage = new LlmUsage { TotalTokens = 7 } }
+            RequestsSpent = 1, Usage = new LlmUsage { TotalTokens = 7 },
+            Error = "jev provider request timed out" }
     };
 
     public static async Task JevFallbackKeepsSpend()

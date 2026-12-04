@@ -842,7 +842,8 @@ function renderSettingsSections(h, withMod = false) {
 tests.settings_navigation_targets_sections_without_reloading_drafts = async h => {
   renderSettingsSections(h, true);
   const buttons = h.$('settingsNav').querySelectorAll('button');
-  assert.equal(buttons.length, 6); assert.equal(h.$('settingsNav').hidden, false);
+  // 4 个 env 组 + 游戏 Mod + 执行层 + 人格
+  assert.equal(buttons.length, 7); assert.equal(h.$('settingsNav').hidden, false);
   h.$('personaText').value = 'unsaved persona'; let reads = 0;
   h.api.get_env_config = async () => { reads++; return {ok:false}; };
   for (const button of buttons) {
@@ -864,6 +865,59 @@ tests.settings_navigation_only_lists_available_groups = async h => {
   assert.equal(h.$('settingsNav').hidden, true);
   assert.equal(h.$('settingsNav').querySelectorAll('button').length, 0);
 };
+tests.jev_preset_fills_local_laya_and_clears_the_key = async h => {
+  // 执行层是独立一组：点「使用本地 Laya」只填 jev*，规划模型那一组必须原样不动。
+  h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[{id:'ai',label:'主播 AI'}]};
+  h.ctx.modFixture = {
+    ok: true,
+    endpoint: {baseUrl: 'https://api.deepseek.com/v1', apiKeySet: true, apiKeyTail: '…ning'},
+    model: {model: 'deepseek-chat'},
+    jev: {baseUrl: 'https://api.typesafe.ai', model: 'jev-latest', protocol: 'systemone',
+          apiKeySet: true, apiKeyTail: '…evk', dualLayerMode: 'off', confidenceThreshold: 0.35},
+    jevDefaults: {hostedBaseUrl: 'https://api.typesafe.ai', hostedModel: 'jev-latest',
+                  localBaseUrl: 'http://127.0.0.1:9931', localModel: 'local'},
+  };
+  h.run('settingsCache = {env: null, mod: modFixture}; renderSettingsBody(sectionEnv, modFixture);');
+  assert.ok(h.$('settingsGroup-jev'), '执行层分组必须渲染出来');
+  assert.equal(h.$('set-mod-jevBaseUrl').value, 'https://api.typesafe.ai');
+
+  await h.doc.querySelector('[data-jev-preset="local"]').emit('click');
+  assert.equal(h.$('set-mod-jevBaseUrl').value, 'http://127.0.0.1:9931');
+  assert.equal(h.$('set-mod-jevModel').value, 'local');
+  assert.equal(h.$('set-mod-jevProtocol').value, 'systemone');
+
+  let sent; h.api.save_mod_config = async data => { sent = data; return {ok: false}; };
+  h.api.save_env_config = async () => ({ok: true});
+  await h.run('saveSettings()');
+  assert.ok(sent, '预设必须能提交');
+  assert.equal(sent.jevBaseUrl, 'http://127.0.0.1:9931');
+  assert.equal(sent.jevModel, 'local');
+  assert.equal(sent.clearJevApiKey, true, '本地服务没有鉴权，旧 key 必须显式清掉');
+  // 规划模型的字段一个都不该出现在这份 payload 里。
+  for (const key of ['baseUrl', 'apiKey', 'model']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(sent, key), false, `${key} 不属于执行层`);
+  }
+};
+tests.jev_preset_keeps_the_planning_fields_when_untouched = async h => {
+  h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[{id:'ai',label:'主播 AI'}]};
+  h.ctx.modFixture = {
+    ok: true,
+    endpoint: {baseUrl: 'https://api.deepseek.com/v1', apiKeySet: true, apiKeyTail: '…ning'},
+    model: {model: 'deepseek-chat'},
+    jev: {baseUrl: 'http://127.0.0.1:9931', model: 'local', protocol: 'systemone',
+          apiKeySet: false, apiKeyTail: '', dualLayerMode: 'solo', confidenceThreshold: 0.35},
+    jevDefaults: {},
+  };
+  h.run('settingsCache = {env: null, mod: modFixture}; renderSettingsBody(sectionEnv, modFixture);');
+  let sent; h.api.save_mod_config = async data => { sent = data; return {ok: true}; };
+  h.api.save_env_config = async () => ({ok: true});
+  // 保存成功后界面会重读；测试里给个固定的失败回包，避免多打一次真实读取。
+  h.api.get_env_config = async () => ({ok: false});
+  // 什么都没改就保存：不该产生任何 Mod 写入。
+  await h.run('saveSettings()');
+  assert.equal(sent, undefined, '未修改时不应写 Mod 配置');
+};
+
 tests.tts_preview_uses_rounded_control_style = async h => {
   renderSettingsSections(h);
   assert.ok(h.$('ttsText').closest('.tts-preview-row'));
@@ -1401,6 +1455,8 @@ for _name in (
     'obs_header_read_completion_keeps_action_lock', 'obs_operations_wait_for_stale_read_then_refresh',
     'settings_navigation_targets_sections_without_reloading_drafts',
     'settings_navigation_only_lists_available_groups', 'tts_preview_uses_rounded_control_style',
+    'jev_preset_fills_local_laya_and_clears_the_key',
+    'jev_preset_keeps_the_planning_fields_when_untouched',
     'broken_plugin_keeps_recovery_actions_but_blocks_execution',
     'theme_uses_readable_button_foreground_for_light_and_dark_accents',
     'game_form_preserves_disabled_state_and_uses_adapter_address',

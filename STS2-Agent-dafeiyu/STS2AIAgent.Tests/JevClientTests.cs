@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using STS2AIAgent.Agent;
@@ -57,6 +57,15 @@ internal static class JevClientTests
       },
       "usage": { "input_tokens": 900, "output_tokens": 4 }
     }
+    """;
+
+    /// <summary>
+    /// A map frame: not combat, so it still reaches the model and carries the projected state key.
+    /// </summary>
+    private const string MapFrame = """
+    {"state":{"screen":"MAP","run":{"hp":"40/80","floor":4},
+      "map":{"options":[{"i":0,"line":"Monster"},{"i":1,"line":"Rest"}]}},
+     "available_actions":["choose_map_node"]}
     """;
 
     /// <summary>
@@ -384,23 +393,93 @@ internal static class JevClientTests
         Assert.Equal(1, handler.RequestCount);
     }
 
-    public static void BlankConfigurationIsRejectedAtConstruction()
+    /// <summary>
+    /// A blank key is allowed, and the header is omitted rather than sent empty.
+    /// </summary>
+    /// <remarks>
+    /// This used to be a rejection test. A local decision model (Laya behind llama-server on loopback)
+    /// has no auth at all, so requiring a key made the whole execution layer unusable against it. What
+    /// still has to hold: no "Bearer " with an empty token on the wire, and the key never leaks into an
+    /// error message.
+    /// </remarks>
+    public static void BlankConfigurationSendsNoAuthHeader()
     {
-        JevException? caught = null;
-        try
+        var handler = new RecordingHandler(DeciderResponseBody);
+        var client = new JevClient(BaseUrl, "  ", "jev-latest", new HttpClient(handler));
+
+        _ = client.SystemOneAsync(SampleRequest(), CancellationToken.None).GetAwaiter().GetResult();
+
+        Assert.Null(handler.AuthorizationScheme);
+        Assert.Null(handler.AuthorizationParameter);
+    }
+
+    /// <summary>
+    /// A failed request against a keyless endpoint still reports a sentence, not an exception.
+    /// </summary>
+    /// <remarks>
+    /// The live 2026-12-02 run against loopback Laya died here: <c>text.Replace("", ...)</c> throws
+    /// <c>ArgumentException: The value cannot be an empty string. (Parameter 'oldValue')</c>, and that
+    /// escaped the decider as a generic failure, so auto-play stopped after three decisions with no
+    /// useful reason. Redaction has nothing to strip when there is no key, so it must be a no-op.
+    /// </remarks>
+    public static async Task BlankKeyFailureIsClassifiedNotThrown()
+    {
+        var handler = new ScriptedHandler((HttpStatusCode.Unauthorized, """{"error":"no auth"}""", null));
+        var client = new JevClient(BaseUrl, string.Empty, "local", new HttpClient(handler));
+
+        var reply = await client.PingAsync(CancellationToken.None);
+
+        Assert.Contains("Jev HTTP 401", reply);
+        // The body survived redaction untouched: an empty key must not be treated as "replace nothing".
+        Assert.Contains("no auth", reply);
+    }
+
+    /// <summary>
+    /// A choice answer with a blank key parses through the same path that used to throw.
+    /// </summary>
+    public static async Task BlankKeyAnswerParses()
+    {
+        var handler = new RecordingHandler(DeciderResponseBody);
+        var client = new JevClient(BaseUrl, string.Empty, "local", new HttpClient(handler));
+
+        var response = await client.SystemOneAsync(SampleRequest(), CancellationToken.None);
+
+        Assert.Equal("end_turn", response.Answers!["action"].Choice);
+        Assert.Null(handler.AuthorizationScheme);
+    }
+
+    /// <summary>
+    /// Opt-in live check against a real decision endpoint: the real decider, the real payload shape,
+    /// no key. Skipped unless <c>STS2_JEV_LIVE_URL</c> names one (the local Laya install uses
+    /// <c>http://127.0.0.1:9931</c>).
+    /// </summary>
+    /// <remarks>
+    /// Everything else in this file fakes the transport, which is what makes it deterministic but also
+    /// means nothing proves the decider's own request is one a real model accepts. That gap is exactly
+    /// where "it compiles" turned into "the endpoint rejects the body" before, so the one test that
+    /// spends a real forward pass is worth having -- behind an environment variable, because CI has no
+    /// model to talk to.
+    /// </remarks>
+    public static async Task LiveLocalModel_AnswersTheDecidersOwnQuestion()
+    {
+        var baseUrl = Environment.GetEnvironmentVariable("STS2_JEV_LIVE_URL");
+        if (string.IsNullOrWhiteSpace(baseUrl))
         {
-            _ = new JevClient(BaseUrl, "  ", "jev-latest", new HttpClient(new RecordingHandler(ModelsBody)));
-        }
-        catch (JevException ex)
-        {
-            caught = ex;
+            Console.WriteLine("SKIP live decider check: STS2_JEV_LIVE_URL is unset.");
+            return;
         }
 
-        Assert.NotNull(caught);
-        Assert.Equal(JevExceptionKind.Config, caught!.Kind);
-        Assert.False(
-            caught.Message.Contains(ApiKey, StringComparison.Ordinal),
-            "the API key must never appear in an error message");
+        var model = Environment.GetEnvironmentVariable("STS2_JEV_LIVE_MODEL") ?? "local";
+        var client = new JevClient(baseUrl, string.Empty, model, requestTimeout: TimeSpan.FromSeconds(60));
+        var decision = await new JevExecutionDecider(client, model)
+            .DecideAsync(JevStrategyAlignmentTests.CombatFrame, PlayStrategy.Default, CancellationToken.None);
+
+        Assert.Null(decision.Error);
+        // The decider itself refuses an id the enumerator did not produce, so reaching here without an
+        // error already proves the model answered inside the offered set.
+        Assert.NotEmpty(decision.OfferedOptionIds);
+        Assert.NotNull(decision.DangerScore);
+        Assert.Equal(1, decision.RequestsSpent);
     }
 
     private static JevRequest SampleRequest()
@@ -464,10 +543,28 @@ internal static class JevClientTests
         }
     }
 
+    /// <summary>Local projection retains the required state key and real scene facts.</summary>
+    public static async Task OmitStateStillSendsTheKey()
+    {
+        // The compact wire aliases are A, B, ... so the reply must name one of those.
+        var handler = new RecordingHandler(DeciderResponseBody.Replace("end_turn", "A", StringComparison.Ordinal));
+        using var http = new HttpClient(handler);
+        var client = new JevClient(BaseUrl, string.Empty, "local", http);
+
+        // A map frame, because combat is decided by CombatPlanner and no longer issues a request.
+        // The contract under test -- the projected state key is still sent -- is the same.
+        var decision = await new JevExecutionDecider(client, "local", compactLocalState: true)
+            .DecideAsync(MapFrame, new PlayStrategy(), CancellationToken.None);
+
+        Assert.Null(decision.Error);
+        using var document = JsonDocument.Parse(handler.LastBody!);
+        var root = document.RootElement;
+        Assert.True(root.TryGetProperty("state", out var state), "the state key must still be sent");
+        Assert.Equal(JsonValueKind.Object, state.ValueKind);
+        Assert.Equal("MAP", state.GetProperty("screen").GetString());
+    }
+
     /// <summary>
-    /// Returns a scripted sequence of responses, so a retry can be told apart from the request it
-    /// replaced. Each scripted response may carry a <c>retry-after</c> value.
-    /// </summary>
     private sealed class ScriptedHandler : HttpMessageHandler
     {
         private readonly Queue<(HttpStatusCode Status, string Body, string? RetryAfter)> _script;

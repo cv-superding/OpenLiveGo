@@ -115,10 +115,8 @@ internal sealed class JevClient : IJevClient
             || uri.Query.Length != 0 || uri.Fragment.Length != 0)
             throw new JevException("Jev base URL must be an HTTP(S) service URL without credentials, query, or fragment.", JevExceptionKind.Config);
 
-        if (_apiKey.Length == 0)
-        {
-            throw new JevException("Jev API key is empty.", JevExceptionKind.Config);
-        }
+        // A key is optional: a loopback decision model (Laya behind llama-server) has no auth. The
+        // hosted service rejects a missing key with 401, which is its call to make, not ours to preempt.
     }
 
     /// <summary>
@@ -261,7 +259,12 @@ internal sealed class JevClient : IJevClient
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         }
 
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+        // Only send the header when there is a key: a local endpoint can be configured to reject an
+        // empty "Bearer " as malformed, and there is nothing to authenticate against anyway.
+        if (_apiKey.Length > 0)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+        }
         return request;
     }
 
@@ -354,7 +357,20 @@ internal sealed class JevClient : IJevClient
         return await response.Content.ReadAsStringAsync(cancellationToken) ?? string.Empty;
     }
 
-    private string SafeText(string text) => DiagnosticExport.Redact(text.Replace(_apiKey, "[redacted]", StringComparison.Ordinal));
+    /// <summary>
+    /// Strips the key out of text bound for a log or an error message.
+    /// </summary>
+    /// <remarks>
+    /// A local decision model has no key, and <see cref="string.Replace(string, string?)"/> throws
+    /// <c>ArgumentException</c> for an empty old value -- which surfaced as
+    /// "The value cannot be an empty string. (Parameter 'oldValue')" on the first failed decision
+    /// against loopback Laya, stopping auto-play three times in a row. Nothing to redact means
+    /// nothing to do.
+    /// </remarks>
+    private string SafeText(string text) =>
+        DiagnosticExport.Redact(string.IsNullOrEmpty(_apiKey)
+            ? text
+            : text.Replace(_apiKey, "[redacted]", StringComparison.Ordinal));
 
     private string Snapshot(string body)
     {

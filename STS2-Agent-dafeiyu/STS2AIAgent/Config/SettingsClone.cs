@@ -44,6 +44,8 @@ internal static class SettingsClone
             OverlayVisibleOnStart = source.OverlayVisibleOnStart,
             HasSeenFirstRunGuide = source.HasSeenFirstRunGuide,
             CompanionAutoSelectCharacter = source.CompanionAutoSelectCharacter,
+            AutoStartNextRun = source.AutoStartNextRun,
+            AutoStartCharacterId = source.AutoStartCharacterId,
             OverlayTheme = source.OverlayTheme,
             OverlayLeft = source.OverlayLeft,
             OverlayTop = source.OverlayTop,
@@ -54,6 +56,10 @@ internal static class SettingsClone
             MaxSessionRequests = source.MaxSessionRequests,
             LlmRequestTimeoutSeconds = source.LlmRequestTimeoutSeconds,
             JevRequestTimeoutSeconds = source.JevRequestTimeoutSeconds,
+            AutoPlayStepMs = source.AutoPlayStepMs,
+            FluidPlayEnabled = source.FluidPlayEnabled,
+            NarrationOverlapEnabled = source.NarrationOverlapEnabled,
+            NarrationStartBudgetMs = source.NarrationStartBudgetMs,
             ProactiveChatEnabled = source.ProactiveChatEnabled,
             ProactiveChatTone = source.ProactiveChatTone,
             OverlayPlayMode = source.OverlayPlayMode,
@@ -64,6 +70,7 @@ internal static class SettingsClone
             JevBaseUrl = source.JevBaseUrl,
             JevApiKey = source.JevApiKey,
             JevModel = source.JevModel,
+            JevProtocol = source.JevProtocol,
             JevConfidenceThreshold = source.JevConfidenceThreshold,
             RoleTests = source.RoleTests.Select(test => new ModelRoleTestRecord
             {

@@ -97,7 +97,15 @@ internal sealed partial class AgentRuntime
                 lethalGateReason: result.LethalGateReason,
                 lethalGateFrom: result.LethalGateFrom,
                 decisionSource: result.DecisionSource,
-                timings: result.Timings);
+                timings: result.Timings,
+                // Capture is gated on its own switch and re-derives every fact from the three
+                // snapshots; it returns null rather than a partly-known receipt.
+                evidence: DecisionEvidence.Capture(
+                    _settings.DecisionEvidenceEnabled,
+                    result.PreStateJson,
+                    result.ActResultJson,
+                    result.ActionJson,
+                    STS2AIAgent.Server.Router.ModVersion));
         }
     }
 
@@ -351,6 +359,7 @@ internal sealed partial class AgentRuntime
         RecordTurnReceipt(result);
         _waitingForGame = result.WaitingForGame;
         _waitingForPlayer = result.WaitingForPlayer;
+        _delegatedToExternalSolver = result.DelegatedToExternalSolver;
         _requestingModel = false;
 
         if (!string.IsNullOrWhiteSpace(result.Acted)) _lastAction = result.Acted;
@@ -368,7 +377,11 @@ internal sealed partial class AgentRuntime
         }
 
         SetStatus(result.Error == null
-            ? (result.Acted != null ? Loc.T("已执行 {0}", result.Acted) : result.WaitingForGame ? Loc.T("等待游戏可操作") : Loc.T("等待可操作状态"))
+            ? (result.Acted != null
+                ? Loc.T("已执行 {0}", result.Acted)
+                : result.DelegatedToExternalSolver
+                    ? Loc.T("战斗已交给外部求解器")
+                    : result.WaitingForGame ? Loc.T("等待游戏可操作") : Loc.T("等待可操作状态"))
             : DiagnosticExport.Redact(result.Error));
     }
 }

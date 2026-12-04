@@ -79,11 +79,18 @@ internal static class CombatOutcomes
             return (options, verdicts);
         }
 
+        // The frame states outright whether ending the turn is fatal. That is a fact the enemy
+        // intents do not always carry -- a Sandpit countdown, a poison stack or an end-of-turn
+        // self-damage kills without any enemy swinging -- so a verdict built only from `incoming`
+        // calls a lethal turn survivable. Measured as `combat-sandpit-counter-one`: the frame said
+        // end_turn_will_kill_player, the planner ended the turn, and the run died.
+        var endTurnFatal = ReadBoolFlag(combat, "end_turn_will_kill_player");
+
         var enemies = ReadEnemyHp(combat, enemyDamages);
         var annotated = new List<JevOption>(options.Count);
         foreach (var option in options)
         {
-            var outcome = OutcomeFor(option, hp.Value, block.Value, incoming, enemies);
+            var outcome = OutcomeFor(option, hp.Value, block.Value, incoming, enemies, endTurnFatal);
             if (outcome is { } stated)
             {
                 verdicts[option.Id] = stated.Outcome;
@@ -105,7 +112,8 @@ internal static class CombatOutcomes
         int hp,
         int block,
         int incoming,
-        Dictionary<int, Enemy> enemies)
+        Dictionary<int, Enemy> enemies,
+        bool endTurnFatal)
     {
         if (string.Equals(option.Action, "play_card", StringComparison.OrdinalIgnoreCase))
         {
@@ -143,7 +151,7 @@ internal static class CombatOutcomes
 
         if (string.Equals(option.Id, "end_turn", StringComparison.Ordinal))
         {
-            return EndTurnOutcome(hp, block, incoming);
+            return EndTurnOutcome(hp, block, incoming, endTurnFatal);
         }
 
         return null;
@@ -174,7 +182,9 @@ internal static class CombatOutcomes
         }
 
         var taken = Math.Max(0, incoming - stopped - block);
-        return (result + "; " + DescribeIncoming(hp, taken), SurvivalOutcome.Of(hp, taken));
+        // A kill stops that enemy's own attack, which is progress the player keeps.
+        var progress = BoardProgress.Damage | (after == 0 ? BoardProgress.Kill : BoardProgress.None);
+        return (result + "; " + DescribeIncoming(hp, taken), SurvivalOutcome.Of(hp, taken, progress));
     }
 
     private static (string Text, SurvivalOutcome Outcome)? BlockOutcome(int gained, int hp, int block, int incoming)
@@ -182,14 +192,37 @@ internal static class CombatOutcomes
         var total = (long)block + gained;
         var taken = Math.Max(0, incoming - total);
         return (DescribeIncoming(hp, taken) + $" (block {block} + {gained} = {total} vs {incoming} incoming)",
-            SurvivalOutcome.Of(hp, taken));
+            SurvivalOutcome.Of(hp, taken, BoardProgress.Block));
     }
 
-    private static (string Text, SurvivalOutcome Outcome)? EndTurnOutcome(int hp, int block, int incoming)
+    /// <summary>
+    /// What ending the turn costs, and whether it kills.
+    /// </summary>
+    /// <remarks>
+    /// When the frame states the turn is fatal, the verdict is Dies whatever the shown attacks add up
+    /// to. The number in the description stays the shown-attack total, because that is what the frame
+    /// states as damage; the extra cause is named so a reader can see why the verdict is Dies.
+    /// </remarks>
+    private static (string Text, SurvivalOutcome Outcome)? EndTurnOutcome(
+        int hp,
+        int block,
+        int incoming,
+        bool fatal)
     {
         var taken = Math.Max(0, incoming - block);
+        if (fatal)
+        {
+            return (
+                $"if end now: fatal -- the frame says ending the turn kills ({taken} from shown attacks, hp {hp})",
+                new SurvivalOutcome(SurvivalVerdict.Dies, 0, (int)Math.Min(int.MaxValue, taken)));
+        }
+
         return (DescribeIncoming(hp, taken), SurvivalOutcome.Of(hp, taken));
     }
+
+    /// <summary>Reads a boolean flag that may be absent, in which case it is false.</summary>
+    private static bool ReadBoolFlag(JsonElement owner, string name) =>
+        TryGetProperty(owner, name, out var value) && value.ValueKind == JsonValueKind.True;
 
     private static string DescribeIncoming(int hp, long taken)
     {

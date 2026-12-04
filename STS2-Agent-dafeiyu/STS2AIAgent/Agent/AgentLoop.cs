@@ -1,6 +1,7 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using STS2AIAgent.Config;
 using STS2AIAgent.Llm;
+using STS2AIAgent.Localization;
 using STS2AIAgent.Server;
 
 namespace STS2AIAgent.Agent;
@@ -28,6 +29,7 @@ internal sealed partial class AgentLoop
     private readonly Func<string, (string Id, string Text)?>? _peekPlayInstruction;
     private readonly Action<string>? _acknowledgePlayInstruction;
     private readonly Action<string>? _onReasoningDelta;
+    private readonly NarrationDispatcher _narration;
 
     public AgentLoop(
         IGameBridge bridge,
@@ -43,7 +45,8 @@ internal sealed partial class AgentLoop
         Func<IActionDecider?>? deciderProvider = null,
         Func<string, (string Id, string Text)?>? peekPlayInstruction = null,
         Action<string>? acknowledgePlayInstruction = null,
-        Action<string>? onReasoningDelta = null)
+        Action<string>? onReasoningDelta = null,
+        NarrationDispatcher? narration = null)
     {
         _bridge = bridge;
         _factory = factory;
@@ -57,6 +60,7 @@ internal sealed partial class AgentLoop
         _confidenceThreshold = confidenceThreshold;
         _peekPlayInstruction = peekPlayInstruction;
         _acknowledgePlayInstruction = acknowledgePlayInstruction;
+        _narration = narration ?? new NarrationDispatcher();
         // The streaming partial the caller wants to show while a reply is still arriving. It stays a
         // callback rather than a field on the result because a partial is only meaningful in flight.
         _onReasoningDelta = onReasoningDelta;
@@ -95,22 +99,23 @@ internal sealed partial class AgentLoop
 
         var messages = new List<LlmMessage>
         {
-            LlmMessage.System(system)
+            LlmMessage.System(system, ContextPart.Static)
         };
 
         // The conversation stream carries display-only turns as well -- the reasoning and the action a
         // turn took, drawn as their own bubbles. They have roles no provider accepts, so only the two
         // conversational roles are replayed; the rest exist for the page that renders them.
+        // Tagged History so the budget pass is the only thing allowed to drop them.
         foreach (var turn in history.Where(turn => turn.Role is "user" or "assistant").TakeLast(12))
         {
-            messages.Add(new LlmMessage { Role = turn.Role, Content = turn.Text });
+            messages.Add(new LlmMessage { Role = turn.Role, Content = turn.Text, ContextPart = ContextPart.History });
         }
 
         if (options.AttachState)
         {
             var state = await _bridge.GetCompactStateJsonAsync(cancellationToken);
             checkState?.Invoke(state);
-            messages.Add(LlmMessage.User("Current compact game state:\n" + state));
+            messages.Add(LlmMessage.User("Current compact game state:\n" + state, part: ContextPart.State));
         }
 
         byte[]? screenshot = null;
@@ -121,7 +126,7 @@ internal sealed partial class AgentLoop
             cancellationToken);
         if (visionNote.Caption != null)
         {
-            messages.Add(LlmMessage.User(visionNote.Caption));
+            messages.Add(LlmMessage.User(visionNote.Caption, part: ContextPart.State));
         }
 
         screenshot = visionNote.AttachToPrimary ? visionNote.Jpeg : null;
@@ -149,6 +154,38 @@ internal sealed partial class AgentLoop
 
     public async Task<AgentTurnResult> PlayOnceAsync(CancellationToken cancellationToken, Action<string>? checkState = null, Action<string>? reportPhase = null, Action<double?>? observeDecider = null)
     {
+        var clock = new TurnClock();
+        void Phase(string phase)
+        {
+            clock.Next(phase == PlayPhases.ReadingState ? "state"
+                : phase == PlayPhases.WaitingForGame ? "wait"
+                : phase == PlayPhases.ExecutingAction ? "action" : "decision");
+            reportPhase?.Invoke(phase);
+        }
+        try
+        {
+            return clock.Attach(await PlayOnceCoreAsync(cancellationToken, checkState, Phase, observeDecider, clock));
+        }
+        catch (AgentTurnCanceledException ex)
+        {
+            _narration.Invalidate();
+            throw new AgentTurnCanceledException(clock.Attach(ex.Receipt), ex, cancellationToken);
+        }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            _narration.Invalidate();
+            throw new AgentTurnCanceledException(clock.Attach(new AgentTurnResult()), ex, cancellationToken);
+        }
+        catch (AutoPlayStoppedException ex)
+        {
+            _narration.Invalidate();
+            ex.Receipt = clock.Attach(ex.Receipt ?? new AgentTurnResult());
+            throw;
+        }
+    }
+
+    private async Task<AgentTurnResult> PlayOnceCoreAsync(CancellationToken cancellationToken, Action<string>? checkState, Action<string>? reportPhase, Action<double?>? observeDecider, TurnClock clock)
+    {
         reportPhase?.Invoke(PlayPhases.ReadingState);
         if (checkState != null) checkState(await _bridge.GetCompactStateJsonAsync(cancellationToken));
         var settings = _settings();
@@ -167,7 +204,9 @@ internal sealed partial class AgentLoop
             };
         }
 
+        clock.Next("state");
         var stateJson = await _bridge.GetCompactStateJsonAsync(cancellationToken);
+        _narration.ObserveScope(ReadRunId(stateJson), settings.FluidPlayEnabled);
         checkState?.Invoke(stateJson);
 
         // Dual-layer mode: when a decider is wired in, Jev picks the concrete action and the LLM only
@@ -182,10 +221,41 @@ internal sealed partial class AgentLoop
         // A player's one-shot instruction must reach the very next decision, not be skipped by a
         // confident Jev action. This turn uses the regular model when guidance is queued.
         var playInstruction = _peekPlayInstruction?.Invoke(stateJson);
+
+        // Combat belongs to the external solver when one is installed and armed. Checked before every
+        // planner so the two controllers never issue a play_card on the same frame; a queued player
+        // instruction still outranks it, because the player asked for that move.
+        //
+        // The stall check is what keeps this from becoming a deadlock. The solver's own settings can
+        // tell it to stop mid-fight (a worsening recalculation is the common one), and yielding on
+        // "installed and armed" alone left both controllers idle on a fully playable board -- see
+        // ExternalSolverStall. A fight this build takes back is played by the normal planners below.
+        if (playInstruction == null && ExternalCombatSolverPolicy.ShouldYieldNow(stateJson)
+            && !SolverHasStalled(stateJson))
+        {
+            // The solver plays, so this loop has no card to narrate -- but a silent fight is the one
+            // thing a viewer notices. Say one line about the board at the top of each turn instead:
+            // what is coming, how much health is left, who is still standing. It deliberately names
+            // no card, because the solver's route is not readable from here.
+            await NarrateCombatSituationAsync(stateJson, cancellationToken);
+            reportPhase?.Invoke(PlayPhases.WaitingForGame);
+            return new AgentTurnResult
+            {
+                DelegatedToExternalSolver = true,
+                Reasoning = Loc.T("战斗已交给外部求解器，本模组负责地图、奖励、商店和篝火。"),
+                ToolRounds = 0,
+                RequestsSpent = 0
+            };
+        }
+
+        if (playInstruction == null && await TryForcedMoveAsync(stateJson, cancellationToken, checkState, reportPhase) is { } forced) return forced;
+
         // Local patch: the rest of a planned combat turn plays without a model call while it still
         // holds. Queued player guidance outranks the plan; a new viewer suggestion steers it -- the
         // model gets the unplayed steps and the suggestion and edits the plan.
+        clock.Next("guidance");
         _guidance = await ReadGuidanceAsync(cancellationToken);
+        clock.Next("decision");
         var steered = _guidance is { Items.Count: > 0 } board && board.Version != _guidanceSeen;
         if (playInstruction != null)
         {
@@ -196,17 +266,30 @@ internal sealed partial class AgentLoop
         {
             DropTurnPlan(stateJson, "a viewer just made a suggestion (see the live viewer suggestions).");
         }
-        else if (await TryPlannedStepAsync(stateJson, cancellationToken, checkState, reportPhase) is { } planned)
+        else if ((!dualLayerOn || _turnPlan?.JevFallbackOwned == true)
+                 && await TryPlannedStepAsync(stateJson, cancellationToken, checkState, reportPhase) is { } planned)
         {
+            // A turn plan is the slow model's own output, so it only plays when the slow model owns
+            // the turn. In dual-layer mode the execution model decides every action; letting the
+            // LLM's plan play first meant Jev was never called at all. The live 2026-12-02 run showed
+            // "按本回合计划 (2/2), requests_spent: 0" on every combat action -- the fast layer was
+            // configured, wired and completely idle while each card cost a full model round trip.
+            //
+            // The one exception is a plan this turn's own Jev fallback wrote: Jev already answered
+            // and refused this frame, so replaying the slow model's remaining legal steps costs no
+            // extra round trip. Measured on the 2026-12-02 run, re-asking per card was where the
+            // 20-30 s gaps between plays came from.
+            planned.DecisionSource = "plan";
             return planned;
         }
 
         var pending = new AgentTurnResult { RequestsSpent = 0 };
         if (playInstruction == null && !steered && _steer == null && dualLayerOn && ResolveDecider() is { } decider && _strategyStore is { } store)
         {
+            clock.Source = "jev";
             reportPhase?.Invoke(PlayPhases.AskingJev);
             pending = await TryDecideWithJevAsync(decider, store, cancellationToken, checkState, reportPhase, observeDecider);
-            if (pending.Acted != null || pending.Error != null)
+            if (pending.Acted != null || pending.Error != null || pending.WaitingForGame)
             {
                 return pending;
             }
@@ -214,9 +297,9 @@ internal sealed partial class AgentLoop
 
         // The fallback half of the same dual-layer engine: when Jev could not commit, the slow model
         // still works from the planner's standing strategy instead of re-deriving one from the frame.
-        var strategy = dualLayerOn && _strategyStore is { } strategyStore ? strategyStore.Current : null;
-        return await PlayWithModelAsync(settings, resolved, stateJson, pending, cancellationToken, checkState, reportPhase,
-            playInstruction, strategy);
+        return await PlayFallbackWithModelAsync(
+            settings, resolved, stateJson, pending, dualLayerOn, cancellationToken, checkState, reportPhase,
+            playInstruction, clock);
     }
 
     public async Task<string> TestConnectionAsync(CancellationToken cancellationToken)
@@ -321,6 +404,8 @@ internal sealed partial class AgentLoop
         string? lastReasoning = null;
         string? acted = null;
         string? actResult = null;
+        string? actPreState = null;
+        string? actArguments = null;
         string? lastActError = null;
         string? actFingerprint = null;
         var actUnsettled = false;
@@ -333,6 +418,10 @@ internal sealed partial class AgentLoop
         {
             acted = action;
             actResult = response;
+            // The frame the act was chosen from and the arguments as executed: the two facts the
+            // evidence reference needs, captured at acceptance so a later state cannot rewrite them.
+            actPreState = _actStateJson;
+            actArguments = _lastActArguments;
             actUnsettled = true;
             // The one-line reason the model put in the act arguments is a fallback, not an override:
             // the provider's real reasoning_content is the thinking the player asked to see, and it
@@ -344,6 +433,7 @@ internal sealed partial class AgentLoop
         {
             AssistantText = lastText, Reasoning = lastReasoning,
             Acted = acted, ActResultJson = actResult, StateFingerprint = actFingerprint,
+            PreStateJson = actPreState, ActionJson = actArguments,
             ExecutedUnsettled = actUnsettled, ToolRounds = rounds,
             Usage = accumulatedUsage, RequestsSpent = requestsSpent
         };
@@ -358,6 +448,25 @@ internal sealed partial class AgentLoop
                 if (round > 0 && allowAct && stopAfterAct && acted == null)
                 {
                     await SteerWithNewGuidanceAsync(messages, cancellationToken);
+                }
+
+                if (OverWindowReason(messages, resolved, tools, round) is { } overWindow)
+                {
+                    return new AgentTurnResult
+                    {
+                        AssistantText = lastText,
+                        Reasoning = lastReasoning,
+                        Acted = acted,
+                        ActResultJson = actResult,
+                        PreStateJson = actPreState,
+                        ActionJson = actArguments,
+                        Error = overWindow,
+                        StateFingerprint = actFingerprint,
+                        ExecutedUnsettled = actUnsettled,
+                        ToolRounds = rounds,
+                        Usage = accumulatedUsage,
+                        RequestsSpent = requestsSpent
+                    };
                 }
 
                 var request = new LlmRequest
@@ -382,6 +491,8 @@ internal sealed partial class AgentLoop
                         Reasoning = lastReasoning,
                         Acted = acted,
                         ActResultJson = actResult,
+                        PreStateJson = actPreState,
+                        ActionJson = actArguments,
                         Error = budgetReason,
                         StateFingerprint = actFingerprint,
                         ExecutedUnsettled = actUnsettled,
@@ -418,6 +529,8 @@ internal sealed partial class AgentLoop
                         Reasoning = lastReasoning,
                         Acted = acted,
                         ActResultJson = actResult,
+                        PreStateJson = actPreState,
+                        ActionJson = actArguments,
                         StateFingerprint = actFingerprint,
                         ExecutedUnsettled = actUnsettled,
                         Error = ex.Message,
@@ -476,6 +589,8 @@ internal sealed partial class AgentLoop
                                     Reasoning = lastReasoning,
                                     Acted = acted,
                                     ActResultJson = actResult,
+                                    PreStateJson = actPreState,
+                                    ActionJson = actArguments,
                                     StateFingerprint = actFingerprint,
                                     ExecutedUnsettled = actUnsettled,
                                     ToolRounds = rounds,
@@ -500,6 +615,8 @@ internal sealed partial class AgentLoop
                         Reasoning = lastReasoning,
                         Acted = acted,
                         ActResultJson = actResult,
+                        PreStateJson = actPreState,
+                        ActionJson = actArguments,
                         Error = acted == null
                             ? (lastActError ?? CompletionErrors.Empty(completion, completion.Reasoning, rounds))
                             : null,
@@ -555,6 +672,8 @@ internal sealed partial class AgentLoop
                                     Reasoning = lastReasoning,
                                     Acted = acted,
                                     ActResultJson = actResult,
+                                    PreStateJson = actPreState,
+                                    ActionJson = actArguments,
                                     StateFingerprint = actFingerprint,
                                     ExecutedUnsettled = actUnsettled,
                                     ToolRounds = rounds,
@@ -582,6 +701,8 @@ internal sealed partial class AgentLoop
                 Reasoning = lastReasoning,
                 Acted = acted,
                 ActResultJson = actResult,
+                PreStateJson = actPreState,
+                ActionJson = actArguments,
                 Error = acted == null && lastActError != null
                     ? lastActError
                     : "Reached the tool-call round limit without a final answer.",
@@ -760,174 +881,5 @@ internal sealed partial class AgentLoop
         }, JsonOptions);
     }
 
-    private async Task<(string? Action, string ResultJson, string? Fingerprint, bool Unsettled, string? Error)> ExecuteActAsync(
-        string argumentsJson,
-        CancellationToken cancellationToken,
-        Action<string>? checkState = null,
-        Action<string, string>? onAccepted = null)
-    {
-        string? acceptedAction = null;
-        string? acceptedResponse = null;
-        _actStateJson = null;
-        try
-        {
-            using var args = ParseArgs(argumentsJson);
-            var action = ReadString(args, "action")?.Trim().ToLowerInvariant();
-            if (string.IsNullOrWhiteSpace(action))
-            {
-                return (null, """{"error":"action is required"}""", null, false, "action is required");
-            }
 
-            // One snapshot for the legality check and the index validator. They used to be three
-            // reads, each rebuilding the whole state on the game thread, and the game can advance
-            // between two of them -- which is how the validator could judge an index against a
-            // payload the legality check never saw.
-            var snapshotJson = await _bridge.GetActionSnapshotJsonAsync(cancellationToken);
-            using var snapshot = ParseArgs(snapshotJson);
-            var state = ReadSnapshotPart(snapshot, "state", JsonValueKind.Object);
-            var descriptors = ReadSnapshotPart(snapshot, "available_actions", JsonValueKind.Array);
-            var compactJson = state.GetRawText();
-            checkState?.Invoke(compactJson);
-            var actionsJson = descriptors.GetRawText();
-            var legal = ReadActionNames(state);
-            if (!legal.Contains(action, StringComparer.OrdinalIgnoreCase))
-            {
-                var json = JsonSerializer.Serialize(new
-                {
-                    error = "Action is not in available_actions.",
-                    action,
-                    available_actions = legal
-                }, JsonOptions);
-                return (null, json, null, false, "illegal action");
-            }
-
-            var cardIndex = ReadInt(args, "card_index");
-            var targetIndex = ReadInt(args, "target_index");
-            var optionIndex = ReadInt(args, "option_index");
-            var x = ReadInt(args, "x");
-            var y = ReadInt(args, "y");
-            var tool = ReadString(args, "tool");
-            // The tool schema is shared with the MCP surface, so this one is honored here too rather
-            // than advertised and ignored.
-            var rawState = ReadBool(args, "raw_state");
-            var indexError = ActIndexValidator.Validate(
-                action,
-                cardIndex,
-                targetIndex,
-                optionIndex,
-                actionsJson,
-                compactJson);
-            if (indexError != null)
-            {
-                // The rejection carries the offending field, what was submitted, and the indices the
-                // payload actually offers; the envelope and the echo around it are unchanged.
-                var json = JsonSerializer.Serialize(new
-                {
-                    error = AgentErrorEnvelope.ToPayload(indexError.ToApiException(action, legal)),
-                    action,
-                    card_index = cardIndex,
-                    target_index = targetIndex,
-                    option_index = optionIndex,
-                    x,
-                    y,
-                    tool
-                }, JsonOptions);
-                return (null, json, null, false, indexError.Message);
-            }
-
-            _actStateJson = compactJson;
-            // Local patch: a legal move is narrated before it is played (no-op unless configured).
-            await NarrationGate.BeforeActAsync(action, cardIndex, targetIndex, optionIndex,
-                ReadString(args, "reason"), cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = await _bridge.ActAsync(
-                action,
-                cardIndex,
-                targetIndex,
-                optionIndex,
-                x,
-                y,
-                tool,
-                cancellationToken,
-                rawState);
-            if (AgentErrorEnvelope.TryReadError(result, out var bridgeError))
-            {
-                return (null, result, null, false, bridgeError ?? "act failed");
-            }
-
-            acceptedAction = action;
-            acceptedResponse = result;
-            onAccepted?.Invoke(action, result);
-
-            if (ActIndexValidator.IsUnsettled(result))
-            {
-                var settled = await _bridge.WaitUntilActionableAsync(TimeSpan.FromSeconds(20), cancellationToken);
-                var latest = await _bridge.GetCompactStateJsonAsync(cancellationToken);
-                checkState?.Invoke(latest);
-                result = JsonSerializer.Serialize(new
-                {
-                    action,
-                    status = settled ? "completed" : "pending",
-                    stable = settled,
-                    previous = JsonSerializer.Deserialize<JsonElement>(result),
-                    state = JsonSerializer.Deserialize<JsonElement>(latest)
-                }, JsonOptions);
-                // A pending response tells the agent to stay inside this screen flow, not that the
-                // act failed: the game accepted it. Return it without an error so the retry policy
-                // does not spend the failure budget, and carry the unsettled flag so a long run of
-                // them can still be stopped.
-                return (action, result, NoProgressPolicy.Fingerprint(latest), !settled, null);
-            }
-
-            var settledState = await _bridge.GetCompactStateJsonAsync(cancellationToken);
-            checkState?.Invoke(settledState);
-            return (action, result, NoProgressPolicy.Fingerprint(settledState), false, null);
-        }
-        catch (AutoPlayStoppedException)
-        {
-            throw;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            if (acceptedAction != null)
-            {
-                var pending = JsonSerializer.Serialize(new
-                {
-                    action = acceptedAction, status = "pending", stable = false,
-                    message = "Action accepted; follow-up state is unavailable. Refresh state before the next decision.",
-                    accepted_response = acceptedResponse,
-                    observation_error = DiagnosticExport.Redact(ex.Message)
-                }, JsonOptions);
-                return (acceptedAction, pending, null, true, null);
-            }
-            var failure = ex is JsonException
-                ? new ApiException(400, "invalid_request", ex.Message) : ex;
-            return (null, AgentErrorEnvelope.Serialize(failure, JsonOptions), null, false, failure.Message);
-        }
-    }
-
-    private static string InvokeCheckState(string json, Action<string>? checkState)
-    {
-        checkState?.Invoke(json);
-        return json;
-    }
-
-    /// <summary>
-    /// Tells a model that cannot call tools how to answer instead, by appending to the static system
-    /// prompt at index 0. It belongs there rather than near the final instruction: it is part of the
-    /// unchanging prefix, so it does not cost the steps that follow a cacheable message.
-    /// </summary>
-    private static void AppendJsonActFallbackIfNeeded(List<LlmMessage> messages, ResolvedModel resolved, bool allowAct)
-    {
-        if (resolved.Model.SupportsTools || !allowAct || messages.Count == 0 || messages[0].Role != "system")
-        {
-            return;
-        }
-
-        messages[0] = LlmMessage.System((messages[0].Content ?? string.Empty) + "\n\n" + PlayPrompt.JsonActFallback);
-    }
 }

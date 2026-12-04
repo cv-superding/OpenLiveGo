@@ -162,6 +162,23 @@ internal static class SettingsStoreTests
         Assert.Equal(0.0, low.JevConfidenceThreshold);
     }
 
+    /// <summary>
+    /// A base URL alone makes the execution layer usable: a loopback decision model has no key.
+    /// </summary>
+    /// <remarks>
+    /// This used to require a key as well, which is what made the settings page unable to point at a
+    /// local Laya on 127.0.0.1. The hosted service still needs one, and it says so with a 401 rather
+    /// than by us refusing to construct a client.
+    /// </remarks>
+    public static void HasJevConfigured_BaseUrlAloneIsEnough()
+    {
+        var local = new AgentSettings { JevBaseUrl = "http://127.0.0.1:9931", JevApiKey = "" };
+        Assert.True(local.HasJevConfigured(), "a loopback endpoint must count as configured without a key");
+
+        var blank = new AgentSettings { JevBaseUrl = "   " };
+        Assert.False(blank.HasJevConfigured(), "an empty base URL is still not configured");
+    }
+
     public static void Load_CorruptJson_BacksUpOriginalAndDoesNotLoseSecret()
     {
         var path = NewSettingsPath();

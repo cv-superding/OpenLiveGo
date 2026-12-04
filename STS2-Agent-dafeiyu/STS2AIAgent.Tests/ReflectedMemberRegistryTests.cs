@@ -1,4 +1,7 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace STS2AIAgent.Tests;
 
@@ -320,6 +323,7 @@ internal static class ReflectedMemberRegistryTests
 
     public static void EveryRegistryCallNamesARegisteredMember()
     {
+        CurrentGameApiCompilesWhenReferencesAreAvailable();
         var registered = ReadRegistry()
             .Select(entry => $"{entry.Kind}:{entry.Type}.{entry.Name}")
             .ToHashSet(StringComparer.Ordinal);
@@ -399,6 +403,77 @@ internal static class ReflectedMemberRegistryTests
             entry.Contains("ReflectedGameMembers.ProbeAtStartup();", StringComparison.Ordinal),
             "ModEntry.Initialize must run the compatibility probe. A player reporting a problem attaches "
             + "the log, not a curl of /health; a renamed member has to be in the file they actually send.");
+    }
+
+    /// <summary>
+    /// Compile the actual compatibility expressions against the supplied game, without loading or
+    /// invoking it. A Task return-type change, removed public API, or renamed unlock field fails here;
+    /// syntax-only/grep contracts cannot detect any of those. No installed game is required by CI.
+    /// </summary>
+    private static void CurrentGameApiCompilesWhenReferencesAreAvailable()
+    {
+        var dataDir = Environment.GetEnvironmentVariable("STS2_DATA_DIR");
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            Console.WriteLine("SKIP current-game compile contract: STS2_DATA_DIR is unset.");
+            return;
+        }
+
+        var methods = new System.Text.StringBuilder();
+        var shop = CSharpSyntaxTree.ParseText(AgentSourceFixture.Read("STS2AIAgent/Game/GameActionService.Shop.cs")).GetRoot();
+        foreach (var (handler, type) in new[]
+        {
+            ("ExecuteBuyCardAsync", "MerchantCardEntry"),
+            ("ExecuteBuyRelicAsync", "MerchantRelicEntry"),
+            ("ExecuteBuyPotionAsync", "MerchantPotionEntry"),
+            ("ExecuteRemoveCardAtShopAsync", "MerchantCardRemovalEntry"),
+        })
+        {
+            var method = shop.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == handler);
+            var purchase = method.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.ValueText == "purchaseTask");
+            methods.AppendLine($"static Task<bool> {handler}({type} entry, MerchantInventory inventory) => {purchase.Initializer!.Value};");
+        }
+
+        var menus = CSharpSyntaxTree.ParseText(AgentSourceFixture.Read("STS2AIAgent/Game/GameStateService.Menus.cs")).GetRoot();
+        var playerPayload = menus.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "BuildCharacterSelectPlayerPayload");
+        var maximum = playerPayload.DescendantNodes().OfType<AssignmentExpressionSyntax>().Single(a => a.Left.ToString() == "max_multiplayer_ascension_unlocked").Right;
+        methods.AppendLine($"static int MaxAscension(StartRunLobbyPlayer player, GameMode gameMode) => {maximum};");
+
+        var run = CSharpSyntaxTree.ParseText(AgentSourceFixture.Read("STS2AIAgent/Game/GameStateService.Run.cs")).GetRoot();
+        var ascension = run.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "BuildAscensionEffectPayloads");
+        methods.AppendLine(ascension.ToFullString());
+        var actions = CSharpSyntaxTree.ParseText(AgentSourceFixture.Read("STS2AIAgent/Game/GameActionService.cs")).GetRoot();
+        var proceed = actions.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(i => i.Expression.ToString() == "RunManager.Instance.ProceedFromTerminalRewardsScreen");
+        methods.AppendLine($"static void Proceed() {{ {proceed.Ancestors().OfType<ExpressionStatementSyntax>().First()} }}");
+
+        var prelude = "global using System; global using System.Collections.Generic; global using System.Linq; global using System.Threading.Tasks;";
+        var contract = prelude + "using MegaCrit.Sts2.Core.Entities.Merchant; using MegaCrit.Sts2.Core.Entities.Multiplayer; using MegaCrit.Sts2.Core.Runs; using MegaCrit.Sts2.Core.Helpers;"
+            + "class AscensionEffectPayload { public string? id; public string? name; public string? description; } class CurrentGameApiContract {" + methods + "}";
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Concat(new[] { "sts2.dll", "GodotSharp.dll", "0Harmony.dll" }.Select(name => Path.Combine(dataDir, name)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(path => MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create("CurrentGameApiContract", new[]
+        {
+            CSharpSyntaxTree.ParseText(contract),
+            CSharpSyntaxTree.ParseText(prelude + AgentSourceFixture.Read(RegistryPath)),
+            CSharpSyntaxTree.ParseText(prelude + AgentSourceFixture.Read("STS2AIAgent/Game/ReflectedMemberResolver.cs")),
+        }, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithMetadataImportOptions(MetadataImportOptions.All));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, "Current-game compile contract failed:\n" + string.Join("\n", errors.Select(e => e.ToString())));
+
+        // The compiler checks the declaring types; inspect their metadata for these private fields.
+        // Never execute game code, and preserve the runtime registry's missing-member fallback.
+        var registry = CSharpSyntaxTree.ParseText(AgentSourceFixture.Read(RegistryPath)).GetRoot();
+        var fields = registry.DescendantNodes().OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "UnlockItemFields");
+        foreach (var call in fields.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(i => i.Expression.ToString() == "Field"))
+        {
+            var typeName = ((TypeOfExpressionSyntax)call.ArgumentList.Arguments[0].Expression).Type.ToString();
+            var memberName = ((LiteralExpressionSyntax)call.ArgumentList.Arguments[1].Expression).Token.ValueText;
+            var type = compilation.GetTypeByMetadataName("MegaCrit.Sts2.Core.Nodes.Screens.Timeline.UnlockScreens." + typeName);
+            Assert.True(type?.GetMembers(memberName).OfType<IFieldSymbol>().Any(f => !f.IsStatic) == true,
+                $"Current game no longer declares unlock payload field {typeName}.{memberName}.");
+        }
     }
 
     private static IEnumerable<(string Path, string Text)> ModEntrySource()

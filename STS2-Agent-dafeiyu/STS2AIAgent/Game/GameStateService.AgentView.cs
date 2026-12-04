@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Godot;
@@ -385,6 +385,13 @@ internal static partial class GameStateService
                 potion_id = potion.potion_id,
                 line = FormatPotionLine(potion),
                 description = potion.description,
+                // The resolved effect, with the game's own dynamic vars filled in. Without it the
+                // compact view carried only "0: 爆炸安瓿：CombatOnly" -- a slot number and a usage
+                // tag -- so nothing downstream could read the number a potion heals or blocks, and
+                // the lethal-turn rescue could never fire. Measured on the 2026-12-03 run: three
+                // potions carried through the whole act and not one drunk, including on the fight
+                // that ended at 0/80.
+                resolved_description = potion.resolved_description,
                 usable = potion.can_use,
                 discard = potion.can_discard,
                 target = NormalizeTargetHint(potion.target_type),
@@ -745,6 +752,20 @@ internal static partial class GameStateService
             can_play_result = card.can_play_result,
             target = card.requires_target ? NormalizeTargetHint(card.target_index_space ?? card.target_type) : null,
             targets = card.requires_target ? card.valid_target_indices : Array.Empty<int>(),
+            // The per-enemy damage the game itself previewed. Without this the compact view -- the one
+            // every decision reads -- carried no number, so the planner fell back to parsing rules
+            // text, and a target choice made on identical text values is a choice by list position.
+            damage_preview = card.damage_preview.Select(cell => new
+            {
+                enemy_index = cell.enemy_index,
+                per_hit = cell.per_hit,
+                hits = cell.hits,
+                total_damage = cell.total_damage,
+                ignores_block = cell.ignores_block
+            }).ToArray(),
+            // The block the card really grants. Damage carried a preview and block did not, so a
+            // Defend read as its rules-text 5 on a board where Dexterity makes it 7.
+            block_preview = card.block_preview,
             why = card.playable ? null : card.unplayable_reason,
             unplayable_reason = card.unplayable_reason,
             unplayable_reason_raw = card.unplayable_reason_raw,

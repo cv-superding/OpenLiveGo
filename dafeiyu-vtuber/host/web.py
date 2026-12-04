@@ -28,6 +28,10 @@ class Peer:
 
 
 class Hub:
+    # 重叠模式：形象那边真的出声时调这个（由 worker 在播这句话之前挂上，播完摘掉）。
+    # 只认当前这条 speech 的拥有者，别的页面说「我出声了」不算数。
+    on_audio_started = None
+
     def __init__(self, banner, mode, audio_config, layout=None):
         self.peers = {}
         self.player_id = None
@@ -120,9 +124,13 @@ class Hub:
                 self.ack.set_result(value['status'])
         elif value.get('type') == 'audio_started':
             # 形象那边音频真的出声了：放行字幕，让字和声同时出现。
+            # 只有正在播这句话的那个形象页算数：别的页面、别的 speech id 都当噪声。
             pending_id = self.pending.get('id') if self.pending else None
             log.info('audio_started id=%s pending=%s lag_ms=%s', value.get('id'), pending_id, value.get('lag_ms'))
-            if self.pending and value.get('id') == pending_id:
+            if self.pending and ident == self.pending['player_id'] and value.get('id') == pending_id:
+                if self.on_audio_started is not None:
+                    # 起播回执只通知一次：它放行的是游戏动作，不是播放完成。
+                    self.on_audio_started()
                 await self.broadcast('subtitle_go', id=value.get('id'))
                 if isinstance(value.get('lag_ms'), int) and value['lag_ms'] > 1200:
                     log.warning('Audio start lag %sms — subtitles waited for it', value['lag_ms'])
@@ -337,6 +345,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
 
     async def narrate_move(request):
         # 游戏 Mod 出手前来问一声（先说后打）：值得说就等她说完再回，不值得立刻回。
+        # 重叠模式（mode=overlap）只等到真实起播就回，回执是扁平的 status/action_id，Mod 直接读。
         # 浏览器跨站请求带 Origin，已被中间件挡掉；这里只收本机程序的 JSON。
         if narrate is None or request.content_type != 'application/json':
             raise web.HTTPForbidden()
@@ -344,9 +353,19 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             body = await request.json()
         except ValueError:
             raise web.HTTPBadRequest()
-        if not isinstance(body, dict) or not isinstance(body.get('action'), str):
+        if not isinstance(body, dict):
             raise web.HTTPBadRequest()
-        return web.json_response({'ok': True, 'said': await narrate(body)})
+        mode = body.get('mode')
+        if mode == 'cancel':
+            # 撤一句还没开播的话不需要带动作：Mod 只报 action_id + run_id。
+            if not isinstance(body.get('action_id'), str) or not isinstance(body.get('run_id'), str):
+                raise web.HTTPBadRequest()
+        elif not isinstance(body.get('action'), str):
+            raise web.HTTPBadRequest()
+        said = await narrate(body)
+        if isinstance(said, dict):
+            return web.json_response({**said, 'ok': True})
+        return web.json_response({'ok': True, 'said': said})
     app.router.add_post('/api/narrate', narrate_move)
 
     async def viewer_guidance(request):

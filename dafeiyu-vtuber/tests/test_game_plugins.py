@@ -303,6 +303,53 @@ class GamePluginAsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(saved['endpoints'][0]['baseUrl'], 'https://api.deepseek.com/v1')
                 self.assertEqual(saved['models'][0]['model'], 'deepseek-chat')
 
+    async def test_jev_preset_leaves_the_planning_model_alone(self):
+        """执行层预设只改 jev*，规划模型必须原样保留。"""
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            settings = Path(tmp) / 'settings.json'
+            settings.write_text(json.dumps({
+                'endpoints': [{'id': 'default', 'name': 'DeepSeek', 'baseUrl': 'https://api.deepseek.com/v1',
+                               'apiKey': 'sk-planning', 'enabled': True}],
+                'models': [{'id': 'default-model', 'endpointId': 'default', 'model': 'deepseek-chat'}],
+                'conversationModelId': 'default-model', 'playModelId': 'default-model',
+                'jevBaseUrl': 'https://api.typesafe.ai', 'jevApiKey': 'sk-jev',
+                'jevModel': 'jev-latest', 'jevProtocol': 'systemone',
+            }), encoding='utf-8')
+            with patch.object(modconfig, 'settings_path', return_value=settings), \
+                 patch.object(modconfig, 'game_running', return_value=False):
+                written = modconfig.write({'jevPreset': 'local'})
+                self.assertTrue(written['ok'], written)
+                saved = json.loads(settings.read_text(encoding='utf-8'))
+
+            self.assertEqual(saved['jevBaseUrl'], modconfig.LOCAL_LAYA_BASE)
+            self.assertEqual(saved['jevModel'], modconfig.LOCAL_LAYA_MODEL)
+            self.assertEqual(saved['jevProtocol'], 'systemone')
+            self.assertEqual(saved['jevApiKey'], '')
+            # 规划/对话模型完全没被这条路径碰到。
+            self.assertEqual(saved['endpoints'][0]['apiKey'], 'sk-planning')
+            self.assertEqual(saved['models'][0]['model'], 'deepseek-chat')
+            self.assertEqual(saved['playModelId'], 'default-model')
+
+    async def test_jev_write_rejects_bad_protocol_and_clamps_threshold(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
+            settings = Path(tmp) / 'settings.json'
+            settings.write_text(json.dumps({'endpoints': [], 'models': []}), encoding='utf-8')
+            with patch.object(modconfig, 'settings_path', return_value=settings), \
+                 patch.object(modconfig, 'game_running', return_value=False):
+                bad = modconfig.write({'jevProtocol': 'grpc'})
+                self.assertFalse(bad['ok'])
+                self.assertIn('systemone', bad['message'])
+
+                clamped = modconfig.write({'jevConfidenceThreshold': 7, 'dualLayerSoloEnabled': True})
+                self.assertTrue(clamped['ok'], clamped)
+                saved = json.loads(settings.read_text(encoding='utf-8'))
+                info = modconfig.read()
+            self.assertEqual(saved['jevConfidenceThreshold'], 1.0)
+            self.assertTrue(saved['dualLayerSoloEnabled'])
+            # 没传的开关保持原值（这里是缺失 = 关），不是被这条路径顺手写成 true。
+            self.assertFalse(info['jev']['dualLayerCoop'])
+            self.assertEqual(info['jev']['dualLayerMode'], 'solo')
+
 
 
 

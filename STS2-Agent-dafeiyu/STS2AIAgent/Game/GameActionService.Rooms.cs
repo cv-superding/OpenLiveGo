@@ -1,4 +1,4 @@
-using Godot;
+﻿using Godot;
 using System.Reflection;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -432,7 +432,7 @@ internal static partial class GameActionService
             });
         }
 
-        var eventModel = RunManager.Instance.EventSynchronizer.GetLocalEvent()
+        var eventModel = GameStateService.ResolveLocalEventForAction()
             ?? throw new ApiException(503, "state_unavailable", "Event state is unavailable.", new
             {
                 action = "choose_event_option",
@@ -520,7 +520,7 @@ internal static partial class GameActionService
             });
         }
 
-        RunManager.Instance.EventSynchronizer.ChooseLocalOption(request.option_index.Value);
+        GameStateService.ChooseEventOption(request.option_index.Value);
         var stableOption = await WaitForEventOptionTransitionAsync(
             eventModel.Id?.Entry,
             BuildEventOptionSignature(eventModel),
@@ -580,7 +580,7 @@ internal static partial class GameActionService
                 return true;
             }
 
-            var currentEventModel = RunManager.Instance.EventSynchronizer.GetLocalEvent();
+            var currentEventModel = GameStateService.ResolveLocalEventForAction();
             if (currentEventModel == null)
             {
                 continue;
@@ -840,7 +840,7 @@ internal static partial class GameActionService
             });
         }
 
-        var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
+        var options = GameStateService.ResolveRestOptionsForAction();
         if (options == null || request.option_index < 0 || request.option_index >= options.Count)
         {
             throw new ApiException(409, "invalid_target", "option_index is out of range.", new
@@ -871,7 +871,7 @@ internal static partial class GameActionService
             targetPlayer = ResolveRestOptionTarget(request, runState, localPlayer, selectedOption);
         }
 
-        var chooseTask = RunManager.Instance.RestSiteSynchronizer.ChooseLocalOption(request.option_index.Value);
+        var chooseTask = GameStateService.ChooseRestOption(request.option_index.Value);
 
         bool stable;
         string? timeoutMessage = null;
@@ -1081,7 +1081,7 @@ internal static partial class GameActionService
                 return true;
             }
 
-            var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
+            var options = GameStateService.ResolveRestOptionsForAction();
             if (options.Count == 0 || options.All(static option => !option.IsEnabled))
             {
                 restSiteRoom.Call(NRestSiteRoom.MethodName.ShowProceedButton);
