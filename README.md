@@ -393,7 +393,7 @@ Query 只读人数、不索取玩家名单；Query 失败不抹掉已成功的 S
 5. 源码和已安装插件分别更新：builtin/catalog 改了不等于 installed 已更新，用市场更新/启用并按提示重启；保留历史 ZIP，不覆盖同 ID/版本制品。
 6. 新目录先 `--offline` 验证，再测模型/语音、OBS、平台、最后真实游戏；确认可用后再决定是否切换日常入口，旧版保持可回退。
 
-本次环境页/控制台改版在功能分支 `ui/launcher-workbench-20261204` 上，尚未合并 `main`，也没有重新构建 EXE：从 `main` 取源码或旧 `DaFeiYu-Live.exe` 不会包含新界面。仓库没有根级产品 CHANGELOG；本次变更说明以对应 GitHub 预发布（prerelease）的说明为准，不另建大而全的版本史。
+本次环境页/控制台改版已合并到 `main`，并以 `v1.7.0` 发布；仍没有重新构建 EXE：从旧 `DaFeiYu-Live.exe` 不会包含新界面。仓库没有根级产品 CHANGELOG；本次变更说明以对应 GitHub Release 的说明为准，不另建大而全的版本史。
 
 源码用户有自己的改动时先查看 `git status`、保存差异，再按自己的分支流程更新；不要用强制重置/清理把配置或素材当垃圾删除。OBS 生成器的备份不能替代自己的完整场景集合备份。
 
@@ -445,7 +445,7 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 
 [`DaFeiYu-Live.spec`](DaFeiYu-Live.spec) 以 `launcher.py` 为入口、内嵌 `launcher_ui/`，输出名为 `DaFeiYu-Live.exe`；外置后端、插件和素材仍需配套安排。只修改外置运行文件也要核对版本契约，不能笼统认为“所有 Python/UI 改动都不用重打包”。
 
-本次界面改版**没有构建新的 EXE**：上面的命令会联网安装 PyInstaller 等依赖并真正运行打包，本轮没有执行。因此该分支只以源码形式提供新界面，现有 EXE 与旧截图都不代表它。
+本次界面改版**没有构建新的 EXE**：上面的命令会联网安装 PyInstaller 等依赖并真正运行打包，本轮没有执行。因此 `v1.7.0` 只以源码形式提供新界面，现有 EXE 与旧截图都不代表它。
 
 <a id="licenses"></a>
 ## 14. 许可证与更多文档
