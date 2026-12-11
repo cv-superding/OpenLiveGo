@@ -150,9 +150,9 @@ function resetGuideObservations(h) {
 function assertGuideStep(h, key) {
   assert.deepEqual(h.doc.querySelectorAll('.stepper-item.is-active').map(x => x.dataset.guideStep), [key]);
   assert.deepEqual(h.doc.querySelectorAll('.guide-panel.is-active').map(x => x.dataset.guidePanel), [key]);
-  assert.equal(h.$('envLowerMain').hidden, false, 'low-frequency config must stay reachable on every step');
-  assert.ok(h.$('envLowerMain').querySelector('#pathList'), 'external program paths are never removed');
-  assert.ok(h.$('envLowerMain').querySelector('#envNetwork'), 'network settings are never removed');
+  assert.equal(h.$('envSectionPaths').hidden, true, 'paths is a separate tab, not stacked under the wizard');
+  assert.ok(h.$('envSectionPaths').querySelector('#pathList'), 'external program paths are never removed');
+  assert.ok(h.$('envSectionNetwork').querySelector('#envNetwork'), 'network settings are never removed');
 }
 function assertGuideDoesNotScroll(h) {
   assert.equal(h.doc.scrollCalls.length, 0, 'ordinary guide transitions must not request scrolling');
@@ -253,16 +253,28 @@ tests.guide_background_render_preserves_scroll_and_focus = async h => {
   assertGuideStep(h, 'room'); assertGuideDoesNotScroll(h);
   assert.equal(h.doc.focusCalls.length, 0); assert.equal(h.doc.activeElement, h.$('guideDouyinRoom'));
 };
-tests.guide_network_jump_still_scrolls_explicitly = async h => {
+tests.env_tabs_reveal_network_without_scrolling = async h => {
   h.bind(); h.run("activateGuideStep('host', false);"); resetGuideObservations(h);
-  h.$('panel-env').getBoundingClientRect = () => ({top:320});
-  h.$('envNetwork').getBoundingClientRect = () => ({top:518});
-  await h.$('btnNetworkJump').emit('click'); assertGuideStep(h, 'env');
-  assert.equal(h.doc.scrollCalls.length, 1, 'network jump requests only its explicit scroll');
-  const call = h.doc.scrollCalls[0]; assert.equal(call.target, h.$('panel-env'));
-  assert.equal(call.method, 'scrollTo'); assert.equal(call.options.top, 500);
-  assert.equal(call.options.behavior, 'smooth'); assert.equal(h.$('panel-env').scrollTop, 500);
-  assert.equal(h.$('envNetwork').classList.contains('is-flash'), true);
+  await h.doc.querySelector('.env-tab[data-env-section="network"]').emit('click');
+  assert.equal(h.$('envSectionGuide').hidden, true);
+  assert.equal(h.$('envSectionNetwork').hidden, false);
+  assert.equal(h.$('envTabNetwork').getAttribute('aria-selected'), 'true');
+  assert.equal(h.$('envNetwork').classList.contains('is-flash'), false, 'tab switch is not a scroll jump');
+  assert.equal(h.doc.scrollCalls.length, 0, 'tabs swap panels instead of scrolling the page');
+};
+
+tests.env_tabs_keyboard_arrow_wrap_home_end = async h => {
+  h.bind();
+  const tabs = [...h.doc.querySelectorAll('.env-tab[data-env-section]')];
+  const key = async (index, name) => {
+    await tabs[index].emit('keydown', { key: name, preventDefault() {} });
+    assert.equal(h.run('envSection'), tabs.find(x => x.getAttribute('aria-selected') === 'true').dataset.envSection);
+    assert.equal(h.doc.activeElement, tabs.find(x => x.getAttribute('aria-selected') === 'true'));
+  };
+  await key(3, 'ArrowRight');
+  await key(0, 'ArrowLeft');
+  await key(1, 'Home');
+  await key(0, 'End');
 };
 tests.endpoint_text_fields_match_shared_input_style = async h => {
   h.render(h.settings([endpoint]));
@@ -1502,13 +1514,41 @@ tests.env_check_failure_is_visible_and_never_success = async h => {
   assert.ok(h.logs.some(x => x.tone === 'bad'));
 };
 
-tests.env_network_jump_expands_collapsed_section = async h => {
+tests.env_check_transport_failure_does_not_stay_checking = async h => {
+  h.api.check = async () => { throw new Error('bridge down'); };
+  await h.run('refresh(true)');
+  assert.equal(h.$('envNextKicker').textContent, '检查失败');
+  assert.equal(h.$('healthEnv').textContent, '未知');
+  assert.match(h.$('healthFoot').textContent, /bridge down/);
+  assert.equal(h.$('btnRefresh').disabled, false, 'a transport failure must release the refresh button');
+  assert.equal(h.$('btnPrimary').disabled, false, 'a transport failure must release the primary action');
+  assert.ok(h.logs.some(x => x.tone === 'bad' && /bridge down/.test(x.text)));
+};
+
+tests.env_check_failure_clears_stale_guide_badge = async h => {
+  h.$('envGuideBadge').textContent = '5/5';
+  h.run('renderEnvChecking()');
+  assert.equal(h.$('envGuideBadge').textContent, '—/5', 'checking must not keep the old completion badge');
+  assert.equal(h.$('healthFoot').textContent, '正在检查环境…', 'checking must replace an old failure footnote');
+  h.$('envGuideBadge').textContent = '5/5';
+  const step = h.doc.querySelector('.stepper-item[data-guide-step="env"]');
+  const row = step.closest('li');
+  step.classList.add('is-done'); row.classList.add('is-done');
+  h.run("renderEnvCheckFailed('boom')");
+  assert.equal(h.$('envGuideBadge').textContent, '—/5', 'a failed check must not claim five completed steps');
+  assert.match(h.$('healthFoot').textContent, /boom/);
+  assert.equal(step.classList.contains('is-done'), false, 'a failed check must clear stale step checkmarks');
+  assert.equal(row.classList.contains('is-done'), false, 'the separator row must lose the stale done state too');
+  assert.equal(h.doc.querySelector('[data-guide-status="env"]').textContent, '检查未完成，状态未知');
+};
+
+tests.env_network_tab_keeps_form_mounted = async h => {
   h.bind();
   h.run("activateGuideStep('host', false)");
-  h.$('envNetworkDetails').open = false;
-  await h.$('btnNetworkJump').emit('click');
-  assert.equal(h.$('envNetworkDetails').open, true, 'jump must expand the collapsed network block');
-  assert.equal(h.$('envLowerMain').hidden, false);
+  await h.doc.querySelector('.env-tab[data-env-section="network"]').emit('click');
+  assert.equal(h.$('envSectionNetwork').hidden, false, 'network tab shows the real form section');
+  assert.ok(h.$('envSectionNetwork').querySelector('#envNetwork'));
+  assert.equal(h.$('netMode').value, 'system');
 };
 
 tests.console_poll_syncs_sidebar_program_status = async h => {
@@ -1709,7 +1749,7 @@ class LauncherFrontendBehaviorTests(unittest.TestCase):
     def setUpClass(cls):
         result = subprocess.run([NODE, '-', str(ROOT)], input=HARNESS.replace(
             'const root = process.argv[1];', 'const root = process.argv[2];'), capture_output=True,
-            text=True, encoding='utf-8', timeout=45, cwd=ROOT)
+            text=True, encoding='utf-8', timeout=120, cwd=ROOT)
         if result.returncode:
             raise AssertionError(result.stderr)
         cls.results = {x['name']: x for x in json.loads(result.stdout)}
@@ -1731,7 +1771,8 @@ for _name in (
     'guide_obs_success_advances_without_scrolling',
     'guide_missing_environment_redirects_without_scrolling', 'guide_missing_model_redirects_without_scrolling',
     'guide_missing_backend_model_redirects_without_scrolling', 'guide_missing_backend_room_redirects_without_scrolling',
-    'guide_background_render_preserves_scroll_and_focus', 'guide_network_jump_still_scrolls_explicitly',
+    'guide_background_render_preserves_scroll_and_focus', 'env_tabs_reveal_network_without_scrolling',
+    'env_tabs_keyboard_arrow_wrap_home_end',
     'endpoint_text_fields_match_shared_input_style',
     'endpoint_keeps_key_after_add_delete', 'new_endpoint_requires_key_despite_placeholder',
     'new_endpoint_payload_has_blank_id', 'env_read_failure_keeps_save_disabled',
@@ -1827,7 +1868,9 @@ for _name in (
     'env_health_starts_unknown_and_follows_real_check',
     'env_next_step_jump_activates_reported_step',
     'env_check_failure_is_visible_and_never_success',
-    'env_network_jump_expands_collapsed_section',
+    'env_check_transport_failure_does_not_stay_checking',
+    'env_check_failure_clears_stale_guide_badge',
+    'env_network_tab_keeps_form_mounted',
     'console_poll_syncs_sidebar_program_status',
     'check_running_then_poll_failure_keeps_one_verdict',
     'poll_failure_then_check_agrees_on_running',
@@ -1866,8 +1909,13 @@ class LauncherStructureTests(unittest.TestCase):
         self.assertIn('var(--bg)', block[:400])
 
     def test_python_bridge_entry_points_are_still_exported(self):
-        for hook in ('window.setProgress', 'window.setSetupStep', 'window.appendLog', 'window.applyCheck'):
+        for hook in ('window.setProgress', 'window.setSetupStep', 'window.appendLog',
+                     'window.appendLogs', 'window.applyCheck'):
             self.assertIn(hook, self.js)
+
+    def test_env_guide_badge_starts_with_zero_done(self):
+        self.assertIn('id="envGuideBadge">0/5<', self.html,
+                      'the pre-check badge must not claim a completed step')
 
     def test_console_task_panels_hold_single_control_copies(self):
         for control in ('testText', 'mediaPrompt', 'musicQuery', 'chatLog', 'mediaHistory'):

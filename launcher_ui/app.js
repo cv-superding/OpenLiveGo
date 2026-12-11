@@ -28,17 +28,24 @@ let envEditorLoaded = false;
 let envFormLoaded = false;
 let guideActive = '';
 let guideAuto = true;
+let envSection = 'guide';
+const envScroll = { guide: 0, paths: 0, network: 0, log: 0 };
 const GUIDE_KEYS = ['env', 'key', 'room', 'obs', 'host'];
+const ENV_SECTIONS = ['guide', 'paths', 'network', 'log'];
 
 /* ---------- 渲染 ---------- */
 
 function setStatus(tone, text) {
-  $('status').dataset.tone = tone;
+  const status = $('status');
+  status.dataset.tone = tone;
+  status.title = text;
+  status.setAttribute('aria-label', text);
   $('statusText').textContent = text;
 }
 
 function appendLog(text, tone) {
   const box = $('log');
+  if (!box) return;
   const line = document.createElement('div');
   line.className = 'log-line';
   if (tone) line.dataset.tone = tone;
@@ -49,10 +56,35 @@ function appendLog(text, tone) {
   line.append(t, s);
   box.appendChild(line);
   while (box.children.length > 400) box.firstElementChild.remove();
-  box.scrollTop = box.scrollHeight;
+  if (!logBatchDepth) box.scrollTop = box.scrollHeight;
+  // 安装/检查/启动的错误都值得在「运行日志」分区外给一个提示点；普通日志不打扰
+  if (tone === 'bad' && envSection !== 'log') {
+    const dot = $('envNavLogDot');
+    if (dot) dot.hidden = false;
+  }
+}
+
+// Python 侧批量推送日志（安装依赖时一次几十行），一次调用把整批渲染完，
+// 避免每行都跨线程 evaluate_js，窗口最大化/拖动时被日志洪峰拖死。
+function appendLogs(lines) {
+  if (!Array.isArray(lines)) return;
+  logBatchDepth += 1;
+  try {
+    for (const item of lines) {
+      if (!Array.isArray(item)) continue;
+      appendLog(item[0], item[1]);
+    }
+  } finally {
+    logBatchDepth -= 1;
+  }
+  if (!logBatchDepth) {
+    const box = $('log');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
 }
 
 let progressHideTimer = 0;
+let logBatchDepth = 0;
 
 const SETUP_STEPS = {
   venv: '虚拟环境', deps: 'Python 依赖', external: '外部程序', config: '密钥配置',
@@ -103,12 +135,65 @@ function setGuideStepState(key, done, text) {
     if (row) row.classList.toggle('is-done', Boolean(done));
   }
   setGuideStatus(key, text);
+  const steps = document.querySelectorAll('.stepper-item[data-guide-step]');
+  const finished = Array.from(steps).filter((item) => item.classList.contains('is-done')).length;
+  const badge = $('envGuideBadge');
+  if (badge) badge.textContent = `${finished}/${steps.length}`;
+}
+
+/* ---------- 环境页分区导航 ---------- */
+
+function switchEnvSection(name, focus = false) {
+  if (!ENV_SECTIONS.includes(name)) return;
+  const body = $('envBody');
+  if (body) envScroll[envSection] = body.scrollTop;
+  envSection = name;
+  for (const tab of document.querySelectorAll('.env-tab[data-env-section]')) {
+    const on = tab.dataset.envSection === name;
+    tab.classList.toggle('is-active', on);
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    tab.tabIndex = on ? 0 : -1;
+  }
+  for (const panel of document.querySelectorAll('.env-section[data-env-panel]')) {
+    const on = panel.dataset.envPanel === name;
+    panel.hidden = !on;
+    panel.classList.toggle('is-active', on);
+  }
+  if (body) body.scrollTop = envScroll[name] || 0;
+  const logDot = $('envNavLogDot');
+  if (logDot && name === 'log') logDot.hidden = true;
+  if (name === 'log') {
+    const log = $('log');
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+  if (focus) {
+    const tab = document.querySelector(`.env-tab[data-env-section="${name}"]`);
+    if (tab) tab.focus();
+  }
+}
+
+function bindEnvNav() {
+  const tabs = Array.from(document.querySelectorAll('.env-tab[data-env-section]'));
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => switchEnvSection(tab.dataset.envSection));
+    tab.addEventListener('keydown', (event) => {
+      const moves = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 };
+      if (!(event.key in moves)) return;
+      event.preventDefault();
+      const next = (moves[event.key] + tabs.length) % tabs.length;
+      switchEnvSection(tabs[next].dataset.envSection, true);
+    });
+  });
 }
 
 function activateGuideStep(key, manual = true) {
   if (!GUIDE_KEYS.includes(key)) return;
   guideActive = key;
-  if (manual) guideAuto = false;
+  if (manual) {
+    guideAuto = false;
+    // 从其他分区点「前往这一步」时先回到向导，别让用户对着不变的分区发愣
+    switchEnvSection('guide');
+  }
   document.querySelectorAll('.stepper-item[data-guide-step]').forEach((item) => {
     item.classList.toggle('is-active', item.dataset.guideStep === key);
   });
@@ -214,6 +299,9 @@ function renderEnvHealth(s) {
   setHealth('healthObs', s.obsReady ? 'ok' : 'warn',
     s.obsReady ? '场景就绪' : (s.obsOk ? '场景待生成' : '未找到 OBS'));
   setHealth('healthHost', s.hostAlive ? 'ok' : 'idle', s.hostAlive ? '运行中' : '未启动');
+  // 分区导航上留一个状态点：OBS 没找到时不用点进去也知道要处理
+  const pathsDot = $('envNavPathsDot');
+  if (pathsDot) pathsDot.dataset.tone = s.obsOk ? 'ok' : 'warn';
   const foot = $('healthFoot');
   if (foot) foot.textContent = '只汇总已有检查结果，不会把路径检测当成 OBS 已连接或已推流。';
 }
@@ -274,7 +362,26 @@ function renderEnvNext(s) {
   }
 }
 
+function resetGuideBadge() {
+  const badge = $('envGuideBadge');
+  if (badge) badge.textContent = '—/5';
+}
+
+function resetGuideProgress(phase) {
+  resetGuideBadge();
+  // 第一次检查/上次检查的完成态不能留在步骤条和步骤说明里，否则失败时仍显示绿色勾
+  const statusText = phase === 'checking' ? '检查中…' : '检查未完成，状态未知';
+  for (const key of GUIDE_KEYS) setGuideStatus(key, statusText);
+  for (const item of document.querySelectorAll('.stepper-item[data-guide-step]')) {
+    item.classList.remove('is-done');
+    const row = item.closest('li');
+    if (row) row.classList.remove('is-done');
+  }
+}
+
 function renderEnvChecking() {
+  // 旧检查的 5/5 不能留在页签上冒充当前进度
+  resetGuideProgress('checking');
   const wrap = $('envNext');
   if (wrap) wrap.dataset.tone = 'idle';
   const kicker = $('envNextKicker');
@@ -290,12 +397,19 @@ function renderEnvChecking() {
   for (const id of ['healthEnv', 'healthKey', 'healthRoom', 'healthObs', 'healthHost']) {
     setHealth(id, 'idle', '检查中');
   }
+  const pathsDot = $('envNavPathsDot');
+  if (pathsDot) pathsDot.dataset.tone = 'idle';
+  const foot = $('healthFoot');
+  if (foot) foot.textContent = '正在检查环境…';
 }
 
 function renderEnvCheckFailed(message) {
+  resetGuideProgress('failed');
   for (const id of ['healthEnv', 'healthKey', 'healthRoom', 'healthObs', 'healthHost']) {
     setHealth(id, 'idle', '未知');
   }
+  const pathsDot = $('envNavPathsDot');
+  if (pathsDot) pathsDot.dataset.tone = 'idle';
   const foot = $('healthFoot');
   if (foot) foot.textContent = `检查没有完成：${message || '没有返回结果'}；修好后点「重新检查」。`;
   const wrap = $('envNext');
@@ -1934,6 +2048,8 @@ async function refresh(manual = false) {
     if (manual) appendLog('环境检查完成', 'ok');
   } catch (err) {
     setStatus('bad', '检查失败');
+    // 跨线程桥接本身失败时也得把「检查中」收干净，否则健康带和下一步会一直停在未知态
+    renderEnvCheckFailed(String(err));
     appendLog(String(err), 'bad');
     setBusy(false);
   }
@@ -2008,23 +2124,6 @@ async function startHostFromEnv() {
     setToolBusy(false);
   }
   setTimeout(refresh, result && result.ok ? 2600 : 500);
-}
-
-function scrollToEnvNetwork() {
-  const panel = $('panel-env');
-  const target = $('envNetwork');
-  if (!panel || !target) return;
-  const details = $('envNetworkDetails');
-  if (details) details.open = true;   // 折叠区先展开，否则滚过去也只能看到标题
-  requestAnimationFrame(() => {
-    const top = panel.scrollTop + target.getBoundingClientRect().top
-      - panel.getBoundingClientRect().top - 18;
-    panel.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    target.classList.remove('is-flash');
-    void target.offsetWidth;
-    target.classList.add('is-flash');
-    setTimeout(() => target.classList.remove('is-flash'), 1400);
-  });
 }
 
 /* ---------- 设置页 ---------- */
@@ -3735,20 +3834,28 @@ function renderObsPreview() {
     if (dims) dims.textContent = '未检测';
     return;
   }
+  // 页面隐藏时不做测量：最大化/拖动窗口会连续触发 resize，隐藏面板一起排版纯属浪费
+  if (stage.closest('[hidden]') || stage.offsetParent === null) return;
+  const stageWidth = stage.clientWidth;
+  if (!stageWidth) return;
   canvasEl.hidden = false;
   if (empty) empty.hidden = true;
   if (tip) tip.hidden = false;
   const obs = readObsForm();
   const { width, height } = obs.canvas;
   const padding = 20;   // .obs-preview 左右/上下各 10px，别让画布被裁掉
-  const maxWidth = Math.max(240, stage.clientWidth - padding);
+  const maxWidth = Math.max(240, stageWidth - padding);
   const maxHeight = Math.max(240, Math.min(500, window.innerHeight * 0.52) - padding);
   const scale = Math.min(maxWidth / width, maxHeight / height);
-  canvasEl.style.width = `${Math.round(width * scale)}px`;
-  canvasEl.style.height = `${Math.round(height * scale)}px`;
+  const nextWidth = `${Math.round(width * scale)}px`;
+  const nextHeight = `${Math.round(height * scale)}px`;
+  // 尺寸没变就别重写样式，避免鼠标拖动时反复触发整页排版
+  if (canvasEl.style.width !== nextWidth) canvasEl.style.width = nextWidth;
+  if (canvasEl.style.height !== nextHeight) canvasEl.style.height = nextHeight;
   canvasEl.style.aspectRatio = `${width} / ${height}`;
   stage.style.height = `${Math.round(height * scale) + padding}px`;
-  $('obsPreviewDims').textContent = `${width}×${height}`;
+  const dims = $('obsPreviewDims');
+  if (dims) dims.textContent = `${width}×${height}`;
   document.querySelectorAll('#obsPreviewCanvas [data-part]').forEach((node) => {
     const part = node.dataset.part;
     const rect = obsRectOf(obs, part);
@@ -3857,8 +3964,15 @@ function bindObsPreview() {
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
   });
+  // 窗口最大化/拖动会把 resize 打成几十次；压到一帧一次，且只在 OBS 页可见时排版
+  let resizeFrame = 0;
   window.addEventListener('resize', () => {
-    if (!obsBusy) renderObsPreview();
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      const panel = $('panel-obs');
+      if (!obsBusy && panel && panel.classList.contains('is-active')) renderObsPreview();
+    });
   });
 }
 
@@ -4921,9 +5035,9 @@ function bind() {
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+  bindEnvNav();
   $('btnPrimary').addEventListener('click', onPrimary);
   $('btnRefresh').addEventListener('click', () => refresh(true));
-  $('btnNetworkJump').addEventListener('click', () => { activateGuideStep('env'); scrollToEnvNetwork(); });
   $('btnNextStep').addEventListener('click', () => {
     const target = $('btnNextStep').dataset.guideTarget;
     if (target) activateGuideStep(target);
@@ -5110,5 +5224,6 @@ window.addEventListener('pywebviewready', () => {
 window.setProgress = setProgress;
 window.setSetupStep = setSetupStep;
 window.appendLog = appendLog;
+window.appendLogs = appendLogs;
 window.applyCheck = renderCheck;
 window.switchTab = switchTab;   // 便于用 URL hash 直接定位到某个页签

@@ -2666,3 +2666,309 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   .work-panel { padding: 14px; }
   .runtime-actions .btn { flex: 1 1 auto; justify-content: center; }
 }
+
+
+/* ============ 环境页：分区导航（第五版） ============
+
+   解决两个问题：
+   1. 首屏内容太长、没有导航，得滚到底才知道还有哪些设置；
+   2. 最大化时 .guide-panel 切成两栏，宽窗口/窄内容互相挤压。
+   现在页头和分区导航固定，只有 .env-body 滚动；每块设置是一个独立分区。
+*/
+
+#panel-env {
+  gap: 0;
+  padding: 20px 26px 0;
+  overflow: hidden;
+}
+
+#panel-env > .page-head {
+  flex: none;
+  margin: 2px 0 12px;
+}
+
+#panel-env > .env-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 28px;
+}
+
+/* ---------- 分区导航 ---------- */
+
+.env-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 0 14px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.env-tabs::-webkit-scrollbar { display: none; }
+
+.env-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.env-tab:hover { background: var(--sunk); color: var(--text); }
+.env-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.env-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.env-tab-badge {
+  min-width: 32px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sunk-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 660;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.env-tab.is-active .env-tab-badge {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.env-tab-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+.env-tab-dot[data-tone="ok"] { background: var(--ok); }
+.env-tab-dot[data-tone="warn"] { background: var(--warn); }
+.env-tab-dot[data-tone="bad"] { background: var(--bad); }
+
+/* ---------- 分区与卡片 ---------- */
+
+.env-section { display: none; width: 100%; max-width: 1120px; }
+.env-section.is-active { display: block; }
+
+.env-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.env-card-head {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.env-card-head h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 640;
+}
+
+.env-card-head p {
+  max-width: 78ch;
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+.env-card > .paths,
+.env-card > .set-group {
+  border: 0;
+  border-radius: 0;
+}
+
+.env-card > .paths { padding: 4px 6px; }
+
+.env-card > .set-group > .set-head { padding-top: 14px; }
+
+/* 网络分区的标题是 h2，沿用设置分组 h3 的字号 */
+.set-head h2 { margin: 0; font-size: 13.5px; font-weight: 640; }
+
+/* ---------- 准备情况：一条状态带 ---------- */
+
+.health-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.health-strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.health-strip .health-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.health-strip .health-name i { display: none; }
+
+.health-strip .health-badge { padding: 1px 7px; font-size: 10.5px; }
+
+/* ---------- 向导脚步 ---------- */
+
+.guide-panels { margin-top: 0; }
+
+#envSectionGuide .env-next { margin-bottom: 12px; }
+
+.env-guide-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.env-guide-foot .test-tip {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+#envSectionGuide .health-foot { margin-top: 6px; }
+
+/* 宽窗口不要再把步骤内容切成两栏：按钮列会把正文挤成一列字 */
+@media (min-width: 1200px) {
+  .guide-panel { grid-template-columns: none; align-items: stretch; gap: 0; }
+  .guide-panel.is-active { display: flex; flex-direction: column; }
+  .guide-panel-actions { flex-direction: row; justify-content: flex-start; margin-top: 16px; }
+}
+
+/* ---------- 日志分区 ---------- */
+
+.log-card .log {
+  min-height: min(46vh, 360px);
+  max-height: min(62vh, 620px);
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+/* ---------- 滚动条：默认的 WebView2 滚动条太抢眼 ---------- */
+
+* { scrollbar-width: thin; scrollbar-color: #c6cad2 transparent; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: #c6cad2;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: #aab0bb; background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+::selection { background: #cfdcfc; color: var(--text); }
+
+/* ---------- 窄窗口 ---------- */
+
+@media (max-width: 980px) {
+  #panel-env { padding: 16px 18px 0; }
+  .env-tabs { margin-bottom: 10px; }
+  .health-strip li { padding-right: 8px; }
+  .health-strip .health-name i { display: none; }
+  .env-guide-foot { flex-direction: column; align-items: flex-start; gap: 6px; }
+}
+
+@media (max-width: 720px) {
+  .health-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-strip li { justify-content: space-between; }
+  .env-tab { padding: 0 10px; }
+}
+
+/* ---------- 环境页步进条 / 状态带：宽窗保持一行 ---------- */
+
+/* 旧规则在 980px 切成 3 列，留下一个空格子；这里改成五等分，一条线读完 */
+@media (max-width: 980px) {
+  .setup-stepper {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    overflow: visible;
+  }
+  .setup-stepper > li { display: block; min-width: 0; }
+  .setup-stepper > li.stepper-sep { display: none; }
+  .stepper-item { width: 100%; justify-content: flex-start; padding: 0 7px; gap: 6px; }
+  .stepper-label { overflow: hidden; text-overflow: ellipsis; }
+}
+
+@media (max-width: 780px) {
+  .setup-stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+}
+
+/* 准备情况：五等分一条状态带；窄了再折成 3 列 / 2 列 */
+.health-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.health-strip li {
+  min-width: 0;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+}
+
+.health-strip .health-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.health-strip .health-badge { padding: 1px 6px; }
+
+@media (max-width: 900px) {
+  .health-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 620px) {
+  .health-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

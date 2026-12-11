@@ -394,6 +394,81 @@ def _pid_is_alive(pid: int) -> bool:
 _state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock(),
           'host_mode': None, 'obs_proc': None, 'game_proc': None}
 
+# 页面消息队列：安装依赖时 pip 每秒能吐几十行，逐行 evaluate_js 会把跨线程调用
+# 堆满消息泵，窗口最大化/拖动时整个界面像卡死。这里合并成 ~8 次/秒的批量推送。
+_push_lock = threading.Lock()
+_push_pending: dict[str, tuple] = {}
+_push_logs: list[list[str]] = []
+_push_event = threading.Event()
+_push_worker_started = False
+
+
+def _eval_in_page(window, fn: str, args: tuple) -> None:
+    payload = ', '.join(json.dumps(a, ensure_ascii=False) for a in args)
+    try:
+        window.evaluate_js(f'window.{fn}({payload})')
+    except Exception:
+        pass  # 页面已关闭/正在销毁时别再折腾
+
+
+def _push_loop() -> None:
+    while True:
+        _push_event.wait()
+        _push_event.clear()
+        time.sleep(0.12)   # 把这一小段时间里的进度与日志合成一批
+        with _push_lock:
+            pending = list(_push_pending.items())
+            _push_pending.clear()
+            logs = _push_logs[-400:]
+            _push_logs.clear()
+        window = _state['window']
+        if not window:
+            continue
+        if logs:
+            _eval_in_page(window, 'appendLogs', (logs,))
+        for fn, args in pending:
+            _eval_in_page(window, fn, args)
+
+
+def _configure_webview2() -> None:
+    """关掉 WebView2 的原生窗口遮挡检测。
+
+    Windows 10/11 上最大化/全屏时 Chromium 的 CalculateNativeWinOcclusion 会把
+    窗口判成被遮挡并暂停合成，表现为整窗白屏或界面卡死。仅影响本进程的 WebView2。
+    """
+    if os.name != 'nt':
+        return
+    flags = os.environ.get('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '')
+    if 'CalculateNativeWinOcclusion' in flags:
+        return
+    if '--disable-features=' in flags:
+        flags = flags.replace('--disable-features=',
+                              '--disable-features=CalculateNativeWinOcclusion,', 1)
+    else:
+        flags = f'{flags} --disable-features=CalculateNativeWinOcclusion'.strip()
+    os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = flags
+
+
+def _initial_window_size() -> tuple[int, int]:
+    """按当前屏幕算初始窗口，别一上来就比屏幕还高（Windows 会等比缩小，界面被挤扁）。"""
+    if os.name != 'nt':
+        return 1180, 820
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        try:
+            scale = user32.GetDpiForSystem() / 96.0
+        except Exception:
+            scale = 1.0
+        screen_w = user32.GetSystemMetrics(0) / scale
+        screen_h = user32.GetSystemMetrics(1) / scale
+        width = max(960, min(1180, int(screen_w * 0.94)))
+        height = max(660, min(820, int((screen_h - 48) * 0.94)))
+        return width, height
+    except Exception:
+        return 1180, 820
+
 
 def icon_path() -> Path:
     """窗口图标：打包后在 _MEIPASS 里，源码运行时在脚本旁边。"""
@@ -2365,28 +2440,46 @@ class Api:
     # --- 往页面推消息 ---
 
     def _push(self, fn: str, *args) -> None:
+        """把界面更新塞进队列，由后台线程合并后再进页面。
+
+        日志按批送（window.appendLogs），进度/状态只保留最新一条。
+        这样即使 pip 日志刷屏，也不会在窗口最大化时阻塞窗口消息循环。
+        """
         if not _state['window']:
             return
-        payload = ', '.join(json.dumps(a, ensure_ascii=False) for a in args)
-        try:
-            _state['window'].evaluate_js(f'window.{fn}({payload})')
-        except Exception:
-            pass  # 页面已经关了就别再折腾
+        global _push_worker_started
+        with _push_lock:
+            if fn == 'appendLog':
+                text = str(args[0]) if args else ''
+                tone = str(args[1]) if len(args) > 1 else ''
+                _push_logs.append([text, tone])
+                if len(_push_logs) > 600:
+                    del _push_logs[:-600]
+            else:
+                _push_pending[fn] = args
+            start_worker = not _push_worker_started
+            if start_worker:
+                _push_worker_started = True
+        if start_worker:
+            threading.Thread(target=_push_loop, name='launcher-ui-push', daemon=True).start()
+        _push_event.set()
 
     def _log(self, text: str, tone: str = '') -> None:
         self._push('appendLog', text, tone)
 
 
 def main():
+    _configure_webview2()
     api = Api()
+    width, height = _initial_window_size()
     window = webview.create_window(
         'DaFeiYu-Live · 大肥鱼直播助手',
         url=(ui_dir() / 'index.html').as_uri(),
         js_api=api,
-        width=1180,
-        height=820,
+        width=width,
+        height=height,
         min_size=(900, 640),
-        background_color='#e9f2fd',
+        background_color='#f4f5f7',
     )
     _state['window'] = window
     webview.start(_icon_worker)

@@ -20,40 +20,40 @@
       </div>
 
       <nav class="nav">
-        <button class="nav-item is-active" data-tab="env" type="button">
+        <button class="nav-item is-active" data-tab="env" type="button" title="环境" aria-label="环境">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
             <path d="M4 7h8M16 7h4M4 17h4M12 17h8"/>
             <circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>
           </svg>
           <span>环境</span>
         </button>
-        <button class="nav-item" data-tab="console" type="button">
+        <button class="nav-item" data-tab="console" type="button" title="控制台" aria-label="控制台">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 12h3.5l2-5 4 10 2-5H20"/>
           </svg>
           <span>控制台</span>
         </button>
-        <button class="nav-item" data-tab="games" id="navGames" type="button" hidden>
+        <button class="nav-item" data-tab="games" id="navGames" type="button" title="游戏" aria-label="游戏" hidden>
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M7 8h10a4 4 0 0 1 3.7 5.5l-1 2.4a2 2 0 0 1-3.3.7L14.8 15H9.2l-1.6 1.6a2 2 0 0 1-3.3-.7l-1-2.4A4 4 0 0 1 7 8Z"/>
             <path d="M8 11v3M6.5 12.5h3"/><circle cx="16" cy="11.5" r=".9" fill="currentColor" stroke="none"/><circle cx="17.8" cy="13.3" r=".9" fill="currentColor" stroke="none"/>
           </svg>
           <span>游戏</span>
         </button>
-        <button class="nav-item" data-tab="obs" type="button">
+        <button class="nav-item" data-tab="obs" type="button" title="OBS 预设" aria-label="OBS 预设">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.5V20"/>
           </svg>
           <span>OBS 预设</span>
         </button>
-        <button class="nav-item" data-tab="plugins" type="button">
+        <button class="nav-item" data-tab="plugins" type="button" title="插件市场" aria-label="插件市场">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
             <rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/>
             <rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>
           </svg>
           <span>插件市场</span>
         </button>
-        <button class="nav-item" data-tab="settings" type="button">
+        <button class="nav-item" data-tab="settings" type="button" title="设置" aria-label="设置">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
           </svg>
@@ -62,7 +62,7 @@
       </nav>
 
       <div class="sidebar-foot">
-        <div class="health" id="status" data-tone="idle">
+        <div class="health" id="status" data-tone="idle" title="检查中" aria-label="检查中">
           <span class="health-dot" aria-hidden="true"></span>
           <span id="statusText">检查中</span>
         </div>
@@ -72,189 +72,89 @@
     <!-- 主区 -->
     <main class="main">
 
-      <section class="panel is-active" id="panel-env">
+      <section class="panel is-active env-panel" id="panel-env">
         <header class="page-head env-head">
           <div class="page-head-copy">
             <h1>环境</h1>
-            <p>依赖、密钥、直播软件和开播准备</p>
+            <p>依赖、密钥、直播软件和开播准备。</p>
           </div>
           <div class="page-head-actions">
             <button class="link-btn" id="btnGuideSkip" type="button">跳过引导</button>
-            <button class="btn btn-ghost" id="btnNetworkJump" type="button">网络与端口 <span class="jump-arrow" aria-hidden="true">↓</span></button>
             <button class="btn btn-ghost" id="btnRefresh" type="button">重新检查</button>
           </div>
         </header>
 
-        <!-- 真实当前阻断 / 下一步：数据由 renderGuide 从已有检查结果写入 -->
-        <div class="env-next" id="envNext" data-tone="idle" role="status" aria-live="polite">
-          <div class="env-next-copy">
-            <span class="env-next-kicker" id="envNextKicker">正在检查</span>
-            <p id="envNextText">正在读取环境检查结果…</p>
-          </div>
-          <button class="btn btn-ghost env-next-jump" id="btnNextStep" type="button" hidden>前往这一步</button>
-        </div>
+        <!-- 环境页分区导航：页头和导航固定，只有下面的内容区滚动 -->
+        <nav class="env-tabs" id="envNav" role="tablist" aria-label="环境设置分区">
+          <button class="env-tab is-active" id="envTabGuide" type="button" role="tab" tabindex="0"
+                  aria-selected="true" aria-controls="envSectionGuide" data-env-section="guide">
+            <span>准备向导</span><span class="env-tab-badge" id="envGuideBadge">0/5</span>
+          </button>
+          <button class="env-tab" id="envTabPaths" type="button" role="tab" tabindex="-1"
+                  aria-selected="false" aria-controls="envSectionPaths" data-env-section="paths">
+            <span>程序路径</span><span class="env-tab-dot" id="envNavPathsDot" data-tone="idle" aria-hidden="true"></span>
+          </button>
+          <button class="env-tab" id="envTabNetwork" type="button" role="tab" tabindex="-1"
+                  aria-selected="false" aria-controls="envSectionNetwork" data-env-section="network">
+            <span>网络与端口</span>
+          </button>
+          <button class="env-tab" id="envTabLog" type="button" role="tab" tabindex="-1"
+                  aria-selected="false" aria-controls="envSectionLog" data-env-section="log">
+            <span>运行日志</span><span class="env-tab-dot" id="envNavLogDot" data-tone="bad" aria-hidden="true" hidden></span>
+          </button>
+        </nav>
 
-        <div class="progress-wrap" id="progressWrap" hidden>
-          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
-          <p class="progress-text" id="progressText"></p>
-        </div>
-
-        <section class="env-guide" id="envGuide" aria-labelledby="envGuideTitle">
-          <div class="env-guide-head">
-            <div class="env-guide-copy">
-              <span class="env-guide-kicker">准备进度</span>
-              <h2 id="envGuideTitle">照着这 5 步把环境配好</h2>
-              <p>一次只处理当前这一步，其余配置在下面按需展开，不会删掉。</p>
+        <div class="env-body" id="envBody">
+          <!-- 1. 准备向导 -->
+          <section class="env-section is-active" id="envSectionGuide" data-env-panel="guide"
+                   role="tabpanel" aria-labelledby="envTabGuide">
+            <div class="env-next" id="envNext" data-tone="idle" role="status" aria-live="polite">
+              <div class="env-next-copy">
+                <span class="env-next-kicker" id="envNextKicker">正在检查</span>
+                <p id="envNextText">正在读取环境检查结果…</p>
+              </div>
+              <button class="btn btn-ghost env-next-jump" id="btnNextStep" type="button" hidden>前往这一步</button>
             </div>
-          </div>
 
-          <ol class="setup-stepper" id="setupStepper" aria-label="环境配置步骤">
-            <li>
-              <button class="stepper-item is-active" type="button" data-guide-step="env">
-                <span class="stepper-num">1</span><span class="stepper-label">准备环境</span>
-              </button>
-            </li>
-            <li class="stepper-sep" aria-hidden="true"></li>
-            <li>
-              <button class="stepper-item" type="button" data-guide-step="key">
-                <span class="stepper-num">2</span><span class="stepper-label">模型接口</span>
-              </button>
-            </li>
-            <li class="stepper-sep" aria-hidden="true"></li>
-            <li>
-              <button class="stepper-item" type="button" data-guide-step="room">
-                <span class="stepper-num">3</span><span class="stepper-label">直播间号</span>
-              </button>
-            </li>
-            <li class="stepper-sep" aria-hidden="true"></li>
-            <li>
-              <button class="stepper-item" type="button" data-guide-step="obs">
-                <span class="stepper-num">4</span><span class="stepper-label">OBS 场景</span>
-              </button>
-            </li>
-            <li class="stepper-sep" aria-hidden="true"></li>
-            <li>
-              <button class="stepper-item" type="button" data-guide-step="host">
-                <span class="stepper-num">5</span><span class="stepper-label">启动直播</span>
-              </button>
-            </li>
-          </ol>
+            <div class="progress-wrap" id="progressWrap" hidden>
+              <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+              <p class="progress-text" id="progressText"></p>
+            </div>
 
-          <div class="env-guide-tools">
-            <button class="link-btn" id="btnGuideBack" type="button">上一步</button>
-          </div>
+            <ol class="setup-stepper" id="setupStepper" aria-label="环境配置步骤">
+              <li>
+                <button class="stepper-item is-active" type="button" data-guide-step="env">
+                  <span class="stepper-num">1</span><span class="stepper-label">准备环境</span>
+                </button>
+              </li>
+              <li class="stepper-sep" aria-hidden="true"></li>
+              <li>
+                <button class="stepper-item" type="button" data-guide-step="key">
+                  <span class="stepper-num">2</span><span class="stepper-label">模型接口</span>
+                </button>
+              </li>
+              <li class="stepper-sep" aria-hidden="true"></li>
+              <li>
+                <button class="stepper-item" type="button" data-guide-step="room">
+                  <span class="stepper-num">3</span><span class="stepper-label">直播间号</span>
+                </button>
+              </li>
+              <li class="stepper-sep" aria-hidden="true"></li>
+              <li>
+                <button class="stepper-item" type="button" data-guide-step="obs">
+                  <span class="stepper-num">4</span><span class="stepper-label">OBS 场景</span>
+                </button>
+              </li>
+              <li class="stepper-sep" aria-hidden="true"></li>
+              <li>
+                <button class="stepper-item" type="button" data-guide-step="host">
+                  <span class="stepper-num">5</span><span class="stepper-label">启动直播</span>
+                </button>
+              </li>
+            </ol>
 
-          <div class="env-guide-body">
-          <div class="guide-panels">
-            <section class="guide-panel is-active" data-guide-panel="env" aria-labelledby="guideEnvTitle">
-              <div class="guide-panel-main">
-                <span class="guide-eyebrow">第 1 步 / 共 5 步</span>
-                <h3 id="guideEnvTitle">准备运行环境</h3>
-                <p>第一次使用点一次「一键配齐」。自动创建 Python 虚拟环境并安装依赖；不直播游戏不需要装游戏插件。</p>
-                <div class="guide-path-row">
-                  <div class="guide-path-copy">
-                    <span>Python 环境目录</span>
-                    <code id="venvPath">读取中…</code>
-                  </div>
-                </div>
-                <details class="guide-inline-help">
-                  <summary>更换环境目录</summary>
-                  <p>环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
-                  <div class="guide-path-actions">
-                    <button class="ghost-btn" id="btnChooseVenv" type="button">更改目录</button>
-                    <button class="ghost-btn" id="btnResetVenv" type="button" disabled>默认位置</button>
-                  </div>
-                </details>
-                <p class="guide-detail" data-guide-status="env">正在检查…</p>
-              </div>
-              <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideSetup" type="button"><span class="btn-label">一键配齐 / 修复</span></button>
-                <button class="ghost-btn" id="btnInstallDeps" type="button">只修复依赖</button>
-              </div>
-            </section>
-
-            <section class="guide-panel" data-guide-panel="key" aria-labelledby="guideKeyTitle">
-              <div class="guide-panel-main">
-                <span class="guide-eyebrow">第 2 步 / 共 5 步</span>
-                <h3 id="guideKeyTitle">填写模型接口（OpenAI 兼容）</h3>
-                <p>直播回复由大模型生成。支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / Kimi / 自建网关等）：填接口地址、API Key 和模型名；只保存在本机，不会上传。</p>
-                <div class="guide-input-row">
-                  <input id="guideLlmBaseUrl" type="text" placeholder="接口地址，如 https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-describedby="errLlmBaseUrl">
-                </div>
-                <p class="field-error" id="errLlmBaseUrl" role="alert" hidden></p>
-                <div class="guide-input-row">
-                  <input id="guideDeepseekKey" type="password" placeholder="API Key，如 sk-..." autocomplete="off" spellcheck="false" aria-describedby="errDeepseekKey">
-                  <button class="ghost-btn" id="guideToggleKey" type="button">显示</button>
-                </div>
-                <p class="field-error" id="errDeepseekKey" role="alert" hidden></p>
-                <div class="guide-input-row">
-                  <input id="guideLlmModel" type="text" placeholder="模型名，如 gpt-4o-mini / deepseek-chat" autocomplete="off" spellcheck="false" aria-describedby="errLlmModel">
-                </div>
-                <p class="field-error" id="errLlmModel" role="alert" hidden></p>
-                <button class="cfg-link" id="guideDeepseekLink" type="button">示例：去 OpenAI 获取 Key ↗</button>
-                <details class="guide-inline-help">
-                  <summary>不知道填什么？看这里</summary>
-                  <p>接口地址填服务商给的 Base URL（通常以 /v1 结尾）；Key 在服务商控制台创建；模型名填服务商提供的名字。留空接口地址则沿用 .env 里已有的配置。Key 只保存在本机。</p>
-                </details>
-                <p class="guide-detail" data-guide-status="key">还没有填写</p>
-                <p class="guide-detail" id="guideKeyTest" role="status" hidden></p>
-              </div>
-              <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideTestKey" type="button">测试连通</button>
-                <button class="ghost-btn" id="btnGuideSaveKey" type="button">保存接口</button>
-                <button class="ghost-btn" id="btnGuideKeyBack" type="button">上一步</button>
-                <button class="ghost-btn" id="btnEditEnv" type="button">高级：编辑 .env</button>
-              </div>
-            </section>
-
-            <section class="guide-panel" data-guide-panel="room" aria-labelledby="guideRoomTitle">
-              <div class="guide-panel-main">
-                <span class="guide-eyebrow">第 3 步 / 共 5 步</span>
-                <h3 id="guideRoomTitle">填写直播间号</h3>
-                <p>抖音直播间地址是 <code>live.douyin.com/数字</code>，只填最后那串数字；不是抖音号，也不要填昵称。</p>
-                <input id="guideDouyinRoom" type="text" placeholder="例如 123456789" autocomplete="off" spellcheck="false" aria-describedby="errDouyinRoom">
-                <p class="field-error" id="errDouyinRoom" role="alert" hidden></p>
-                <details class="guide-inline-help">
-                  <summary>直播间号在哪里看？</summary>
-                  <p>开播后打开抖音直播伴侣，或从浏览器进入你的直播间；地址栏最后那串数字就是。用 B站直播的话，先点下面扫码登录，再到「高级：编辑 .env」填 BILI_ROOM_ID。</p>
-                </details>
-                <p class="guide-detail" data-guide-status="room">还没有填写</p>
-              </div>
-              <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideSaveRoom" type="button">保存直播间号</button>
-                <button class="ghost-btn" id="btnLoginBili" type="button">B站扫码登录</button>
-              </div>
-            </section>
-
-            <section class="guide-panel" data-guide-panel="obs" aria-labelledby="guideObsTitle">
-              <div class="guide-panel-main">
-                <span class="guide-eyebrow">第 4 步 / 共 5 步</span>
-                <h3 id="guideObsTitle">安装并设置 OBS</h3>
-                <p>OBS 负责直播画面。没装先下载；装过但没识别到，就手动选一下安装目录。生成场景前要先关掉 OBS。</p>
-                <p class="guide-detail" data-guide-status="obs">正在检查…</p>
-              </div>
-              <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnGuideObsAction" type="button">下载 OBS</button>
-                <button class="ghost-btn" id="btnGuideObsSecondary" type="button">已安装？选择目录</button>
-              </div>
-            </section>
-
-            <section class="guide-panel" data-guide-panel="host" aria-labelledby="guideHostTitle">
-              <div class="guide-panel-main">
-                <span class="guide-eyebrow">第 5 步 / 共 5 步</span>
-                <h3 id="guideHostTitle">启动主播程序</h3>
-                <p>配置完成后即可启动。没填直播间号时按钮是「本地预览」：不连直播间、零付费，用于先检查 OBS 画面与语音；开播前在第 3 步填入房间号，按钮会变为「启动直播」。</p>
-                <p class="guide-detail" data-guide-status="host">未启动</p>
-              </div>
-              <div class="guide-panel-actions">
-                <button class="btn btn-primary" id="btnPrimary" type="button">启动直播</button>
-              </div>
-            </section>
-          </div>
-
-          <aside class="env-health" aria-labelledby="envHealthTitle">
-            <h2 class="block-title" id="envHealthTitle">准备情况</h2>
-            <ul class="health-list">
+            <!-- 准备情况压成一条状态带，不再占右侧一栏；详细结果在每一步里 -->
+            <ul class="health-strip" aria-label="准备情况">
               <li>
                 <span class="health-name">运行环境<i>Python 与依赖</i></span>
                 <span class="health-badge" id="healthEnv" data-tone="idle">未检查</span>
@@ -268,7 +168,7 @@
                 <span class="health-badge" id="healthRoom" data-tone="idle">未检查</span>
               </li>
               <li>
-                <span class="health-name">OBS / 直播伴侣<i>路径与场景</i></span>
+                <span class="health-name">OBS 场景<i>路径与场景</i></span>
                 <span class="health-badge" id="healthObs" data-tone="idle">未检查</span>
               </li>
               <li>
@@ -276,20 +176,129 @@
                 <span class="health-badge" id="healthHost" data-tone="idle">未检查</span>
               </li>
             </ul>
+
+            <div class="guide-panels">
+              <section class="guide-panel is-active" data-guide-panel="env" aria-labelledby="guideEnvTitle">
+                <div class="guide-panel-main">
+                  <span class="guide-eyebrow">第 1 步 / 共 5 步</span>
+                  <h3 id="guideEnvTitle">准备运行环境</h3>
+                  <p>第一次使用点一次「一键配齐」。自动创建 Python 虚拟环境并安装依赖；不直播游戏不需要装游戏插件。</p>
+                  <div class="guide-path-row">
+                    <div class="guide-path-copy">
+                      <span>Python 环境目录</span>
+                      <code id="venvPath">读取中…</code>
+                    </div>
+                  </div>
+                  <details class="guide-inline-help">
+                    <summary>更换环境目录</summary>
+                    <p>环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
+                    <div class="guide-path-actions">
+                      <button class="ghost-btn" id="btnChooseVenv" type="button">更改目录</button>
+                      <button class="ghost-btn" id="btnResetVenv" type="button" disabled>默认位置</button>
+                    </div>
+                  </details>
+                  <p class="guide-detail" data-guide-status="env">正在检查…</p>
+                </div>
+                <div class="guide-panel-actions">
+                  <button class="btn btn-primary" id="btnGuideSetup" type="button"><span class="btn-label">一键配齐 / 修复</span></button>
+                  <button class="ghost-btn" id="btnInstallDeps" type="button">只修复依赖</button>
+                </div>
+              </section>
+
+              <section class="guide-panel" data-guide-panel="key" aria-labelledby="guideKeyTitle">
+                <div class="guide-panel-main">
+                  <span class="guide-eyebrow">第 2 步 / 共 5 步</span>
+                  <h3 id="guideKeyTitle">填写模型接口（OpenAI 兼容）</h3>
+                  <p>直播回复由大模型生成。支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / Kimi / 自建网关等）：填接口地址、API Key 和模型名；只保存在本机，不会上传。</p>
+                  <div class="guide-input-row">
+                    <input id="guideLlmBaseUrl" type="text" placeholder="接口地址，如 https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-describedby="errLlmBaseUrl">
+                  </div>
+                  <p class="field-error" id="errLlmBaseUrl" role="alert" hidden></p>
+                  <div class="guide-input-row">
+                    <input id="guideDeepseekKey" type="password" placeholder="API Key，如 sk-..." autocomplete="off" spellcheck="false" aria-describedby="errDeepseekKey">
+                    <button class="ghost-btn" id="guideToggleKey" type="button">显示</button>
+                  </div>
+                  <p class="field-error" id="errDeepseekKey" role="alert" hidden></p>
+                  <div class="guide-input-row">
+                    <input id="guideLlmModel" type="text" placeholder="模型名，如 gpt-4o-mini / deepseek-chat" autocomplete="off" spellcheck="false" aria-describedby="errLlmModel">
+                  </div>
+                  <p class="field-error" id="errLlmModel" role="alert" hidden></p>
+                  <button class="cfg-link" id="guideDeepseekLink" type="button">示例：去 OpenAI 获取 Key ↗</button>
+                  <details class="guide-inline-help">
+                    <summary>不知道填什么？看这里</summary>
+                    <p>接口地址填服务商给的 Base URL（通常以 /v1 结尾）；Key 在服务商控制台创建；模型名填服务商提供的名字。留空接口地址则沿用 .env 里已有的配置。Key 只保存在本机。</p>
+                  </details>
+                  <p class="guide-detail" data-guide-status="key">还没有填写</p>
+                  <p class="guide-detail" id="guideKeyTest" role="status" hidden></p>
+                </div>
+                <div class="guide-panel-actions">
+                  <button class="btn btn-primary" id="btnGuideTestKey" type="button">测试连通</button>
+                  <button class="ghost-btn" id="btnGuideSaveKey" type="button">保存接口</button>
+                  <button class="ghost-btn" id="btnGuideKeyBack" type="button">上一步</button>
+                  <button class="ghost-btn" id="btnEditEnv" type="button">高级：编辑 .env</button>
+                </div>
+              </section>
+
+              <section class="guide-panel" data-guide-panel="room" aria-labelledby="guideRoomTitle">
+                <div class="guide-panel-main">
+                  <span class="guide-eyebrow">第 3 步 / 共 5 步</span>
+                  <h3 id="guideRoomTitle">填写直播间号</h3>
+                  <p>抖音直播间地址是 <code>live.douyin.com/数字</code>，只填最后那串数字；不是抖音号，也不要填昵称。</p>
+                  <input id="guideDouyinRoom" type="text" placeholder="例如 123456789" autocomplete="off" spellcheck="false" aria-describedby="errDouyinRoom">
+                  <p class="field-error" id="errDouyinRoom" role="alert" hidden></p>
+                  <details class="guide-inline-help">
+                    <summary>直播间号在哪里看？</summary>
+                    <p>开播后打开抖音直播伴侣，或从浏览器进入你的直播间；地址栏最后那串数字就是。用 B站直播的话，先点下面扫码登录，再到「高级：编辑 .env」填 BILI_ROOM_ID。</p>
+                  </details>
+                  <p class="guide-detail" data-guide-status="room">还没有填写</p>
+                </div>
+                <div class="guide-panel-actions">
+                  <button class="btn btn-primary" id="btnGuideSaveRoom" type="button">保存直播间号</button>
+                  <button class="ghost-btn" id="btnLoginBili" type="button">B站扫码登录</button>
+                </div>
+              </section>
+
+              <section class="guide-panel" data-guide-panel="obs" aria-labelledby="guideObsTitle">
+                <div class="guide-panel-main">
+                  <span class="guide-eyebrow">第 4 步 / 共 5 步</span>
+                  <h3 id="guideObsTitle">安装并设置 OBS</h3>
+                  <p>OBS 负责直播画面。没装先下载；装过但没识别到，就手动选一下安装目录。生成场景前要先关掉 OBS。</p>
+                  <p class="guide-detail" data-guide-status="obs">正在检查…</p>
+                </div>
+                <div class="guide-panel-actions">
+                  <button class="btn btn-primary" id="btnGuideObsAction" type="button">下载 OBS</button>
+                  <button class="ghost-btn" id="btnGuideObsSecondary" type="button">已安装？选择目录</button>
+                </div>
+              </section>
+
+              <section class="guide-panel" data-guide-panel="host" aria-labelledby="guideHostTitle">
+                <div class="guide-panel-main">
+                  <span class="guide-eyebrow">第 5 步 / 共 5 步</span>
+                  <h3 id="guideHostTitle">启动主播程序</h3>
+                  <p>配置完成后即可启动。没填直播间号时按钮是「本地预览」：不连直播间、零付费，用于先检查 OBS 画面与语音；开播前在第 3 步填入房间号，按钮会变为「启动直播」。</p>
+                  <p class="guide-detail" data-guide-status="host">未启动</p>
+                </div>
+                <div class="guide-panel-actions">
+                  <button class="btn btn-primary" id="btnPrimary" type="button">启动直播</button>
+                </div>
+              </section>
+            </div>
+
+            <div class="env-guide-foot">
+              <button class="link-btn" id="btnGuideBack" type="button">上一步</button>
+              <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；游戏插件在「插件市场」按需安装。</p>
+            </div>
             <p class="health-foot" id="healthFoot">只汇总已有检查结果，不会把路径检测当成 OBS 已连接或已推流。</p>
-          </aside>
-          </div>
+          </section>
 
-          <p class="test-tip">安装依赖会创建/修复 .venv；生成 OBS 场景前要先关掉 OBS；游戏插件在「插件市场」按需安装。</p>
-        </section>
-
-        <div class="env-lower">
-          <div class="env-lower-main" id="envLowerMain">
-            <details class="env-more" id="envPathsDetails" open>
-              <summary>
-                <span class="env-more-title">外部程序路径</span>
-                <span class="env-more-hint">OBS 与直播伴侣的位置</span>
-              </summary>
+          <!-- 2. 外部程序路径 -->
+          <section class="env-section" id="envSectionPaths" data-env-panel="paths"
+                   role="tabpanel" aria-labelledby="envTabPaths" hidden>
+            <div class="env-card">
+              <div class="env-card-head">
+                <h2>外部程序路径</h2>
+                <p>OBS 和抖音直播伴侣的位置。自动检测不到时，手动选到程序目录即可；路径只保存在本机。</p>
+              </div>
               <div class="paths" id="pathList">
                 <div class="path" data-kind="obs">
                   <span class="card-dot"></span>
@@ -308,50 +317,55 @@
                   <button class="ghost-btn" type="button" data-kind="companion">选择</button>
                 </div>
               </div>
-            </details>
+            </div>
+          </section>
 
-            <details class="env-more" id="envNetworkDetails">
-              <summary>
-                <span class="env-more-title" id="envNetworkTitle">安装与网络</span>
-                <span class="env-more-hint">代理与端口</span>
-              </summary>
-              <div class="set-group" id="envNetwork" tabindex="-1">
-                <div class="set-head">
-                  <h3>网络与端口</h3>
-                  <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
-                </div>
-                <div class="set-fields">
-                  <label class="set-field"><span>代理模式</span>
-                    <select id="netMode">
-                      <option value="system">跟随系统代理</option>
-                      <option value="proxy">手动代理</option>
-                      <option value="direct">直连</option>
-                    </select>
-                  </label>
-                  <label class="set-field"><span>代理地址</span>
-                    <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
-                  </label>
-                  <label class="set-field"><span>代理端口</span>
-                    <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
-                  </label>
-                  <label class="set-field"><span>服务端口</span>
-                    <input id="serverPort" type="number" min="1024" max="65535" value="8765">
-                  </label>
-                </div>
-                <div class="set-actions">
-                  <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
-                  <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
-                  <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
-                </div>
-                <p class="set-note" id="netHint"></p>
+          <!-- 3. 网络与端口 -->
+          <section class="env-section" id="envSectionNetwork" data-env-panel="network"
+                   role="tabpanel" aria-labelledby="envTabNetwork" hidden>
+            <div class="set-group" id="envNetwork" tabindex="-1">
+              <div class="set-head">
+                <h2>网络与端口</h2>
+                <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
               </div>
-            </details>
-          </div>
+              <div class="set-fields">
+                <label class="set-field"><span>代理模式</span>
+                  <select id="netMode">
+                    <option value="system">跟随系统代理</option>
+                    <option value="proxy">手动代理</option>
+                    <option value="direct">直连</option>
+                  </select>
+                </label>
+                <label class="set-field"><span>代理地址</span>
+                  <input id="netHost" type="text" value="127.0.0.1" placeholder="127.0.0.1" autocomplete="off" disabled>
+                </label>
+                <label class="set-field"><span>代理端口</span>
+                  <input id="netPort" type="number" min="1" max="65535" value="7897" disabled>
+                </label>
+                <label class="set-field"><span>服务端口</span>
+                  <input id="serverPort" type="number" min="1024" max="65535" value="8765">
+                </label>
+              </div>
+              <div class="set-actions">
+                <button class="btn btn-primary" id="btnSaveNetwork" type="button">保存网络与服务</button>
+                <button class="btn btn-ghost" id="btnTestNetwork" type="button">测试连通</button>
+                <button class="btn btn-ghost" id="btnReloadNetwork" type="button">重新读取</button>
+              </div>
+              <p class="set-note" id="netHint"></p>
+            </div>
+          </section>
 
-          <aside class="env-side">
-            <h2 class="block-title">运行日志</h2>
-            <div class="log" id="log" aria-live="polite"></div>
-          </aside>
+          <!-- 4. 运行日志 -->
+          <section class="env-section" id="envSectionLog" data-env-panel="log"
+                   role="tabpanel" aria-labelledby="envTabLog" hidden>
+            <div class="env-card log-card">
+              <div class="env-card-head">
+                <h2>运行日志</h2>
+                <p>安装、检查和启动的完整输出，只保存在当前窗口。出现错误时这里会有红色行。</p>
+              </div>
+              <div class="log" id="log" aria-live="polite"></div>
+            </div>
+          </section>
         </div>
       </section>
 
