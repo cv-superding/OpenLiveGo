@@ -236,7 +236,7 @@ summary:focus-visible,
 .btn-primary { background: var(--accent); color: var(--on-accent); }
 .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--text-2); }
 
-.btn-primary:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-ghost:hover:not(:disabled) { background: var(--sunk); border-color: var(--line-strong); color: var(--text); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 
@@ -255,7 +255,6 @@ summary:focus-visible,
   background: var(--bad-soft);
   border-color: var(--bad);
   color: var(--bad);
-  transform: translateY(-1px);
 }
 
 .ghost-btn {
@@ -413,7 +412,7 @@ button.card {
   cursor: pointer;
 }
 
-button.card:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+button.card:hover { border-color: var(--line-strong); }
 button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .card-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
@@ -495,6 +494,105 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 }
 
 .progress-text { margin: 7px 0 0; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* ---- 环境页的进度卡片：阶段 + 百分比 + 安装阶段 + 正在处理什么 ---- */
+
+#progressWrap {
+  padding: 12px 14px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+}
+
+.progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#progressWrap .progress-text {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.progress-pct {
+  flex: none;
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+#progressWrap .progress-track { height: 6px; margin-top: 9px; border-radius: 3px; }
+#progressWrap .progress-fill { border-radius: 3px; }
+#progressWrap[data-state="done"] .progress-fill { background: var(--ok); }
+#progressWrap[data-state="done"] .progress-pct { color: var(--ok); }
+
+.setup-stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 11px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.setup-step span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--text-2);
+}
+
+.setup-step em { flex: none; font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--text-3); }
+
+.setup-step[data-state="running"] { border-color: var(--accent-line); background: var(--accent-soft); }
+.setup-step[data-state="running"] em { color: var(--accent); }
+.setup-step[data-state="done"] { border-color: var(--ok-line); background: var(--ok-soft); }
+.setup-step[data-state="done"] em { color: var(--ok); }
+.setup-step[data-state="warn"] { border-color: var(--warn-line); background: var(--warn-soft); }
+.setup-step[data-state="warn"] em { color: var(--warn); }
+.setup-step[data-state="failed"] { border-color: var(--bad-line); background: var(--bad-soft); }
+.setup-step[data-state="failed"] em { color: var(--bad); }
+
+.progress-detail {
+  margin: 10px 0 0;
+  padding: 7px 9px;
+  border-radius: var(--r-m);
+  background: var(--sunk);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 980px) {
+  .setup-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 620px) {
+  .setup-stages { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ============ 日志 ============ */
 
@@ -1638,6 +1736,11 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .plugin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
+/* 宽屏上卡片没必要撑到 700px 一张：三列更接近常见的应用商店网格 */
+@media (min-width: 1400px) {
+  .plugin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 .plugin-restart {
   position: sticky;
   top: 0;
@@ -1677,11 +1780,11 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   border: 1px solid var(--line);
   border-radius: var(--r-l);
   background: var(--surface);
-  transition: border-color 140ms var(--ease), transform 140ms var(--ease);
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
 }
 
 .plugin-card.is-clickable { cursor: pointer; }
-.plugin-card.is-clickable:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+.plugin-card.is-clickable:hover { border-color: var(--line-strong); background: var(--sunk); }
 .plugin-card.is-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .plugin-top { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
@@ -2856,6 +2959,24 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .guide-panels { margin-top: 0; }
 
 #envSectionGuide .env-next { margin-bottom: 12px; }
+
+/* 「下一步」和配置进度不能被滚走：滚到下面就看不到现在该做什么、装到哪了 */
+.env-sticky-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: 0;
+  padding: 2px 0 12px;
+  background: var(--bg);
+}
+
+#envSectionGuide .env-sticky-head .env-next { margin-bottom: 0; }
+.env-sticky-head .progress-wrap { margin-top: 8px; }
+
+/* 极矮的窗口吸顶会吃掉大半个可视区，退回普通流 */
+@media (max-height: 540px) {
+  .env-sticky-head { position: static; }
+}
 
 .env-guide-foot {
   display: flex;

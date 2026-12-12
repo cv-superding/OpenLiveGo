@@ -44,6 +44,7 @@ function setStatus(tone, text) {
 }
 
 function appendLog(text, tone) {
+  setProgressDetail(text);
   const box = $('log');
   if (!box) return;
   const line = document.createElement('div');
@@ -105,6 +106,34 @@ function setSetupStep(key, state, detail = '') {
 
 function resetSetupSteps() {
   for (const key of Object.keys(SETUP_STEPS)) setSetupStep(key, 'pending', key === 'plugin' ? '可选' : '待检查');
+}
+
+// 阶段条只在真正开始装环境时出现；检查结果回来后由 renderCheck 收掉，
+// 否则「运行日志」之外会一直挂着上一次安装的阶段状态。
+function showSetupStages() {
+  const stages = $('setupStages');
+  if (stages) stages.hidden = false;
+}
+
+function hideSetupStages() {
+  const stages = $('setupStages');
+  if (stages) stages.hidden = true;
+}
+
+// 配置过程中把最新一行（pip 正在下载哪个包）显示在进度卡片里，
+// 否则逐行日志只落在「运行日志」分区，向导页看不到在装什么。
+function setProgressDetail(text) {
+  const wrap = $('progressWrap');
+  const detail = $('progressDetail');
+  if (!wrap || !detail || wrap.hidden) return;
+  // pip 进度条是 \r 刷新的制表符块，落到一行里会挤满卡片，先把块状字符清掉
+  const line = String(text ?? '')
+    .replace(/[\u2500-\u257f\u2580-\u259f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!line) return;
+  detail.textContent = line.length > 160 ? `${line.slice(0, 160)}…` : line;
+  detail.hidden = false;
 }
 
 function renderSetupStepsFromCheck(d) {
@@ -186,9 +215,19 @@ function bindEnvNav() {
   });
 }
 
+// 第 1 步没有「上一步」，第 5 步没有「跳过引导」：留着就是点了没反应的死按钮
+function syncGuideNav() {
+  const step = GUIDE_KEYS.includes(guideActive) ? guideActive : GUIDE_KEYS[0];
+  const back = $('btnGuideBack');
+  if (back) back.hidden = step === GUIDE_KEYS[0];
+  const skip = $('btnGuideSkip');
+  if (skip) skip.hidden = step === GUIDE_KEYS[GUIDE_KEYS.length - 1];
+}
+
 function activateGuideStep(key, manual = true) {
   if (!GUIDE_KEYS.includes(key)) return;
   guideActive = key;
+  syncGuideNav();
   if (manual) {
     guideAuto = false;
     // 从其他分区点「前往这一步」时先回到向导，别让用户对着不变的分区发愣
@@ -240,7 +279,7 @@ function renderGuide(d) {
   setGuideStepState('env', envReady,
     envReady
       ? '已完成：Python 就绪 · 依赖齐全'
-      : `未完成：${items.python?.ok ? '依赖未装齐' : '缺少虚拟环境'}；点「一键配齐 / 修复」即可`);
+      : `未完成：${items.python?.ok ? '依赖未装齐' : '缺少虚拟环境'}；点「一键配置环境」即可`);
   setGuideStepState('key', hasDeepseek,
     hasDeepseek
       ? '已填写：模型 API Key 已保存'
@@ -318,7 +357,7 @@ function renderEnvNext(s) {
   let kickerText = '';
   if (!s.envReady) {
     target = 'env'; tone = 'warn';
-    message = '先完成第 1 步：点「一键配齐 / 修复」准备 Python 环境与依赖。';
+    message = '点「一键配置环境」自动创建 Python 虚拟环境并安装依赖。';
   } else if (!s.hasDeepseek) {
     target = 'key'; tone = 'warn';
     message = '第 2 步：填写并保存模型接口，然后点「测试连通」确认。';
@@ -358,7 +397,10 @@ function renderEnvNext(s) {
     jump.disabled = false;
     jump.hidden = s.hostAlive;
     jump.dataset.guideTarget = target;
-    jump.textContent = tone === 'ok' ? '查看这一步' : '前往这一步';
+    // 第 1 步就在当前页，再「前往这一步」没有意义：直接给一键配置
+    const direct = target === 'env';
+    jump.dataset.guideAction = direct ? 'setup' : 'jump';
+    jump.textContent = direct ? '一键配置环境' : (tone === 'ok' ? '查看这一步' : '前往这一步');
   }
 }
 
@@ -423,19 +465,41 @@ function renderEnvCheckFailed(message) {
     jump.hidden = true;
     jump.disabled = true;
   }
+  hideSetupStages();
+}
+
+// 正在一键配置 / 装依赖：横幅只说「配置中」并收起按钮，避免重复点击；
+// 进度、阶段和「正在处理什么」都在下方进度卡片里。
+function renderEnvSettingUp() {
+  const wrap = $('envNext');
+  if (wrap) wrap.dataset.tone = 'idle';
+  const kicker = $('envNextKicker');
+  if (kicker) kicker.textContent = '配置中';
+  const text = $('envNextText');
+  if (text) text.textContent = '正在配置环境：下方显示当前阶段、进度和正在处理的包。';
+  const jump = $('btnNextStep');
+  if (jump) {
+    jump.hidden = true;
+    jump.disabled = true;
+  }
 }
 
 function setProgress(pct, text) {
   clearTimeout(progressHideTimer);
+  const value = Math.max(0, Math.min(100, Number(pct) || 0));
   const bars = [['progressWrap', 'progressFill', 'progressText'],
                 ['obsProgressWrap', 'obsProgressFill', 'obsProgressText']];
   for (const [wrap, fill, label] of bars) {
     const box = $(wrap);
     if (!box) continue;
     box.hidden = false;
-    $(fill).style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    $(fill).style.width = `${value}%`;
     $(label).textContent = text || '';
   }
+  const main = $('progressWrap');
+  if (main) main.dataset.state = value >= 100 ? 'done' : 'running';
+  const percent = $('progressPct');
+  if (percent) percent.textContent = `${Math.round(value)}%`;
 }
 
 function hideProgress(delay = 0) {
@@ -444,6 +508,11 @@ function hideProgress(delay = 0) {
     for (const id of ['progressWrap', 'obsProgressWrap']) {
       const box = $(id);
       if (box) box.hidden = true;
+    }
+    const detail = $('progressDetail');
+    if (detail) {
+      detail.hidden = true;
+      detail.textContent = '';
     }
   }, delay);
 }
@@ -463,6 +532,7 @@ function renderCheck(d) {
   }
   state.hostAlive = Boolean(d.items.host?.ok);
   hostProbe = state.hostAlive;   // 独立检查结果：确定在跑或确定没跑
+  hideSetupStages();
   renderSetupStepsFromCheck(d);
   renderGuide(d);
   const depsButton = $('btnInstallDeps');
@@ -2947,7 +3017,7 @@ function validateNetworkForm(payload) {
 
 function setToolBusy(busy) {
   for (const id of ['btnGuideSetup', 'btnGuideSaveKey', 'btnGuideTestKey', 'btnChooseVenv', 'btnResetVenv',
-                    'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps',
+                    'btnGuideSaveRoom', 'btnPrimary', 'btnRefresh', 'btnInstallDeps', 'btnNextStep',
                     'btnGuideObsAction', 'btnGuideObsSecondary', 'btnLoginBili', 'btnEditEnv',
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
                     'btnStopHost', 'btnGuideBack', 'btnGuideSkip']) {
@@ -3066,8 +3136,10 @@ async function setupAll() {
   const label = button ? button.querySelector('.btn-label') : null;
   if (button) button.classList.add('is-loading');
   resetSetupSteps();
+  showSetupStages();
+  renderEnvSettingUp();
   setProgress(1, '检查运行环境…');
-  appendLog('开始一键配齐环境：虚拟环境 → Python 依赖 → 外部程序', '');
+  appendLog('开始一键配置环境：虚拟环境 → Python 依赖 → 外部程序', '');
   try {
     const result = await api.setup_environment();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
@@ -3083,7 +3155,7 @@ async function setupAll() {
     hideProgress(0);
   } finally {
     if (button) button.classList.remove('is-loading');
-    if (label) label.textContent = '一键配齐 / 修复';
+    if (label) label.textContent = '一键配置环境';
     toolBusy = false;
     setToolBusy(false);
     guideAuto = true;
@@ -3443,6 +3515,9 @@ async function installDependencies() {
   const button = $('btnInstallDeps');
   const label = button.textContent;
   button.textContent = '安装中…';
+  resetSetupSteps();
+  showSetupStages();
+  renderEnvSettingUp();
   setProgress(2, '准备安装依赖…');
   appendLog('开始安装 / 修复 Python 依赖…', '');
   try {
@@ -5038,8 +5113,15 @@ function bind() {
   bindEnvNav();
   $('btnPrimary').addEventListener('click', onPrimary);
   $('btnRefresh').addEventListener('click', () => refresh(true));
-  $('btnNextStep').addEventListener('click', () => {
-    const target = $('btnNextStep').dataset.guideTarget;
+  $('btnNextStep').addEventListener('click', async () => {
+    const jump = $('btnNextStep');
+    const target = jump.dataset.guideTarget;
+    // 第 1 步已经在当前页：按钮直接开跑配置，而不是「前往这一步」
+    if (jump.dataset.guideAction === 'setup') {
+      activateGuideStep('env');
+      await setupAll();
+      return;
+    }
     if (target) activateGuideStep(target);
   });
   $('btnBack').addEventListener('click', () => switchTab('env'));
@@ -5127,7 +5209,6 @@ function bind() {
   $('btnResetVenv').addEventListener('click', resetVenvFolder);
   $('btnGuideTestKey').addEventListener('click', testGuideLlm);
   $('btnGuideSaveKey').addEventListener('click', saveGuideLlm);
-  $('btnGuideKeyBack').addEventListener('click', () => activateGuideStep('env'));
   $('btnGuideSaveRoom').addEventListener('click', () =>
     saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs'));
   $('guideToggleKey').addEventListener('click', toggleGuideKey);
@@ -5211,6 +5292,7 @@ function bind() {
   $('btnApplyTheme').addEventListener('click', () => changeLauncherTheme($('launcherTheme').value));
   $('btnResetTheme').addEventListener('click', () => changeLauncherTheme(''));
   $('btnFindThemes').addEventListener('click', () => { $('pluginType').value = 'theme'; switchTab('plugins'); });
+  syncGuideNav();
   refresh();
 }
 

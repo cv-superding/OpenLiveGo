@@ -181,8 +181,30 @@ tests.guide_header_back_does_not_scroll = async h => {
 };
 tests.guide_model_back_does_not_scroll = async h => {
   h.bind(); h.run("activateGuideStep('key', false);"); resetGuideObservations(h);
-  await h.$('btnGuideKeyBack').emit('click');
+  await h.$('btnGuideBack').emit('click');
   assertGuideStep(h, 'env'); assertGuideDoesNotScroll(h);
+};
+tests.guide_back_and_skip_follow_the_current_step = async h => {
+  h.bind();
+  // 第 1 步没有「上一步」，第 5 步没有「跳过引导」：留着就是点了没反应的死按钮
+  h.run("activateGuideStep('env', false);");
+  assert.equal(h.$('btnGuideBack').hidden, true, 'no previous step on the first step');
+  assert.equal(h.$('btnGuideSkip').hidden, false);
+  h.run("activateGuideStep('key', false);");
+  assert.equal(h.$('btnGuideBack').hidden, false);
+  assert.equal(h.$('btnGuideSkip').hidden, false);
+  h.run("activateGuideStep('host', false);");
+  assert.equal(h.$('btnGuideSkip').hidden, true, 'nothing left to skip on the last step');
+  // 绑定前（还没有检查结果）也按第 1 步处理
+  const fresh = fixture();
+  fresh.bind();
+  assert.equal(fresh.$('btnGuideBack').hidden, true);
+};
+tests.guide_has_a_single_back_control = async h => {
+  // 页脚一个「上一步」就够：面板里再放一个只会让人不知道点哪个
+  assert.equal(h.$('btnGuideKeyBack'), null, 'the duplicate step-2 back button is gone');
+  assert.equal(h.doc.querySelectorAll('.guide-panel-actions button').filter(b => b.textContent === '上一步').length, 0);
+  assert.equal(h.$('btnGuideBack').textContent, '上一步');
 };
 tests.guide_inputs_keep_prevent_scroll_focus = async h => {
   h.bind();
@@ -1735,6 +1757,79 @@ tests.env_recheck_hides_stale_next_jump_until_result = async h => {
   assert.equal(h.$('btnNextStep').disabled, true);
 };
 
+tests.env_step_one_banner_offers_direct_setup = async h => {
+  h.bind();
+  h.run("renderCheck({items:{python:{ok:false},packages:{ok:false}}})");
+  assert.equal(h.$('envNextKicker').textContent, '下一步');
+  assert.equal(h.$('btnNextStep').dataset.guideTarget, 'env');
+  // 第 1 步已经在当前页，再点「前往这一步」没有意义：直接给一键配置
+  assert.equal(h.$('btnNextStep').dataset.guideAction, 'setup');
+  assert.equal(h.$('btnNextStep').textContent, '一键配置环境');
+  assert.equal(h.$('btnNextStep').hidden, false);
+  assert.match(h.$('envNextText').textContent, /一键配置环境/);
+  let started = 0;
+  h.api.setup_environment = async () => { started += 1; return {ok:true, message:'环境已配齐'}; };
+  await h.$('btnNextStep').emit('click');
+  assert.equal(started, 1, 'the banner button runs the one-click setup instead of only jumping');
+  assert.equal(h.run('guideActive'), 'env');
+};
+
+tests.env_next_step_jump_stays_a_jump_for_later_steps = async h => {
+  h.bind();
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true}}})");
+  assert.equal(h.$('btnNextStep').dataset.guideAction, 'jump');
+  assert.equal(h.$('btnNextStep').textContent, '前往这一步');
+  let started = 0;
+  h.api.setup_environment = async () => { started += 1; return {ok:true}; };
+  await h.$('btnNextStep').emit('click');
+  assert.equal(started, 0, 'jumping to a later step must not start the environment setup');
+};
+
+tests.setup_progress_shows_stage_percent_and_live_detail = async h => {
+  h.bind();
+  h.api.setup_environment = async () => ({ok:true, message:'环境已配齐'});
+  h.run("activateGuideStep('env')");
+  await h.run('setupAll()');
+  assert.equal(h.$('progressWrap').hidden, false, 'the progress card shows while configuring');
+  assert.equal(h.$('setupStages').hidden, false, 'install stages show while configuring');
+  assert.equal(h.$('progressPct').textContent, '100%');
+  assert.equal(h.$('progressText').textContent, '环境已配齐');
+  assert.equal(h.$('progressWrap').dataset.state, 'done');
+
+  h.run("setProgress(42, '安装核心依赖…')");
+  assert.equal(h.$('progressPct').textContent, '42%');
+  assert.equal(h.$('progressText').textContent, '安装核心依赖…');
+  assert.equal(h.$('progressWrap').dataset.state, 'running');
+  assert.equal(h.$('progressFill').style.width, '42%');
+
+  h.run("setProgressDetail('  Downloading aiohttp-3.9.1-cp313-win_amd64.whl (1.2 MB)  ')");
+  assert.equal(h.$('progressDetail').hidden, false, 'what is being downloaded stays visible on the wizard page');
+  assert.equal(h.$('progressDetail').textContent, 'Downloading aiohttp-3.9.1-cp313-win_amd64.whl (1.2 MB)');
+  h.run("setProgressDetail('   ')");
+  assert.equal(h.$('progressDetail').textContent, 'Downloading aiohttp-3.9.1-cp313-win_amd64.whl (1.2 MB)',
+    'blank lines must not wipe the last real message');
+  h.run("setProgressDetail('━'.repeat(40) + ' 45%')");
+  assert.match(h.$('progressDetail').textContent, /45%/, 'pip progress-bar noise is stripped, the real tail survives');
+
+  // 阶段节点现在真的存在，setSetupStep 才能把后端推的状态落到界面上
+  h.run("setSetupStep('deps', 'running', '安装中')");
+  const deps = h.doc.querySelector('.setup-step[data-step="deps"]');
+  assert.equal(deps.dataset.state, 'running');
+  assert.equal(deps.querySelector('em').textContent, '安装中');
+
+  h.run("renderCheck({items:{python:{ok:true},packages:{ok:true}}})");
+  assert.equal(h.$('setupStages').hidden, true, 'a fresh check retires the transient install stages');
+};
+
+tests.setup_progress_detail_never_leaks_outside_the_progress_card = async h => {
+  h.bind();
+  h.run("setProgressDetail('Collecting aiohttp')");
+  assert.equal(h.$('progressDetail').hidden, true, 'no detail line while the progress card is hidden');
+  h.run("setProgress(10, '安装依赖…'); setProgressDetail('Collecting aiohttp');");
+  assert.equal(h.$('progressDetail').hidden, false);
+  assert.equal(h.$('progressDetail').textContent, 'Collecting aiohttp');
+};
+
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -1766,7 +1861,8 @@ for _name in (
     'guide_navigation_env_does_not_scroll', 'guide_navigation_key_does_not_scroll',
     'guide_navigation_room_does_not_scroll', 'guide_navigation_obs_does_not_scroll',
     'guide_navigation_host_does_not_scroll', 'guide_header_back_does_not_scroll',
-    'guide_model_back_does_not_scroll', 'guide_inputs_keep_prevent_scroll_focus',
+    'guide_model_back_does_not_scroll', 'guide_back_and_skip_follow_the_current_step',
+    'guide_has_a_single_back_control', 'guide_inputs_keep_prevent_scroll_focus',
     'guide_model_save_advances_without_scrolling', 'guide_room_save_advances_without_scrolling',
     'guide_obs_success_advances_without_scrolling',
     'guide_missing_environment_redirects_without_scrolling', 'guide_missing_model_redirects_without_scrolling',
@@ -1880,6 +1976,10 @@ for _name in (
     'start_host_null_mode_stays_unknown',
     'env_next_preview_mode_matches_real_start_mode',
     'env_recheck_hides_stale_next_jump_until_result',
+    'env_step_one_banner_offers_direct_setup',
+    'env_next_step_jump_stays_a_jump_for_later_steps',
+    'setup_progress_shows_stage_percent_and_live_detail',
+    'setup_progress_detail_never_leaks_outside_the_progress_card',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 
@@ -1916,6 +2016,17 @@ class LauncherStructureTests(unittest.TestCase):
     def test_env_guide_badge_starts_with_zero_done(self):
         self.assertIn('id="envGuideBadge">0/5<', self.html,
                       'the pre-check badge must not claim a completed step')
+
+    def test_hover_never_lifts_elements(self):
+        """悬停只给颜色/描边反馈，不做位移：整页上浮在桌面 UI 里显得廉价且晃眼。"""
+        for block in re.findall(r'[^{}]*:hover[^{]*\{[^}]*\}', self.css):
+            self.assertNotIn('translateY(-', block,
+                             f'hover must not lift elements: {block.strip()[:90]}')
+
+    def test_plugin_cards_stay_flat_on_hover(self):
+        rule = self.css[self.css.index('.plugin-card.is-clickable:hover'):]
+        self.assertNotIn('transform', rule.split('}')[0],
+                         'plugin cards must not float on hover')
 
     def test_console_task_panels_hold_single_control_copies(self):
         for control in ('testText', 'mediaPrompt', 'musicQuery', 'chatLog', 'mediaHistory'):

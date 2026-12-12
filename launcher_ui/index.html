@@ -108,17 +108,29 @@
           <!-- 1. 准备向导 -->
           <section class="env-section is-active" id="envSectionGuide" data-env-panel="guide"
                    role="tabpanel" aria-labelledby="envTabGuide">
-            <div class="env-next" id="envNext" data-tone="idle" role="status" aria-live="polite">
-              <div class="env-next-copy">
-                <span class="env-next-kicker" id="envNextKicker">正在检查</span>
-                <p id="envNextText">正在读取环境检查结果…</p>
+            <div class="env-sticky-head" id="envGuideHead">
+              <div class="env-next" id="envNext" data-tone="idle" role="status" aria-live="polite">
+                <div class="env-next-copy">
+                  <span class="env-next-kicker" id="envNextKicker">正在检查</span>
+                  <p id="envNextText">正在读取环境检查结果…</p>
+                </div>
+                <button class="btn btn-ghost env-next-jump" id="btnNextStep" type="button" hidden>前往这一步</button>
               </div>
-              <button class="btn btn-ghost env-next-jump" id="btnNextStep" type="button" hidden>前往这一步</button>
-            </div>
 
-            <div class="progress-wrap" id="progressWrap" hidden>
-              <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
-              <p class="progress-text" id="progressText"></p>
+              <div class="progress-wrap" id="progressWrap" data-state="running" hidden>
+                <div class="progress-head">
+                  <p class="progress-text" id="progressText"></p>
+                  <span class="progress-pct" id="progressPct">0%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+                <ol class="setup-stages" id="setupStages" aria-label="安装阶段" hidden>
+                  <li class="setup-step" data-step="venv"><span>虚拟环境</span><em>待检查</em></li>
+                  <li class="setup-step" data-step="deps"><span>Python 依赖</span><em>待检查</em></li>
+                  <li class="setup-step" data-step="external"><span>外部程序</span><em>待检查</em></li>
+                  <li class="setup-step" data-step="config"><span>密钥配置</span><em>待检查</em></li>
+                </ol>
+                <p class="progress-detail" id="progressDetail" hidden></p>
+              </div>
             </div>
 
             <ol class="setup-stepper" id="setupStepper" aria-label="环境配置步骤">
@@ -182,7 +194,7 @@
                 <div class="guide-panel-main">
                   <span class="guide-eyebrow">第 1 步 / 共 5 步</span>
                   <h3 id="guideEnvTitle">准备运行环境</h3>
-                  <p>第一次使用点一次「一键配齐」。自动创建 Python 虚拟环境并安装依赖；不直播游戏不需要装游戏插件。</p>
+                  <p>第一次使用点一次「一键配置环境」。自动创建 Python 虚拟环境并安装依赖；过程中会显示进度和正在处理的包；不直播游戏不需要装游戏插件。</p>
                   <div class="guide-path-row">
                     <div class="guide-path-copy">
                       <span>Python 环境目录</span>
@@ -191,7 +203,7 @@
                   </div>
                   <details class="guide-inline-help">
                     <summary>更换环境目录</summary>
-                    <p>环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配齐」。</p>
+                    <p>环境默认在安装目录；可以换到其他盘的空文件夹，切换后重新点「一键配置环境」。</p>
                     <div class="guide-path-actions">
                       <button class="ghost-btn" id="btnChooseVenv" type="button">更改目录</button>
                       <button class="ghost-btn" id="btnResetVenv" type="button" disabled>默认位置</button>
@@ -200,7 +212,7 @@
                   <p class="guide-detail" data-guide-status="env">正在检查…</p>
                 </div>
                 <div class="guide-panel-actions">
-                  <button class="btn btn-primary" id="btnGuideSetup" type="button"><span class="btn-label">一键配齐 / 修复</span></button>
+                  <button class="btn btn-primary" id="btnGuideSetup" type="button"><span class="btn-label">一键配置环境</span></button>
                   <button class="ghost-btn" id="btnInstallDeps" type="button">只修复依赖</button>
                 </div>
               </section>
@@ -234,7 +246,6 @@
                 <div class="guide-panel-actions">
                   <button class="btn btn-primary" id="btnGuideTestKey" type="button">测试连通</button>
                   <button class="ghost-btn" id="btnGuideSaveKey" type="button">保存接口</button>
-                  <button class="ghost-btn" id="btnGuideKeyBack" type="button">上一步</button>
                   <button class="ghost-btn" id="btnEditEnv" type="button">高级：编辑 .env</button>
                 </div>
               </section>
