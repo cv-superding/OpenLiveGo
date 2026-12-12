@@ -121,7 +121,7 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
         brain, _ = self.make_brain({'text': '谢谢支持！', 'emotion': 'happy', 'to': '阿花'})
         self.assertTrue((await brain.generate(two, {}))['text'].startswith('阿花,谢谢支持'))  # 按 to 补回的那位，去掉了粉丝牌括号
         brain, session = self.make_brain({'text': '先防一手', 'emotion': 'neutral'})
-        game = await brain.generate(SimpleNamespace(text='牌局', kind='game', reply_names=('小明',)), {})
+        game = await brain.generate(SimpleNamespace(text='游戏解说', kind='game', reply_names=('小明',)), {})
         self.assertNotIn('小明', game['text'])                                       # 游戏解说台词不叫人
         self.assertNotIn('必须原样叫出', session.calls[0][1]['json']['messages'][0]['content'])
 

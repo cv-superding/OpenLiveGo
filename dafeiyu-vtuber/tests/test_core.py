@@ -313,11 +313,11 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         config = load_config()
         clock = Clock()
         board = Guidance(config['brain'], clock)
-        self.assertTrue(board.add('小明', '先打左边那只'))
-        self.assertFalse(board.add('阿花', '拿那张稀有牌'))      # 全场 20 秒一条
+        self.assertTrue(board.add('小明', '先走左边那条路'))
+        self.assertFalse(board.add('阿花', '先捡那个道具'))      # 全场 20 秒一条
         clock.now = 21
-        self.assertFalse(board.add('小明', '走精英'))           # 同一个人 60 秒一条
-        self.assertTrue(board.add('阿花', '拿那张稀有牌'))
+        self.assertFalse(board.add('小明', '别走右边'))           # 同一个人 60 秒一条
+        self.assertTrue(board.add('阿花', '先捡那个道具'))
         self.assertEqual(board.snapshot()['version'], 2)
         self.assertEqual([x['name'] for x in board.snapshot()['items']], ['小明', '阿花'])
         clock.now = 100
@@ -327,7 +327,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             async with TestClient(TestServer(create_app(hub, AudioStore(tmp, config['audio']), guidance=board))) as client:
                 body = await (await client.get('/api/guidance')).json()
                 self.assertEqual(body['version'], 2)
-                self.assertEqual(body['items'][0]['text'], '拿那张稀有牌')
+                self.assertEqual(body['items'][0]['text'], '先捡那个道具')
                 bad = await client.get('/api/guidance', headers={'Origin': 'https://evil.example'})
                 self.assertEqual(bad.status, 403)
                 self.assertEqual((await client.post('/api/guidance', json={})).status, 405)
@@ -552,7 +552,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         hub.status.update(bilibili='connected', avatar_ready=True)
         await hub.note_activity('speech', '今晚先稳一手', emotion='happy')
         board = Guidance(config['brain'])
-        self.assertTrue(board.add('小明', '先打左边那只'))
+        self.assertTrue(board.add('小明', '先走左边那条路'))
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / 'runtime') as tmp:
             store = AudioStore(tmp, config['audio'])
             with patch('host.web._obs_running', return_value=True):
