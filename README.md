@@ -109,7 +109,7 @@ start.bat --install-only
 <a id="environment"></a>
 ## 4. 环境、网络与端口
 
-![环境页：演示环境尚未配齐与五步引导](docs/images/01-environment.png)
+![环境页：四个分区、一键配置环境与五步向导](docs/images/01-environment.png)
 
 图示环境**尚未配齐**，用于说明引导和检查入口，不是依赖安装成功记录；请完成下面的配置并检查实际结果。
 
@@ -244,9 +244,9 @@ start.bat --install-only
 <a id="plugins"></a>
 ## 8. 17 个插件与私有市场
 
-![插件市场：类型筛选、安装状态与本地来源](docs/images/04-plugin-market.png)
+![插件市场：17 个内置插件、类型筛选与安装状态](docs/images/04-plugin-market.png)
 
-图示为隔离演示目录中的市场界面；列表中出现候选不代表已安装、启用或被主播加载，操作前先看卡片实际状态与来源。
+图示为仓库内置插件源的真实界面（17 个插件、0 个已安装）；列表中出现候选不代表已安装、启用或被主播加载，操作前先看卡片实际状态与来源。
 
 内置源码共 **17 包**，由 [`plugins/catalog.json`](plugins/catalog.json) 对应真实目录索引。下图汇总了重新生成的 17 个插件图标；图标随对应插件包发布，不依赖外部图片地址。
 
