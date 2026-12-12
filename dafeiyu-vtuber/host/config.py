@@ -71,14 +71,11 @@ def load_config(path=None):
 
 
 def load_secrets():
-    # Explicit file only: process environment cannot override or accidentally choose Key A.
+    # Explicit file only: process environment cannot override the configured key.
     return {k: (v or '').strip() for k, v in dotenv_values(ROOT / '.env', interpolate=False).items()}
 
 
 def validate_secrets(secrets, offline=False):
-    game = urlparse(secrets.get('STS2_AGENT_URL') or 'http://127.0.0.1:8080')
-    if game.scheme != 'http' or game.hostname not in ('127.0.0.1', 'localhost', '::1') or game.username:
-        raise ConfigError('STS2_AGENT_URL must be a local HTTP URL')
     if not offline:
         provider = (secrets.get('TTS_PROVIDER') or 'elevenlabs').strip().lower()
         if provider not in ('elevenlabs', 'edge'):

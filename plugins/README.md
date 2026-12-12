@@ -10,7 +10,7 @@ catalog 只是候选清单；条目存在不代表已安装、已启用或已被
 
 ## 当前分类
 
-- **5 个游戏**：`game-sts2`、`game-sdv`、`game-ets2`、`game-ats`、`game-minecraft`。
+- **3 个游戏**：`game-ets2`、`game-ats`、`game-minecraft`。
 - **3 个直播互动包**：`stream-welcome`、`chat-milestones`、`break-reminder`。
 - **4 个主题包**：`theme-default`、`theme-dark`、`theme-forest`、`theme-high-contrast`。
 - **3 个启动预设**：`startup-preview`、`startup-live-preview`、`startup-radio`。
@@ -133,9 +133,8 @@ def on_speech(text, ctx): ...
 
 - ETS2/ATS 使用外部 Funbit/ets2-telemetry-server，外部项目为 **GNU GPL v3**；本插件不复制或打包该服务。
 - Minecraft 当前使用标准库实现 SLP/basic Query；参考的 mcstatus 为 Apache-2.0，不是本插件的隐式依赖。
-- SDV 读取 NagiBridge-Remix；上游为 **PolyForm Noncommercial 1.0.0**，不可默认商业使用。
 - 各插件自身许可证以其 manifest/README/LICENSE 为准。适配器安装不改变外部游戏、服务端、Mod 或上游项目的许可。
 
 ## 验证边界
 
-市场 `build_catalog.py --check` 和各测试只做清单、路径、fixture、隔离读写及离线行为验证；不会自动启动主播、游戏、OBS 或外部服务。没有真实服务端、外部 telemetry、NagiBridge、Minecraft Query、OBS 或直播间的测试，必须明确标记为未执行。
+市场 `build_catalog.py --check` 和各测试只做清单、路径、fixture、隔离读写及离线行为验证；不会自动启动主播、游戏、OBS 或外部服务。没有真实服务端、外部 telemetry、Minecraft Query、OBS 或直播间的测试，必须明确标记为未执行。

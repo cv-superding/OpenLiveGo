@@ -42,10 +42,10 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
             await asyncio.sleep(0.5)
             continue
         if not scheduler.queue and time.monotonic() - last_activity > scheduler.c['idle_seconds']:
-            scheduler.offer(social.idle() if social else '直播间暂时安静，轻松聊一句爬塔的心情或邀请大家聊游戏。不编造刚发生的战况。',
+            scheduler.offer(social.idle() if social else '直播间暂时安静，轻松聊一句现在的心情或邀请大家聊游戏。不编造刚发生的战况。',
                             'idle', 90, 'idle', ttl=15)
         if filler and hub.status['game_online'] and scheduler.game_due(scheduler.c.get('game_lines_min_per_minute', 0)):
-            text = filler()  # 每分钟至少说几句牌局：没有新事件也找个角度聊
+            text = filler()  # 每分钟至少说几句游戏：没有新事件也找个角度聊
             if text:
                 scheduler.offer(text, 'game', 40, f'fill:{time.monotonic():.0f}', ttl=10, screen=hub.status['game'].get('screen'))
         topic = scheduler.pop_ready()
@@ -54,7 +54,7 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
             continue
         last_activity = picked = time.monotonic()
         speech, spoken = None, None
-        # 牌局台词绑定产生时的画面：打完仗还在讲战斗就不对了。先说后打的那句游戏在等，画面不会变；通关/阵亡不受影响。
+        # 游戏解说台词绑定产生时的画面：画面已经变了就不该再念。先说后打的那句游戏在等，画面不会变。
         moved = lambda: (topic.kind == 'game' and not topic.gate and topic.priority > 0 and topic.screen
                          and hub.status['game'].get('screen') not in (None, topic.screen))
         try:
@@ -115,13 +115,11 @@ async def worker(hub, scheduler, batcher, brain, tts, max_speeches=0, social=Non
 
 async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True, runtime=None):
     await hub.player_ready.wait()
-    is_sts2 = getattr(adapter, 'kind', '') == 'sts2'
-    examples = [('海盐汽水', '大肥鱼，为什么这次先叠格挡呀？' if is_sts2 else '大肥鱼，今天一起轻松聊游戏吧'),
-                ('深海潜水员', '这张牌看起来好厉害！' if is_sts2 else '这个演示看起来很有意思'),
+    examples = [('海盐汽水', '大肥鱼，今天一起轻松聊游戏吧'),
+                ('深海潜水员', '这个演示看起来很有意思'),
                 ('鲸落', '加油，慢慢来就好'), ('珍珠泡泡', '送出 小花花 × 1')]
     cycle = 0
     while True:
-        demo_ready = False
         if not live_game and adapter is not None:
             try:
                 demo_data = adapter.demo_state(cycle, chat=chat)
@@ -135,7 +133,6 @@ async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True, run
                     if runtime is not None:
                         runtime.mark_demo()
                         await runtime.publish()
-                    demo_ready = True
             except Exception as exc:
                 log.warning('Game plugin demo failed (%s)', type(exc).__name__)
         for index, (name, text) in enumerate(examples if chat else []):
@@ -143,10 +140,8 @@ async def demo(queue, topics, hub, adapter=None, live_game=False, chat=True, run
                              'name': name, 'text': text, 'medal': {'name': '深海', 'level': 6}, 'time': time.time()})
             await asyncio.sleep(6)
         if not chat:
-            await asyncio.sleep(3600)  # 手动弹幕测试：局面固定，不刷出牌事件，免得盖过弹幕
+            await asyncio.sleep(3600)  # 手动弹幕测试：局面固定，只等手动投递的弹幕
             continue
-        if not live_game and is_sts2 and demo_ready:
-            topics.event('decision_made', {'data': {'id': cycle + 1, 'action': 'play_card', 'reason': '先用防御挡住这回合的伤害，再等下一轮找关键攻击牌。'}})
         await asyncio.sleep(30)
         cycle += 1
 
@@ -337,7 +332,7 @@ def main():
     parser.add_argument('--port', type=int)
     parser.add_argument('--dry-run', action='store_true', help='synthetic chat/game, real paid DeepSeek + ElevenLabs')
     parser.add_argument('--offline', action='store_true', help='implies dry-run; fixed text + test tone, zero paid APIs')
-    parser.add_argument('--live-game', action='store_true', help='in dry-run read real STS2 instead of fake game')
+    parser.add_argument('--live-game', action='store_true', help='in dry-run read the real game instead of fake game')
     parser.add_argument('--manual-chat', action='store_true',
                         help='implies dry-run; no fake danmaku, send your own from the desktop launcher')
     parser.add_argument('--max-speeches', type=int, default=0, help='stop generating after N speeches, 0 = unlimited')

@@ -135,25 +135,6 @@ class LauncherPluginTests(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.market.refresh_local.assert_called_once_with(str(self.root))
 
-    def test_mod_config_tool_loads_from_actual_plugin_root_and_receives_paths(self):
-        self.market.INSTALLED = self.root / 'plugin-root' / 'installed'
-        self.market.BUILTIN = self.root / 'plugin-root' / 'builtin'
-        folder = self.market.INSTALLED / 'game-sts2'
-        folder.mkdir(parents=True)
-        (folder / 'modconfig.py').write_text(
-            'received = None\n'
-            'def configure(*, host_root, settings_path):\n'
-            '    global received\n'
-            '    received = (host_root, settings_path)\n', encoding='utf-8')
-        self.market.read_manifest = Mock(return_value={'id': 'game-sts2', 'type': 'game',
-                                                       'game': {'kind': 'sts2'}})
-        self.market.installed_plugins.return_value = [{'id': 'game-sts2', 'enabled': True}]
-        config = self.root / 'settings.json'
-        with patch.object(launcher.launcher_paths, 'CONFIG_PATH', config):
-            module = self.api._modconfig_module()
-        self.assertIsNotNone(module)
-        self.assertEqual(module.received, (self.root, config))
-
     def test_open_plugin_directory_uses_market_root(self):
         expected = self.root / 'actual-plugins'
         self.market.PLUGINS = expected

@@ -844,7 +844,7 @@ class ObsLayoutBoundsTests(unittest.TestCase):
 
 
 class WorkerScreenTests(unittest.IsolatedAsyncioTestCase):
-    """牌局台词绑定产生时的画面：想台词期间画面变了就不念（不花 TTS），先说后打那句照念。"""
+    """游戏解说台词绑定产生时的画面：想台词期间画面变了就不念（不花 TTS），先说后打那句照念。"""
 
     async def run_worker(self, topic_args):
         from types import SimpleNamespace
@@ -866,7 +866,7 @@ class WorkerScreenTests(unittest.IsolatedAsyncioTestCase):
             return {'id': 'x', 'duration_s': 1.0}
         tts.synthesize = synthesize
         gate = Gate() if topic_args.pop('gate', False) else None
-        scheduler.offer('牌局', 'game', ttl=100, gate=gate, screen='COMBAT', **topic_args)
+        scheduler.offer('游戏解说', 'game', ttl=100, gate=gate, screen='COMBAT', **topic_args)
         batcher = SimpleNamespace(flush=lambda: None)
         task = asyncio.create_task(worker(hub, scheduler, batcher, Brain(), tts))
         await asyncio.sleep(0.3)

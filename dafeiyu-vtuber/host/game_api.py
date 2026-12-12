@@ -1,8 +1,8 @@
 """游戏插件接口：核心只认适配器，不认具体游戏。
 
 游戏插件清单（plugin.json）的 `game` 段示例：
-    {"kind": "sts2", "name": "杀戮尖塔 2", "defaultBaseUrl": "http://127.0.0.1:8080",
-     "capabilities": ["mod"]}
+    {"kind": "ets2", "name": "欧洲卡车模拟 2", "defaultBaseUrl": "http://127.0.0.1:25555",
+     "capabilities": []}
 插件入口暴露 `create_game(ctx)`，返回 GameAdapter 子类；核心负责：
   - 读取 games.json 里选中的 kind
   - 用适配器创建 topics（供 worker 拿 brief/filler）

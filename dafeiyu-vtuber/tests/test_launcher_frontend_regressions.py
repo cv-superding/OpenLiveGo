@@ -128,7 +128,7 @@ function fixture() {
   const run = s => vm.runInContext(s, ctx);
   ctx.logs = logs; run('appendLog = (text, tone) => logs.push({text, tone});');
   const $ = id => doc.getElementById(id);
-  const api = { get_persona: async () => ({ ok: true, text: '', exists: true }), get_mod_config: async () => ({ ok: false }), save_env_config: async () => ({ ok: false, message: 'test keeps form visible' }), list_plugins: async () => ({ok: true, items: []}), get_games: async () => ({ok: true, games: [], kinds: {}}), get_game_environment: async () => ({ok: true, games: []}) };
+  const api = { get_persona: async () => ({ ok: true, text: '', exists: true }), save_env_config: async () => ({ ok: false, message: 'test keeps form visible' }), list_plugins: async () => ({ok: true, items: []}), get_games: async () => ({ok: true, games: [], kinds: {}}), get_game_environment: async () => ({ok: true, games: []}) };
   ctx.bridge = api; run('api = bridge;');
   const settings = (eps = [], value = 'saved') => ({ ok: true, endpoints: eps, groups: [{ id: 'ai', label: '主播 AI' }, { id: 'room', label: '直播间', fields: [{ key: 'ROOM', name: '直播间', value }] }] });
   function render(env = settings()) { ctx.env = env; run('settingsCache = {env, mod: null}; renderSettingsBody(env, null);'); }
@@ -579,7 +579,7 @@ tests.obs_guide_remains_pending_with_local_draft = async h => {
   obsFlow(h); h.run('markObsCustom(); renderGuide({items:{obs:{ok:true},obsScene:{ok:true}}});');
   assert.equal(h.run('state.obsSceneOk'), false);
 };
-const samplePlugin = {id:'game-test', name:'Test adapter', type:'game', game:{kind:'sdv'}, installed:true, enabled:false, version:'2', installedVersion:'1', updateAvailable:true, builtin:true};
+const samplePlugin = {id:'game-test', name:'Test adapter', type:'game', game:{kind:'ets2'}, installed:true, enabled:false, version:'2', installedVersion:'1', updateAvailable:true, builtin:true};
 // Real PNG fixtures, including valid images exactly at the API's byte/dimension limits.
 function pngChunk(type, data) {
   const chunk = Buffer.alloc(data.length + 12);
@@ -711,7 +711,7 @@ tests.plugins_initial_failure_is_not_empty_catalog = async h => {
 };
 tests.plugins_search_id_kind_updates_and_reset = async h => {
   h.bind(); h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
-  for (const query of ['game-test', 'sdv']) { h.$('pluginSearch').value = query; h.run('renderPlugins()'); assert.match(h.$('pluginGrid').textContent, /Test adapter/); }
+  for (const query of ['game-test', 'ets2']) { h.$('pluginSearch').value = query; h.run('renderPlugins()'); assert.match(h.$('pluginGrid').textContent, /Test adapter/); }
   assert.match(h.$('pluginGrid').textContent, /可更新/); assert.match(h.$('pluginGrid').textContent, /已停用/);
   h.$('pluginUpdatesOnly').checked = true; h.$('pluginSearch').value = 'missing'; h.run('renderPlugins()');
   await h.$('pluginGrid').querySelector('[data-plugin-reset]').emit('click');
@@ -868,18 +868,18 @@ tests.obs_operations_wait_for_stale_read_then_refresh = async h => {
     }
   }
 };
-function renderSettingsSections(h, withMod = false) {
+function renderSettingsSections(h) {
   h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[
     {id:'ai',label:'主播 AI'}, {id:'tts',label:'语音'},
     {id:'live',label:'直播间'}, {id:'media',label:'生成模型'}]};
   h.run('setSettingsEditorVisible(true);');
-  h.run(`renderSettingsBody(sectionEnv, ${withMod ? '{ok:true}' : 'null'});`);
+  h.run('renderSettingsBody(sectionEnv);');
 }
 tests.settings_navigation_targets_sections_without_reloading_drafts = async h => {
-  renderSettingsSections(h, true);
+  renderSettingsSections(h);
   const buttons = h.$('settingsNav').querySelectorAll('button');
-  // 4 个 env 组 + 游戏 Mod + 执行层 + 人格
-  assert.equal(buttons.length, 7); assert.equal(h.$('settingsNav').hidden, false);
+  // 4 个 env 组 + 人格
+  assert.equal(buttons.length, 5); assert.equal(h.$('settingsNav').hidden, false);
   h.$('personaText').value = 'unsaved persona'; let reads = 0;
   h.api.get_env_config = async () => { reads++; return {ok:false}; };
   for (const button of buttons) {
@@ -895,65 +895,11 @@ tests.settings_navigation_targets_sections_without_reloading_drafts = async h =>
 tests.settings_navigation_only_lists_available_groups = async h => {
   renderSettingsSections(h);
   assert.equal(h.$('settingsNav').querySelectorAll('button').length, 5);
-  assert.equal(h.$('settingsNav').querySelector('[aria-controls="settingsGroup-mod"]'), null);
   h.run('settingsCache = null; settingsOriginalSignature = null; personaOriginal = document.getElementById("personaText").value;');
   h.api.get_env_config = async () => ({ok:false}); await h.run('loadSettings(true)');
   assert.equal(h.$('settingsNav').hidden, true);
   assert.equal(h.$('settingsNav').querySelectorAll('button').length, 0);
 };
-tests.jev_preset_fills_local_laya_and_clears_the_key = async h => {
-  // 执行层是独立一组：点「使用本地 Laya」只填 jev*，规划模型那一组必须原样不动。
-  h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[{id:'ai',label:'主播 AI'}]};
-  h.ctx.modFixture = {
-    ok: true,
-    endpoint: {baseUrl: 'https://api.deepseek.com/v1', apiKeySet: true, apiKeyTail: '…ning'},
-    model: {model: 'deepseek-chat'},
-    jev: {baseUrl: 'https://api.typesafe.ai', model: 'jev-latest', protocol: 'systemone',
-          apiKeySet: true, apiKeyTail: '…evk', dualLayerMode: 'off', confidenceThreshold: 0.35},
-    jevDefaults: {hostedBaseUrl: 'https://api.typesafe.ai', hostedModel: 'jev-latest',
-                  localBaseUrl: 'http://127.0.0.1:9931', localModel: 'local'},
-  };
-  h.run('settingsCache = {env: null, mod: modFixture}; renderSettingsBody(sectionEnv, modFixture);');
-  assert.ok(h.$('settingsGroup-jev'), '执行层分组必须渲染出来');
-  assert.equal(h.$('set-mod-jevBaseUrl').value, 'https://api.typesafe.ai');
-
-  await h.doc.querySelector('[data-jev-preset="local"]').emit('click');
-  assert.equal(h.$('set-mod-jevBaseUrl').value, 'http://127.0.0.1:9931');
-  assert.equal(h.$('set-mod-jevModel').value, 'local');
-  assert.equal(h.$('set-mod-jevProtocol').value, 'systemone');
-
-  let sent; h.api.save_mod_config = async data => { sent = data; return {ok: false}; };
-  h.api.save_env_config = async () => ({ok: true});
-  await h.run('saveSettings()');
-  assert.ok(sent, '预设必须能提交');
-  assert.equal(sent.jevBaseUrl, 'http://127.0.0.1:9931');
-  assert.equal(sent.jevModel, 'local');
-  assert.equal(sent.clearJevApiKey, true, '本地服务没有鉴权，旧 key 必须显式清掉');
-  // 规划模型的字段一个都不该出现在这份 payload 里。
-  for (const key of ['baseUrl', 'apiKey', 'model']) {
-    assert.equal(Object.prototype.hasOwnProperty.call(sent, key), false, `${key} 不属于执行层`);
-  }
-};
-tests.jev_preset_keeps_the_planning_fields_when_untouched = async h => {
-  h.ctx.sectionEnv = {ok:true, endpoints:[], groups:[{id:'ai',label:'主播 AI'}]};
-  h.ctx.modFixture = {
-    ok: true,
-    endpoint: {baseUrl: 'https://api.deepseek.com/v1', apiKeySet: true, apiKeyTail: '…ning'},
-    model: {model: 'deepseek-chat'},
-    jev: {baseUrl: 'http://127.0.0.1:9931', model: 'local', protocol: 'systemone',
-          apiKeySet: false, apiKeyTail: '', dualLayerMode: 'solo', confidenceThreshold: 0.35},
-    jevDefaults: {},
-  };
-  h.run('settingsCache = {env: null, mod: modFixture}; renderSettingsBody(sectionEnv, modFixture);');
-  let sent; h.api.save_mod_config = async data => { sent = data; return {ok: true}; };
-  h.api.save_env_config = async () => ({ok: true});
-  // 保存成功后界面会重读；测试里给个固定的失败回包，避免多打一次真实读取。
-  h.api.get_env_config = async () => ({ok: false});
-  // 什么都没改就保存：不该产生任何 Mod 写入。
-  await h.run('saveSettings()');
-  assert.equal(sent, undefined, '未修改时不应写 Mod 配置');
-};
-
 tests.tts_preview_uses_rounded_control_style = async h => {
   renderSettingsSections(h);
   assert.ok(h.$('ttsText').closest('.tts-preview-row'));
@@ -1154,11 +1100,11 @@ tests.startup_transport_failures_and_refresh_failure_unlock_without_retry = asyn
 // Behavior tests use the agreed workspace hooks from the real index.html;
 // the lightweight DOM deliberately makes no browser/layout assertions.
 const gameData = () => ({ok:true, active:'one', games:[
-  {id:'one',name:'First',kind:'sdv',baseUrl:'http://old-default',note:'one note',enabled:true},
-  {id:'two',name:'Second',kind:'sdv',baseUrl:'http://custom',note:'two note',enabled:false},
+  {id:'one',name:'First',kind:'ets2',baseUrl:'http://old-default',note:'one note',enabled:true},
+  {id:'two',name:'Second',kind:'ets2',baseUrl:'http://custom',note:'two note',enabled:false},
   {id:'three',name:'Third',kind:'minecraft',baseUrl:'',note:'',enabled:true}],
-  kinds:{sdv:'Stardew',minecraft:'Minecraft'}, gameKinds:{
-    sdv:{name:'Stardew',pluginId:'p-sdv',enabled:true,defaultBaseUrl:'http://old-default'},
+  kinds:{ets2:'ETS2',minecraft:'Minecraft'}, gameKinds:{
+    ets2:{name:'ETS2',pluginId:'p-ets2',enabled:true,defaultBaseUrl:'http://old-default'},
     minecraft:{name:'Minecraft',pluginId:'p-mc',enabled:true,defaultBaseUrl:'minecraft://localhost:25565'}}});
 async function gameFlow(h, data = gameData()) {
   assert.equal(h.$('gameTabs')?.getAttribute('role'),'tablist','real index must expose gameTabs');
@@ -1167,7 +1113,7 @@ async function gameFlow(h, data = gameData()) {
   h.api.get_games=async()=>JSON.parse(JSON.stringify(data));
   h.api.get_game_environment=async()=>({ok:true, game:data.games.find(g=>g.id===data.active),games:data.games,
     plugin:data.gameKinds[data.games.find(g=>g.id===data.active)?.kind] || {},gameKinds:data.gameKinds,hostRunning:true,
-    diagnostics:{kind:'sdv',online:true}});
+    diagnostics:{kind:'ets2',online:true}});
   await h.run('loadGamePage()');
 }
 const gameField=(h,key)=>h.$('gamesBody').querySelector(`[data-g="${key}"]`);
@@ -1293,7 +1239,7 @@ tests.game_dirty_host_action_requires_explicit_save_and_never_implicitly_starts 
 };
 tests.game_selected_plugin_setup_detail_and_return_target_are_not_active = async h => {
   await gameFlow(h); await gameTab(h,'three').emit('click');
-  h.ctx.items=[{id:'p-sdv',name:'SDV',type:'game',game:{kind:'sdv'},installed:true},
+  h.ctx.items=[{id:'p-ets2',name:'ETS2',type:'game',game:{kind:'ets2'},installed:true},
     {id:'p-mc',name:'MC',type:'game',game:{kind:'minecraft'},installed:true}];
   h.run('pluginItems=items; pluginListLoaded=true;'); let setup;
   h.api.setup_plugin_environment=async id=>{setup=id; return {ok:true};};
@@ -1342,7 +1288,7 @@ tests.game_save_preserves_deletion_and_active_change_after_sent_revision = async
 tests.game_late_environment_response_stays_on_selected_page = async h => {
   await gameFlow(h); const d=deferred(); h.api.get_game_environment=()=>d.promise;
   const loading=h.run('loadGameEnvironment()'); await gameTab(h,'three').emit('click');
-  d.resolve({ok:true,game:gameData().games[0],plugin:gameData().gameKinds.sdv,hostRunning:true,diagnostics:{kind:'sdv',online:true}});
+  d.resolve({ok:true,game:gameData().games[0],plugin:gameData().gameKinds.ets2,hostRunning:true,diagnostics:{kind:'ets2',online:true}});
   await loading; assert.equal(h.$('gameHeroTitle').textContent,'Third');
   assert.match(h.$('gameRuntimeCard').textContent,/未作为当前配置/); assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
 };
@@ -1369,8 +1315,8 @@ tests.game_saved_same_kind_active_change_requires_successful_restart = async h =
   await gameFlow(h,data); let disk=JSON.parse(JSON.stringify(data));
   h.api.save_games=async value=>{disk=JSON.parse(JSON.stringify(value)); return {...disk,ok:true};};
   h.api.get_game_environment=async()=>({ok:true,active:disk.active,games:disk.games,
-    game:disk.games.find(g=>g.id===disk.active),plugin:disk.gameKinds.sdv,gameKinds:disk.gameKinds,
-    hostRunning:true,diagnostics:{kind:'sdv',online:true}});
+    game:disk.games.find(g=>g.id===disk.active),plugin:disk.gameKinds.ets2,gameKinds:disk.gameKinds,
+    hostRunning:true,diagnostics:{kind:'ets2',online:true}});
   await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
   await h.run('saveGames()'); assert.match(h.$('gameRuntimeCard').textContent,/待重启|重启.*生效/);
   assert.doesNotMatch(h.$('gameRuntimeCard').textContent,/已连接/);
@@ -1398,7 +1344,7 @@ tests.game_successful_start_clears_pending_saved_configuration = async h => {
   let disk=JSON.parse(JSON.stringify(data)), running=true;
   h.api.save_games=async value=>{disk=JSON.parse(JSON.stringify(value)); return {...disk,ok:true};};
   h.api.get_game_environment=async()=>({ok:true,game:disk.games.find(g=>g.id===disk.active),gameKinds:disk.gameKinds,
-    hostRunning:running,diagnostics:{kind:'sdv',online:true}});
+    hostRunning:running,diagnostics:{kind:'ets2',online:true}});
   await gameTab(h,'two').emit('click'); await h.$('gamesBody').querySelector('[data-g-active]').emit('click');
   await h.run('saveGames()'); running=false; await h.run('loadGameEnvironment()');
   h.api.start_host=async()=>{running=true; return {ok:true};};
@@ -1910,8 +1856,6 @@ for _name in (
     'obs_header_read_completion_keeps_action_lock', 'obs_operations_wait_for_stale_read_then_refresh',
     'settings_navigation_targets_sections_without_reloading_drafts',
     'settings_navigation_only_lists_available_groups', 'tts_preview_uses_rounded_control_style',
-    'jev_preset_fills_local_laya_and_clears_the_key',
-    'jev_preset_keeps_the_planning_fields_when_untouched',
     'broken_plugin_keeps_recovery_actions_but_blocks_execution',
     'theme_uses_readable_button_foreground_for_light_and_dark_accents',
     'game_form_preserves_disabled_state_and_uses_adapter_address',

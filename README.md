@@ -4,7 +4,7 @@
 
 <img src="assets/chibi/chibi_base.png" width="180" align="right" alt="大肥鱼静态形象">
 
-**先跑本地预览，再接模型和语音，最后接直播平台与游戏。** 只聊天不要求安装游戏；读取游戏状态也不等于自动游玩。《杀戮尖塔 2》的自动打牌由游戏内 Mod 执行，主播通过本机接口配合解说，双方模型配置与费用独立。
+**先跑本地预览，再接模型和语音，最后接直播平台与游戏。** 只聊天不要求安装游戏；读取游戏状态也不等于自动游玩。
 
 > 图示口径：第 4、5、6、8、9、10 节的截图是在隔离、无密钥演示目录中对真实桌面启动器的实际操作；第 7 节的「界面预览」图是同一套 HTML/CSS/JS 在隔离 fixture 数据下的浏览器渲染，**不是真实窗口，也不是直播或推流验证**。示例字段、候选插件与界面状态不代表接口、直播间或游戏连接成功；游戏、OBS 与主播端到端链路未实测。市场实操图拍摄于本次图标更新之前，新图标见第 8 节总览；操作步骤见下文。请以自己机器的实际返回和画面为准。
 
@@ -19,9 +19,9 @@
 - [5. 模型、语音、直播间与人格](#settings)
 - [6. OBS：先保存生成，再打开](#obs)
 - [7. 运行模式与控制台](#runtime)
-- [8. 19 个插件与私有市场](#plugins)
+- [8. 17 个插件与私有市场](#plugins)
 - [9. 4 个主题、3 个启动预设](#launcher-data)
-- [10. 五款游戏的接入与排错](#games)
+- [10. 三款游戏的接入与排错](#games)
 - [11. 更新与备份](#updates)
 - [12. 常见问题速查](#troubleshooting)
 - [13. 测试与打包](#development)
@@ -35,7 +35,6 @@
 | [`launcher.py`](launcher.py)、[`launcher_ui/`](launcher_ui/) | 桌面启动器，Python / pywebview + 本地 HTML | 环境、设置、OBS、插件和控制台 |
 | [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | Python 主播后端、叠层、平台连接与语音 | 启动主播或本地预览 |
 | [`plugins/`](plugins/) | `builtin/` 源码与 `catalog.json` | 安装、更新与开发插件 |
-| [`STS2-Agent-dafeiyu/`](STS2-Agent-dafeiyu/) | C# / .NET 游戏内 Mod 分支 | STS2 自动打牌、先说后打 |
 | [`pet.py`](pet.py)、[`pet.bat`](pet.bat) | 独立桌面宠物 | 不启动主播也可使用 |
 | [`assets/`](assets/)、[`tools/`](tools/) | 形象素材与处理工具 | 自备动作视频、整理素材 |
 
@@ -243,19 +242,19 @@ start.bat --install-only
 本次已在真实 pywebview / WebView2 窗口里检查环境页的常规与最大化布局，并验证最大化后 JS 仍可响应；但没有构建新 EXE，也没有在直播平台、OBS、模型、语音或媒体服务上验收。实际界面以你从对应分支源码启动的窗口为准。
 
 <a id="plugins"></a>
-## 8. 19 个插件与私有市场
+## 8. 17 个插件与私有市场
 
 ![插件市场：类型筛选、安装状态与本地来源](docs/images/04-plugin-market.png)
 
 图示为隔离演示目录中的市场界面；列表中出现候选不代表已安装、启用或被主播加载，操作前先看卡片实际状态与来源。
 
-内置源码共 **19 包**，由 [`plugins/catalog.json`](plugins/catalog.json) 对应真实目录索引。下图汇总了重新生成的 19 个插件图标；图标随对应插件包发布，不依赖外部图片地址。
+内置源码共 **17 包**，由 [`plugins/catalog.json`](plugins/catalog.json) 对应真实目录索引。下图汇总了重新生成的 17 个插件图标；图标随对应插件包发布，不依赖外部图片地址。
 
-![19 个插件的全新图标总览](docs/images/plugin-icons.jpg)
+![17 个插件的图标总览](docs/images/plugin-icons.jpg)
 
 | 分类 | 数量 | ID |
 |---|---:|---|
-| 游戏 | 5 | `game-sts2`、`game-sdv`、`game-ets2`、`game-ats`、`game-minecraft` |
+| 游戏 | 3 | `game-ets2`、`game-ats`、`game-minecraft` |
 | 直播互动 | 3 | `stream-welcome`、`chat-milestones`、`break-reminder` |
 | 原有通用 | 2 | `hourly-chime`、`keyword-checkin` |
 | 人设扩展 | 2 | `persona-deepsea`、`persona-tsundere` |
@@ -317,7 +316,7 @@ start.bat --install-only
 这 7 个包是受限 JSON：manifest 的 `file` 指向 `schema: 1` 数据，不进入主播 PluginManager、不 import Python、不触发 pip。JSON 不能指定命令、参数、shell、脚本或任意 URL；安装预设绝不等于执行预设。
 
 <a id="games"></a>
-## 10. 五款游戏的接入与排错
+## 10. 三款游戏的接入与排错
 
 ![Minecraft 游戏插件详情：未安装，查看能力、依赖与来源](docs/images/07-game-plugin.png)
 
@@ -335,31 +334,11 @@ start.bat --install-only
 
 | 插件 / kind | 数据地址默认值 | 实际外部依赖与能力 |
 |---|---|---|
-| `game-sts2` / `sts2` | `http://127.0.0.1:8080` | STS2-Agent Mod，本机 HTTP + SSE；只读解说，另有 Mod 工具 |
-| `game-sdv` / `sdv` | `http://localhost:7842` | SMAPI + 兼容 NagiBridge-Remix；本机 HTTP 轮询 |
 | `game-ets2` / `ets2` | `http://127.0.0.1:25555` | 独立 Funbit 遥测服务及对应游戏遥测组件；ETS2 状态 |
 | `game-ats` / `ats` | `http://127.0.0.1:25555` | 同一 Funbit 服务；单独校验 ATS 身份，不是 ETS2 插件代替 |
 | `game-minecraft` / `minecraft` | `http://127.0.0.1:25565` | 可访问的 Java 1.7+ 服务端；实际用 TCP SLP，非 HTTP |
 
-### 10.2 杀戮尖塔 2：Mod 与主播分别配置
-
-准备对应 STS2-Agent Mod，并以游戏的带 Mod 入口启动，先确认 Mod 自己能工作。主播插件读 `/health`、`/state`、`/decisions`、`/events/stream` 等白名单，`/health` 必须是正确服务；真正自动打牌由 Mod 执行，不由主播发控制指令。
-
-「游戏」中的「选择目录」「安装 / 更新」只属于 STS2 工具。更新 DLL 前退出游戏：需要现有 PCK、`mod_manifest.json`（兼容旧名 `mod_id.json`），以及项目内对应编译 DLL；只拿到插件 ZIP 不会凭空得到全部 Mod 资源。
-
-Mod 模型配置与主播模型分开。需要“先说后打/观众引导”时，按 [STS2 说明](plugins/builtin/game-sts2/README.md) 和项目 Mod 说明配置 narrator 地址；默认主播回调为 `http://127.0.0.1:8765/api/narrate`，服务端口变更时同步修改。
-
-排错：核对 Mod 实际监听端口，不要把主播 8765 填进游戏地址；缺静态文件先补齐对应 Mod 资源。SSE 连着但状态失败仍不是在线，旧快照会失效，不能用挂着的事件连接代替有效局面。
-
-### 10.3 星露谷物语：保留 localhost
-
-自行准备 SMAPI 和兼容的 NagiBridge-Remix，启动游戏并进入存档，再填默认 `http://localhost:7842`。部分桥接只注册 `localhost`，改成 `127.0.0.1` 反而可能被拒绝；这里只接受本机 HTTP origin，不拼路径、查询串或账号密码。
-
-适配器轮询 `/state`，`/status` 用于单独诊断，不使用 SSE，也不操作角色。时间按游戏 HHMM：`650` 为 6:50，`2600` 为 26:00；天气只认明确布尔标志，字段缺失或只有数字枚举时留空，不猜晴雨。
-
-排错：先查 SMAPI 是否加载正确桥接、是否进入存档、端口和主机名是否匹配。默认 30 秒未收新快照会过期，连接失败清空实时字段；空字段不等于角色/存档损坏。参见 [SDV 说明](plugins/builtin/game-sdv/README.md) 及下方非商业许可边界。
-
-### 10.4 欧洲卡车模拟 2：外置遥测
+### 10.2 欧洲卡车模拟 2：外置遥测
 
 自行安装、配置并运行 [Funbit/ets2-telemetry-server](https://github.com/Funbit/ets2-telemetry-server) 及适合游戏版本的遥测组件，再启动 ETS2 进入驾驶。插件不捆绑、不下载、不安装或启动该外部服务/DLL。
 
@@ -367,13 +346,13 @@ Mod 模型配置与主播模型分开。需要“先说后打/观众引导”时
 
 排错：查外部服务是否启动、游戏 connected/paused 和身份是否正确；默认归一化状态连续 30 秒无变化会标过期，这是本地冻结启发式，长时间静止也可能触发，不是游戏崩溃证据。详见 [ETS2 说明](plugins/builtin/game-ets2/README.md)。
 
-### 10.5 美国卡车模拟：同端点，独立身份
+### 10.3 美国卡车模拟：同端点，独立身份
 
 外部依赖与 ETS2 相同，但选择 `game-ats` / `ats`，服务必须报告 `gameName=ATS`。**仍请求 `/api/ets2/telemetry`，不存在本插件猜造的 `/api/ats/telemetry`**；地址栏同样只填本机 origin。
 
 可只安装 ATS 插件，无需 ETS2 插件；暂停、断开、过期时停止旧状态解说。报未连接时核对启动的是 ATS、外部组件是否匹配、服务是否还在提供另一款游戏数据，再检查端口，详见 [ATS 说明](plugins/builtin/game-ats/README.md)。
 
-### 10.6 Minecraft：读服务器，不读玩家客户端
+### 10.4 Minecraft：读服务器，不读玩家客户端
 
 准备可访问的 **Minecraft Java 1.7+ 服务端**，默认填 `http://127.0.0.1:25565`。这里 `http://` 只是现有配置契约中的主机/端口标签，实际发送 TCP Server List Ping，不是让 Minecraft 开 HTTP；外部服务器按真实主机和端口填写。
 
@@ -432,7 +411,7 @@ cd dafeiyu-vtuber
 
 市场配对可用 `DAFEIYU_MARKET_ROOT` 指向自己的市场 checkout；完整性测试使用临时安装目录，区分可发现/已安装/已启用，并验证数据包不进入主播 import/pip。市场的 `tools/build_catalog.py --check` 为只读校验，构建器与测试的依赖范围不同。前端行为测试用 Node 执行**未修改的** `app.js` 与真实 `index.html`，覆盖环境页检查横幅、控制台四页签、侧栏程序状态的未知/停止区分与输入保留等回归；它不替代真实窗口验收。
 
-fixture、mock HTTP、回环 TCP/UDP、离线 DOM 和真实桌面截图均不能代替真实游戏/直播验收。本文不宣称已完成 Funbit、NagiBridge、外部 Minecraft/Query、真实平台、OBS 推流或实际语音播放的端到端联调；请逐项自行记录真实结果。
+fixture、mock HTTP、回环 TCP/UDP、离线 DOM 和真实桌面截图均不能代替真实游戏/直播验收。本文不宣称已完成 Funbit、外部 Minecraft/Query、真实平台、OBS 推流或实际语音播放的端到端联调；请逐项自行记录真实结果。
 
 ### 13.2 重建启动器
 
@@ -453,13 +432,11 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 | 部分 | 许可证/来源 | 使用边界 |
 |---|---|---|
 | 主播后端 | [MIT 原文](dafeiyu-vtuber/LICENSE) | 第三方组件另按各自许可证 |
-| STS2 游戏内 Mod | [AGPL-3.0 原文](STS2-Agent-dafeiyu/LICENSE) | 沿用该分支许可，不由主播 MIT 替代 |
 | Funbit 外部服务 | [GNU GPL v3](https://github.com/Funbit/ets2-telemetry-server/blob/master/LICENSE) | 插件是客户端，不捆绑/安装其服务端或遥测 DLL |
-| NagiBridge-Remix | [PolyForm Noncommercial 1.0.0](https://github.com/pendel001/NagiBridge-Remix/blob/master/LICENSE) | **不可默认商业使用**；商业直播、收费或再分发 Mod 需取得相符上游许可 |
 | Minecraft 参考库 mcstatus | [Apache-2.0](https://github.com/py-mine/mcstatus/blob/main/LICENSE) | 当前适配器为标准库独立实现，不隐式安装/分发该库 |
 | 新直播/主题/启动包 | 各包内 `LICENSE`，例如 [主题包 MIT](plugins/builtin/theme-default/LICENSE) | 不能据此推导其他旧包或外部服务许可 |
 | 形象、桌宠、视频、音乐 | 见对应资源包与 [桌宠说明](PET-README.md) | 素材单独核对，界面标注仅限非商用的不能当作商用授权 |
 
 许可证、依赖与可用性是不同维度：目录存在、插件可安装、诊断正常都不代表取得第三方许可，也不代表包已发布。启动器与桌面宠物沿用项目既有许可说明，不把整个组合项目重新宣称为同一个许可证。
 
-进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [Mod 说明](STS2-Agent-dafeiyu/README.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
+进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。

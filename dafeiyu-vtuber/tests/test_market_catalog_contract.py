@@ -68,7 +68,7 @@ class MarketCatalogContractTests(unittest.TestCase):
         self.assertTrue(result['ok'], result)
         catalog = plugin_market.catalog()
         self.assertEqual(catalog['sourceKind'], 'local')
-        required = {'game-sts2', 'game-sdv', 'game-ets2', 'game-ats', 'game-minecraft',
+        required = {'game-ets2', 'game-ats', 'game-minecraft',
                     'hourly-chime', 'keyword-checkin', 'persona-deepsea', 'persona-tsundere',
                     'stream-welcome', 'break-reminder', 'chat-milestones',
                     'theme-default', 'theme-dark', 'theme-forest', 'theme-high-contrast',

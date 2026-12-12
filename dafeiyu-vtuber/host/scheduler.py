@@ -17,7 +17,7 @@ class Topic:
     expires: float = field(compare=False)
     gate: object = field(default=None, compare=False)
     reply_uid: str = field(default='', compare=False)
-    screen: str = field(default=None, compare=False)  # 牌局话题产生时的画面；画面变了就不说
+    screen: str = field(default=None, compare=False)  # 游戏话题产生时的画面；画面变了就不说
     reply_names: tuple = field(default=(), compare=False)  # 回弹幕：回的是谁，话里要叫出昵称
     reply_text: str = field(default='', compare=False)  # 已过滤的观众原话；用于核对记忆依据
     source_ids: tuple = field(default=(), compare=False)  # 触发这句话的观众事件 id；播放回执据此溯源

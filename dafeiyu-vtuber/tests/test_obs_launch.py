@@ -87,7 +87,6 @@ class ObsLaunchTests(unittest.TestCase):
         self.stack.enter_context(patch.object(launcher, 'host_alive', return_value=False))
         self.stack.enter_context(patch.object(launcher_paths, 'detect',
             return_value={'ok': True, 'path': str(self.obs_exe.parent), 'source': 'test'}))
-        self.stack.enter_context(patch.object(launcher, 'sts2_plugin_enabled', return_value=False))
         self.stack.enter_context(patch.object(self.api, '_game_plugin_status', return_value=('test', True)))
         self.stack.enter_context(patch.object(self.api, '_venv_python', return_value=self.py))
         self.stack.enter_context(patch.object(self.api, '_push'))

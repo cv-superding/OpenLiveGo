@@ -1139,8 +1139,6 @@ let gameEnv = null;
 let gameEnvLoadSeq = 0;
 
 const GAME_SETUP_NOTES = {
-  sts2: '需要 STS2-Agent 的 Mod 与本地 HTTP/SSE 服务；先检查静态资源，再使用游戏的 Mod 启动入口。',
-  sdv: '需要 SMAPI 和兼容的 NagiBridge 桥；现有上游含非商业许可限制，请先查看插件 README。',
   ets2: '需要单独运行 Funbit 遥测服务并安装对应遥测组件；本插件不捆绑外部服务。',
   ats: '需要单独运行 Funbit 遥测服务并安装对应遥测组件；美卡身份与欧卡分开校验。',
   minecraft: '读取 Java 服务端状态，不读取玩家坐标或背包；Query 默认关闭，需服务端显式支持。',
@@ -1228,33 +1226,8 @@ function renderGameEnvironment(env) {
   updateGameDiagnostics(env?.diagnostics);
   grid.appendChild(gameEnvCard('接入说明', GAME_SETUP_NOTES[active.kind] || '请查看已安装插件的 README，按其协议配置数据源。'));
 
-  if (active.kind === 'sts2') {
-    // 路径本身不是状态，别标绿；只有「没找到」才提醒
-    const pathCard = gameEnvCard('游戏目录', runtimeSelected ? (env.gamePath || '没找到') : '本页未作为当前配置，尚未检测目录', 'warn');
-    const pick = document.createElement('button');
-    pick.type = 'button';
-    pick.className = 'ghost-btn';
-    pick.textContent = '选择目录';
-    pick.disabled = !runtimeSelected || toolBusy;
-    pick.addEventListener('click', (e) => withBusy(e.currentTarget, chooseGameDir));
-    pathCard.appendChild(pick);
-    grid.appendChild(pathCard);
-    const mod = runtimeSelected ? (env.mod || {}) : {};
-    const modCard = gameEnvCard('游戏 Mod', runtimeSelected ? (mod.text || '未安装') : '本页未作为当前配置，尚未检测 Mod', mod.ok ? 'ok' : 'warn');
-    if (!mod.ok) {
-      const install = document.createElement('button');
-      install.type = 'button';
-      install.className = 'ghost-btn';
-      install.textContent = '安装 / 更新';
-      install.disabled = !runtimeSelected || toolBusy;
-      install.addEventListener('click', (e) => withBusy(e.currentTarget, installGameMod));
-      modCard.appendChild(install);
-    }
-    grid.appendChild(modCard);
-  } else {
-    grid.appendChild(gameEnvCard('数据地址', active.baseUrl || '未填写', active.baseUrl ? '' : 'warn'));
-    grid.appendChild(gameEnvCard('游戏能力', (plugin.capabilities || []).join('、') || '基础状态', ''));
-  }
+  grid.appendChild(gameEnvCard('数据地址', active.baseUrl || '未填写', active.baseUrl ? '' : 'warn'));
+  grid.appendChild(gameEnvCard('游戏能力', (plugin.capabilities || []).join('、') || '基础状态', ''));
 
   const hostCard = gameEnvCard('主播程序（不会启动游戏）', runtimeSelected
     ? (env?.hostRunning ? '运行中' : '未启动') : '本页未作为当前配置；设为当前并保存后才能操作',
@@ -1298,34 +1271,6 @@ function renderGameEnvironment(env) {
   });
   hostCard.appendChild(hostAction);
   grid.appendChild(hostCard);
-
-  // 游戏本体和主播程序是两件事：这个按钮只拉起游戏进程，让内置 Mod 去连本地服务。
-  // 之前只有「启动主播程序」，游戏得自己去 Steam 点，容易以为启动器没配好。
-  const gameCard = gameEnvCard('游戏本体', env?.gameRunning ? '运行中' : '未启动',
-    env?.gameRunning ? 'ok' : '');
-  gameCard.dataset.envCard = 'game';
-  const gameAction = document.createElement('button');
-  gameAction.type = 'button';
-  gameAction.className = 'ghost-btn';
-  gameAction.textContent = env?.gameRunning ? '关闭游戏' : '启动游戏';
-  gameAction.disabled = toolBusy || !runtimeSelected;
-  gameAction.addEventListener('click', async (e) => {
-    if (!api || toolBusy) return;
-    const btn = e.currentTarget;
-    const wasRunning = !!gameEnv?.gameRunning;
-    btn.disabled = true;
-    try {
-      const result = wasRunning ? await api.stop_game() : await api.start_game();
-      appendLog((result && result.message) || '游戏操作完成', result && result.ok ? 'ok' : 'bad');
-    } catch (err) {
-      appendLog(`游戏操作失败：${err}`, 'bad');
-    } finally {
-      btn.disabled = false;
-      await loadGameEnvironment();
-    }
-  });
-  gameCard.appendChild(gameAction);
-  grid.appendChild(gameCard);
 }
 
 async function loadGameEnvironment() {
@@ -1373,24 +1318,6 @@ async function setupGameEnvironment() {
     setToolBusy(false);
     await loadGameEnvironment();
   }
-}
-
-async function chooseGameDir() {
-  if (!api || gamesAreDirty() || !hasSelectedGameRuntime() || selectedGame().kind !== 'sts2') {
-    gamesHint('请先设为当前并保存本页配置，再选择游戏目录。', 'warn'); return;
-  }
-  const result = await api.choose_folder('game').catch(() => null);
-  appendLog((result && result.message) || '已更新游戏目录', result && result.ok ? 'ok' : 'bad');
-  await loadGameEnvironment();
-}
-
-async function installGameMod() {
-  if (!api || gamesAreDirty() || !hasSelectedGameRuntime() || selectedGame().kind !== 'sts2') {
-    gamesHint('请先设为当前并保存本页配置，再安装游戏 Mod。', 'warn'); return;
-  }
-  const result = await api.install().catch(() => null);
-  appendLog((result && result.message) || '安装 Mod 失败', result && result.ok ? 'ok' : 'bad');
-  await loadGameEnvironment();
 }
 
 function openGameMarket() {
@@ -2495,10 +2422,9 @@ function fieldHtml(f, scope) {
   return `<label class="set-field" for="${id}">${label}<input id="${id}" data-scope="${scope}" data-key="${esc(f.key)}" type="${type}" value="${val}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"></label>`;
 }
 
-let settingsCache = null;   // { env, mod } —— 上次成功读取的结果
+let settingsCache = null;   // { env } —— 上次成功读取的结果
 let personaCache = null;    // { text, path, exists }
 let envOriginal = {};       // 渲染时的字段值：保存时只提交真正改过的项
-let modOriginal = {};
 let settingsLoading = false;
 let settingsLoadSeq = 0;
 let settingsOriginalSignature = null;
@@ -2555,7 +2481,7 @@ async function loadSettings(force = false, saved = false) {
   if (!force && settingsLoading) return;   // 预取还没回来时不要再发一个请求
   if (!force && settingsCache) {
     setSettingsEditorVisible(true);
-    renderSettingsBody(settingsCache.env, settingsCache.mod);
+    renderSettingsBody(settingsCache.env);
     if (personaCache) applyPersona(personaCache);
     else loadPersona();
     return;
@@ -2576,11 +2502,7 @@ async function loadSettings(force = false, saved = false) {
       body.innerHTML = '<p class="empty-note">正在读取配置…</p>';
     }
 
-    // 两个请求并行，把中间的空窗压到最短
-    const [env, mod] = await Promise.all([
-      api.get_env_config().catch(() => null),
-      api.get_mod_config().catch(() => null),
-    ]);
+    const env = await api.get_env_config().catch(() => null);
     // 用户点了「重新读取」或又触发一次加载时，旧结果不能再覆盖新结果。
     if (loadId !== settingsLoadSeq || settingsFormSignature() !== beforeSignature
         || version !== settingsEditVersion + personaEditVersion) return;
@@ -2601,11 +2523,10 @@ async function loadSettings(force = false, saved = false) {
       return;
     }
 
-    // 游戏 Mod 的配置在另一个文件里（%APPDATA%\STS2AIAgent\settings.json），已随上面并行取回
-    settingsCache = { env, mod };
+    settingsCache = { env };
     setSettingsEditorVisible(true);
 
-    renderSettingsBody(env, mod);
+    renderSettingsBody(env);
     personaCache = null;   // 强制刷新一次人格卡
     loadPersona();
   } finally {
@@ -2650,7 +2571,7 @@ function bindTtsProvider() {
   sync();
 }
 
-function renderSettingsBody(env, mod) {
+function renderSettingsBody(env) {
   const body = $('settingsBody');
   if (!body || !env) return;
 
@@ -2673,53 +2594,6 @@ function renderSettingsBody(env, mod) {
     </div>`;
   }
 
-  if (mod && mod.ok) {
-    const mf = [
-      { key: 'baseUrl', name: '接口地址', kind: 'text', value: mod.endpoint?.baseUrl || '' },
-      { key: 'apiKey', name: 'API Key', kind: 'secret', secret: true, set: mod.endpoint?.apiKeySet, value: mod.endpoint?.apiKeyTail || '' },
-      { key: 'model', name: '模型名', kind: 'text', value: mod.model?.model || '' },
-    ].map((f) => fieldHtml(f, 'mod')).join('');
-    sections.push({ target: 'settingsGroup-mod', label: '游戏 Mod' });
-    html += `<div class="set-group" id="settingsGroup-mod" tabindex="-1" role="region" aria-labelledby="settingsTitle-mod">
-      <div class="set-head"><h3 id="settingsTitle-mod">游戏 Mod</h3><p>大模型接口，决定她在游戏里怎么打牌</p></div>
-      <div class="set-fields">${mf}</div>
-    </div>`;
-
-    // 执行层是独立一组：它只决定「这一张牌怎么打」，和上面的规划模型互不影响。
-    // 预设按钮写的是同一个 payload，服务端按 jevPreset 一次改好三项（地址/模型/协议）。
-    const jev = mod.jev || {};
-    const defaults = mod.jevDefaults || {};
-    const local = defaults.localBaseUrl || 'http://127.0.0.1:9931';
-    const jf = [
-      { key: 'jevBaseUrl', name: '执行层地址', kind: 'text', value: jev.baseUrl || '' },
-      { key: 'jevModel', name: '执行层模型', kind: 'text', value: jev.model || '' },
-      {
-        key: 'jevProtocol', name: '协议', kind: 'select', value: jev.protocol || 'systemone',
-        choices: [{ value: 'systemone', label: 'TypeSafe System One' }, { value: 'chat', label: 'OpenAI 兼容 chat' }],
-      },
-      { key: 'jevApiKey', name: '执行层 API Key', kind: 'secret', secret: true, set: jev.apiKeySet, value: jev.apiKeyTail || '' },
-      {
-        key: 'jevDualMode', name: '启用执行层', kind: 'select', value: jev.dualLayerMode || 'off',
-        choices: [
-          { value: 'off', label: '关闭（全部交给规划模型）' },
-          { value: 'solo', label: '单人模式开启' },
-          { value: 'coop', label: '联机队友开启' },
-        ],
-      },
-      { key: 'jevConfidenceThreshold', name: '置信度下限', kind: 'text', value: String(jev.confidenceThreshold ?? 0.35) },
-    ].map((f) => fieldHtml(f, 'mod')).join('');
-    sections.push({ target: 'settingsGroup-jev', label: '执行层' });
-    html += `<div class="set-group" id="settingsGroup-jev" tabindex="-1" role="region" aria-labelledby="settingsTitle-jev">
-      <div class="set-head"><h3 id="settingsTitle-jev">执行层</h3><p>逐步决策由它来做；规划仍走上面的模型。本地 Laya 不需要 Key。</p></div>
-      <div class="set-fields">${jf}</div>
-      <div class="field-row">
-        <button type="button" class="ghost-btn" data-jev-preset="local">使用本地 Laya</button>
-        <button type="button" class="ghost-btn" data-jev-preset="hosted">用托管 Jev</button>
-      </div>
-      <em class="field-help" data-jev-hint>本地 Laya 需要 llama-server 在 ${esc(local)} 上跑着；模型名填 local。</em>
-    </div>`;
-  }
-
   body.innerHTML = html;
   if ($('settingsEditor') && !$('settingsEditor').hidden) {
     sections.push({ target: 'settingsEditor', label: '人格' });
@@ -2729,7 +2603,6 @@ function renderSettingsBody(env, mod) {
   bindTtsPreview();
   bindTtsProvider();
   bindDouyinCheck();
-  bindJevPresets();
 
   // 只提交用户改过的非密钥字段：打开设置页再点保存，
   // 不该把没填过的 TTS_PROVIDER 顺手写成一个隐式默认值。
@@ -2737,53 +2610,10 @@ function renderSettingsBody(env, mod) {
   body.querySelectorAll('[data-scope="env"][data-key]').forEach((node) => {
     envOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
   });
-  modOriginal = {};
-  body.querySelectorAll('[data-scope="mod"][data-key]').forEach((node) => {
-    modOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
-  });
   settingsOriginalSignature = settingsFormSignature(false);
 }
 
 /* 抖音直播间的「验证」：粘贴完立刻试解析，不用等重启才发现连错房间 */
-function bindJevPresets() {
-  document.querySelectorAll('[data-jev-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const which = btn.dataset.jevPreset;
-      const mod = (settingsCache && settingsCache.mod) || {};
-      const defaults = mod.jevDefaults || {};
-      const set = (key, value) => {
-        const node = document.querySelector(`#settingsBody [data-scope="mod"][data-key="${key}"]`);
-        if (node) node.value = value;
-      };
-      if (which === 'local') {
-        set('jevBaseUrl', defaults.localBaseUrl || 'http://127.0.0.1:9931');
-        set('jevModel', defaults.localModel || 'local');
-        set('jevProtocol', 'systemone');
-        // 实测 Laya 的 confidence 只有 0.06~0.30；沿用 0.35 会让它每一手都退回 LLM。
-        set('jevConfidenceThreshold', String(defaults.localConfidence ?? 0.2));
-        // 本地服务没有鉴权，旧 key 留着只会让人以为配错了。
-        jevClearKeyPending = true;
-      } else {
-        set('jevBaseUrl', defaults.hostedBaseUrl || 'https://api.typesafe.ai');
-        set('jevModel', defaults.hostedModel || 'jev-latest');
-        set('jevProtocol', 'systemone');
-        set('jevConfidenceThreshold', '0.35');
-        jevClearKeyPending = false;
-      }
-      const hint = document.querySelector('#settingsGroup-jev [data-jev-hint]');
-      if (hint) {
-        hint.textContent = which === 'local'
-          ? '已填入本地 Laya（置信度下限同时降到 0.2）。确认 llama-server 在跑，然后保存。'
-          : '已填入托管 Jev。还需要填 API Key，否则会被 401 拒绝。';
-        hint.dataset.tone = 'ok';
-      }
-      appendLog(which === 'local' ? '已填入本地 Laya 执行层配置，记得保存' : '已填入托管 Jev 执行层配置，记得保存', 'ok');
-    });
-  });
-}
-
-let jevClearKeyPending = false;
-
 function bindDouyinCheck() {
   document.querySelectorAll('[data-douyin-check]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -2845,39 +2675,15 @@ async function saveSettings() {
   const btn = $('btnSaveSettings');
   btn.disabled = true;
   const env = {};
-  const mod = {};
 
   document.querySelectorAll('#settingsBody [data-key]').forEach((el) => {
     const v = el.value.trim();
     const key = el.dataset.key;
     const secret = el.type === 'password';
-    if (el.dataset.scope === 'mod') {
-      if (!v) return;                       // Mod 配置空值不提交
-      // 执行层开关是一个下拉，但 Mod 里是两个独立布尔：这里翻成它认的字段。
-      if (key === 'jevDualMode') {
-        if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
-        mod.dualLayerSoloEnabled = v === 'solo';
-        mod.dualLayerCoopEnabled = v === 'coop';
-        return;
-      }
-      if (key === 'jevConfidenceThreshold') {
-        if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
-        mod.jevConfidenceThreshold = v;
-        return;
-      }
-      if (secret) { mod[key] = v; return; }
-      if (Object.prototype.hasOwnProperty.call(modOriginal, key) && modOriginal[key] === v) return;
-      mod[key] = v;
-      return;
-    }
     if (secret) { if (v) env[key] = v; return; }   // 密钥留空 = 不修改
     if (Object.prototype.hasOwnProperty.call(envOriginal, key) && envOriginal[key] === v) return;
     env[key] = v;                           // 非密钥空串 = 清除写错的值
   });
-
-  // 「使用本地 Laya」要清掉旧 key：本地 llama-server 不鉴权，留着只会让人以为没生效。
-  // 密钥框留空本来表示「不修改」，所以这里得显式要求清除。
-  if (jevClearKeyPending) mod.clearJevApiKey = true;
 
   // 模型端点列表：每一行单独校验。不能只看「整张表里有没有一个 key」——
   // 老端点有 key、新加的那行没填时，服务端会静默丢掉新端点。
@@ -2887,7 +2693,7 @@ async function saveSettings() {
     const existingEndpoints = (settingsCache && settingsCache.env && settingsCache.env.endpoints) || [];
     const touched = all.some((item) => item.baseUrl || item.model || item.apiKey);
     // 还没有任何模型端点、用户也没碰这一段时，不要因为它是空的就
-    // 挡住「只改直播间/语音/Mod」的保存。
+    // 挡住「只改直播间/语音」的保存。
     if (touched || existingEndpoints.length) {
       const items = [];
       for (let i = 0; i < all.length; i += 1) {
@@ -2923,13 +2729,6 @@ async function saveSettings() {
       if (r.ok) appendLog('用户配置已保存，重启主播程序后生效', 'ok');
       else appendLog(`保存失败：${r.message}`, 'bad');
     }
-    if (Object.keys(mod).length) {
-      const r = await api.save_mod_config(mod);
-      if (!r.ok) failed = true;
-      done.push(r.ok ? 'Mod 配置已保存' : `Mod 配置：${r.message}`);
-      if (r.ok) appendLog('Mod 配置已保存，重开游戏后生效', 'ok');
-      else appendLog(`Mod 配置保存失败：${r.message}`, 'bad');
-    }
     const persona = await savePersona();   // 人格卡单独保存，改了就立刻生效
     if (persona && !persona.ok) failed = true;
     if (!done.length && !persona) appendLog('没有改动', '');
@@ -2948,7 +2747,6 @@ async function saveSettings() {
     appendLog(`保存失败：${err}`, 'bad');
   } finally {
     btn.disabled = false;
-    jevClearKeyPending = false;
     // 失败或保存期间又改了表单时不重读，避免清空当前输入。
     if (reloadAfterSave) loadSettings(true, true);
   }

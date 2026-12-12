@@ -180,7 +180,7 @@ def check_game_mod(adapter=None) -> list:
         items.append(_item('mod_config', 'Mod 模型配置', 'bad', '接口密钥没填',
                            '在控制台的「游戏 Mod」里填 Base URL 和 API Key（游戏需先退出）', group='mod'))
     elif not cfg['playModelId']:
-        items.append(_item('mod_config', 'Mod 模型配置', 'warn', '没绑定打牌模型',
+        items.append(_item('mod_config', 'Mod 模型配置', 'warn', '没绑定游戏模型',
                            '自动游玩依赖 playModelId，在配置里选一个模型并保存', group='mod'))
     else:
         items.append(_item('mod_config', 'Mod 模型配置', 'ok',

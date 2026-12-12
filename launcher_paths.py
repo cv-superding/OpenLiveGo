@@ -1,4 +1,4 @@
-"""外部程序的定位：游戏 / OBS / 抖音直播伴侣。
+"""外部程序的定位：OBS / 抖音直播伴侣。
 
 三级探测，从最可靠到最宽容：
   1. 用户上次手动选过的路径（配置文件）
@@ -23,8 +23,8 @@ def _base_dir() -> Path:
     """项目根目录。
 
     打包后 __file__ 指向 PyInstaller 的临时解压目录 _MEIPASS，
-    拿它当基准去找「同级的 Slay the Spire 2」必然找不到——
-    exe 用户看到的就是「游戏 没找到」，而走注册表的 OBS / 直播伴侣却正常。
+    拿它当基准去找「同级的 OBS / 直播伴侣」必然找不到——
+    exe 用户看到的就是「没找到」，而走注册表的 OBS / 直播伴侣却正常。
     所以 frozen 时必须用 exe 自身所在目录。
     """
     if getattr(sys, 'frozen', False):
@@ -40,22 +40,6 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
 # 每个目标：识别用的 exe 名（可多个），以及已知的常见目录
 TARGETS = {
-    'game': {
-        'label': '游戏',
-        'exe': ('SlayTheSpire2.exe',),
-        'marker': ('data_sts2_windows_x86_64',),   # 没有 exe 时看这个目录
-        'subdirs': ('',),
-        'known': [
-            BASE / 'Slay the Spire 2',
-            Path(r'C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2'),
-            Path(r'C:\Program Files\Steam\steamapps\common\Slay the Spire 2'),
-            Path(r'D:\Steam\steamapps\common\Slay the Spire 2'),
-            Path(r'E:\Steam\steamapps\common\Slay the Spire 2'),
-        ],
-        'process': 'SlayTheSpire2.exe',
-        'registry': ('Slay the Spire 2',),
-        'download': 'https://store.steampowered.com/app/2868840/',
-    },
     'obs': {
         'label': 'OBS Studio',
         'exe': ('obs64.exe',),

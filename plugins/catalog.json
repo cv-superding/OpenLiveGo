@@ -27,16 +27,6 @@
       "version": "1.0.1"
     },
     {
-      "id": "game-sdv",
-      "builtin": true,
-      "version": "1.0.3"
-    },
-    {
-      "id": "game-sts2",
-      "builtin": true,
-      "version": "1.0.3"
-    },
-    {
       "id": "hourly-chime",
       "builtin": true,
       "version": "1.0.3"

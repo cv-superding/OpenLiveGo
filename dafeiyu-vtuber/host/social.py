@@ -1,7 +1,7 @@
 """人味层：心情、直播间气氛、挑弹幕、冷场找话、认出熟人。
 
 思路参考 Derpyu520/qq-bridge 的 v1 社交状态机（MIT）和 Alterssss/dsh-bili-whale 的跳过概率/沉默衰减（MIT），
-按直播口播的节奏重写：她是一边打牌一边聊天的人，不是逐条回复的客服。
+按直播口播的节奏重写：她是一边玩游戏一边聊天的人，不是逐条回复的客服。
 """
 from collections import deque
 from datetime import datetime
@@ -14,7 +14,7 @@ WEEKDAYS = '一二三四五六日'
 
 # 冷场时她可能想聊的方向；具体说什么交给模型，只给方向和素材。
 IDLE_KINDS = {
-    'game': (4, '说说你此刻对这局的盘算，比如卡组缺什么、下一步想走哪。只根据游戏数据，别编没出现的东西。'),
+    'game': (4, '说说你此刻对这局的盘算，比如接下来打算怎么走。只根据游戏数据，别编没出现的东西。'),
     'memory': (2, '随口想起一件你记得的事（见记忆），自然地带一句，不要背诵。'),
     'regular': (2, '提一下在场的熟人，像跟老朋友搭话。'),
     'time': (1, '对现在的时间或已经播了多久随口感慨一句。'),
@@ -126,8 +126,7 @@ class Social:
         chosen = chosen[:3]
         self.last_names = tuple(x['name'] for x in chosen)
         self.last_ids = tuple(str(x['id']) for x in chosen if x.get('id'))
-        # 排队优先级（越小越先说）：有人找她就插到日常牌局话题（层数45、出牌思路22–38）前面，
-        # 只让残血/开打精英Boss/通关倒下这类关键时刻排在前面。卡牌游戏没有出牌时限，打牌不耽误聊天。
+        # 排队优先级（越小越先说）：有人找她就插到日常游戏话题前面，只让游戏插件标成关键的话题排在更前面。
         talking_to_her = any(any(w in x['text'].lower() for w in ADDRESS) or any(w in x['text'] for w in QUESTION) for x in chosen)
         if any(x['kind'] in ('sc', 'guard') for x in chosen):
             self.last_priority = 10

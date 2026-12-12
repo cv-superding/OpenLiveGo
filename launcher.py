@@ -3,10 +3,9 @@
 一个窗口解决全部：左边环境检查，右边内嵌控制台，不再往外部浏览器跳。
 
 界面是本地 HTML（launcher_ui/），用 pywebview 的 EdgeChromium 内核渲染，
-所以能做出 Web 那套圆角和阴影。Python 只做三件事，通过 js_api 暴露给页面：
-  1. 环境检查（Python / 依赖 / 插件提供的游戏工具 / 主播程序）
-  2. 安装或更新 game-sts2 插件提供的 Mod 工具，带进度
-  3. 启动主播程序
+所以能做出 Web 那套圆角和阴影。Python 只做两件事，通过 js_api 暴露给页面：
+  1. 环境检查（Python / 依赖 / 插件 / 主播程序）
+  2. 启动主播程序
 
 刻意不打包项目代码：运行时按 exe 所在目录找同级的 dafeiyu-vtuber，
 所以改完 Python 代码不用重新打包。
@@ -15,8 +14,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
-import inspect
 import json
 import os
 import re
@@ -64,157 +61,6 @@ except Exception:  # 项目代码缺失时插件页显示错误，不影响其�
 # 开一个黑窗口，一闪就关。控制台页每 3 秒查一次 OBS 进程，于是黑窗不停闪。
 # 所有「只取输出」的调用都必须带上这个标志。
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-def sts2_plugin_enabled() -> bool:
-    if plugin_market is None:
-        return False
-    try:
-        for item in plugin_market.enabled_plugins():
-            meta = item.get('manifest', {}).get('game') or {}
-            if meta.get('kind') == 'sts2':
-                return True
-    except Exception:
-        return False
-    return False
-
-
-def _sts2_configured_game_dir():
-    """Only an absent setting permits auto-detection; unreadable/invalid data fails closed."""
-    try:
-        data = json.loads(Path(launcher_paths.CONFIG_PATH).read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        return None
-    if not isinstance(data, dict):
-        raise ValueError('配置根节点必须是对象')
-    paths = data.get('paths', {})
-    if not isinstance(paths, dict):
-        raise ValueError('paths 必须是对象')
-    if 'game' not in paths:
-        return None
-    value = paths['game']
-    if not isinstance(value, str) or not value.strip() or '\x00' in value:
-        raise ValueError('paths.game 必须是非空游戏目录字符串')
-    game = Path(value)
-    return (game if game.is_absolute() else BASE / game).resolve()
-
-
-def _installed_sts2_modinstall():
-    """Load only the validated installed STS2 Mod tool in a private namespace."""
-    repair = '请在插件市场修复或重新安装已安装的 game-sts2 插件'
-    if plugin_market is None:
-        return None, f'{repair}（插件市场不可用）'
-    try:
-        configured = _sts2_configured_game_dir()
-    except (OSError, ValueError) as exc:
-        return None, f'游戏路径配置读取失败：{launcher_paths.CONFIG_PATH}（{type(exc).__name__}: {exc}）'
-    try:
-        installed_root = Path(plugin_market.INSTALLED).resolve()
-        folder = installed_root / 'game-sts2'
-        if (not folder.is_dir() or folder.resolve() != folder
-                or not (folder / 'plugin.json').resolve().is_relative_to(folder)):
-            return None, f'{repair}（未找到安全的已安装插件目录）'
-        rows = plugin_market.installed_plugins()
-        row = next((item for item in rows if item.get('id') == 'game-sts2'), None)
-        manifest = plugin_market.read_manifest(folder)
-        if (not row or row.get('broken') or row.get('path') is None
-                or Path(row['path']).resolve() != folder.resolve()
-                or not isinstance(manifest, dict)
-                or manifest.get('id') != 'game-sts2'
-                or manifest.get('type') != 'game'
-                or (manifest.get('game') or {}).get('kind') != 'sts2'
-                or not plugin_market.compatibility(manifest).get('compatible')):
-            return None, f'{repair}（清单损坏或不兼容）'
-        if not row.get('enabled'):
-            return None, f'{repair}（插件已停用）'
-        path = (folder / 'modinstall.py').resolve()
-        if not path.is_relative_to(folder) or not path.is_file():
-            return None, f'{repair}（工具文件缺失或越界）'
-        name = f'_launcher_sts2_modinstall_{uuid.uuid4().hex}'
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            return None, f'{repair}（工具接口无法加载）'
-        module = importlib.util.module_from_spec(spec)
-        # dataclasses needs its defining module during execution; never retain it globally.
-        sys.modules[name] = module
-        try:
-            spec.loader.exec_module(module)
-        finally:
-            sys.modules.pop(name, None)
-        inspect.signature(module.resolve_paths).bind(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
-        for method in ('status', 'install', 'configured_game_dir', 'find_game_dir'):
-            inspect.signature(getattr(module, method)).bind(paths=None)
-
-        # Inject only into this freshly loaded tool, never subprocess or generic imports.
-        original_find = module.find_game_dir
-
-        def configured_game_dir(*, paths=None):
-            return configured
-
-        module.configured_game_dir = configured_game_dir
-
-        def find_game_dir(*, paths=None):
-            if configured is not None:
-                return original_find(paths=paths)
-            return find_game()
-
-        module.find_game_dir = find_game_dir
-        module.game_running = game_running
-        return module, ''
-    except Exception:
-        return None, f'{repair}（插件损坏或工具接口异常）'
-
-
-def _sts2_tool_paths(modinstall):
-    return modinstall.resolve_paths(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
-
-
-def _sts2_mod_status():
-    """One installed-tool status mapping for both legacy launcher UI contracts."""
-    module, error = _installed_sts2_modinstall()
-    failed = {'ok': False, 'text': error, 'missing': []}
-    if module is None:
-        return '', failed
-    try:
-        info = module.status(paths=_sts2_tool_paths(module))
-        game_path = info['game_dir'] or ''
-        missing = info['missing_static']
-        if info.get('message'):
-            return game_path, {**failed, 'text': info['message'], 'missing': missing}
-        if missing:
-            text = '缺少资源：' + '、'.join(missing)
-        elif not info['installed']:
-            text = '未安装'
-        elif not info['build_ready']:
-            text = '无编译产物可比对'
-        elif info['up_to_date']:
-            text = '已是最新'
-        else:
-            text = '有更新'
-        # The tool's installed_version is an mtime, NOT a semantic Mod version.
-        version = None
-        if game_path:
-            for name in ('mod_manifest.json', 'mod_id.json'):
-                try:
-                    manifest = json.loads((Path(game_path) / 'mods' / name).read_text(encoding='utf-8-sig'))
-                    value = manifest.get('version') if isinstance(manifest, dict) else None
-                    if isinstance(value, str) and value.strip():
-                        version = value.strip()[:80]
-                        break
-                except (OSError, ValueError, UnicodeError):
-                    continue
-        return game_path, {'ok': bool(info['up_to_date']), 'missing': missing,
-                           'text': text + (f' · {version}' if version else '')}
-    except Exception:
-        return '', {**failed, 'text': '请在插件市场修复 game-sts2 插件（工具状态接口异常）'}
-
-
-GAME_CANDIDATES = [
-    BASE / 'Slay the Spire 2',
-    Path(r'C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2'),
-    Path(r'C:\Program Files\Steam\steamapps\common\Slay the Spire 2'),
-    Path(r'D:\Steam\steamapps\common\Slay the Spire 2'),
-]
-BUILD_DLL = BASE / 'STS2-Agent-dafeiyu' / 'STS2AIAgent' / 'bin' / 'Release' / 'net9.0' / 'STS2AIAgent.dll'
-STATIC_FILES = ('STS2AIAgent.pck', 'mod_id.json')
 
 
 def _read_host_port() -> int:
@@ -297,23 +143,6 @@ def _request_error_message(exc) -> str:
     return f'请求失败：{type(exc).__name__}'
 
 
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def game_running() -> bool:
-    try:
-        out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq SlayTheSpire2.exe'],
-                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
-        return out.returncode != 0 or 'slaythespire2' in (out.stdout or b'').decode('gbk', errors='replace').lower()
-    except (OSError, subprocess.SubprocessError):
-        return True  # 查不出来按「在跑」处理，宁可拒绝也别写坏文件
-
-
 def obs_running() -> bool:
     """OBS 没开就没有画面可推，开播按钮不该可用。"""
     try:
@@ -332,67 +161,8 @@ def host_alive(timeout: float = 2) -> bool:
         return False
 
 
-def find_game() -> Path | None:
-    """游戏根目录。走 launcher_paths，这样用户手动选的路径也能用。"""
-    hit = launcher_paths.detect('game')
-    return Path(hit['path']) if hit['ok'] else None
-
-
-GAME_PID_PATH = Path(__file__).resolve().parent / 'runtime' / 'game.pid'
-
-
-def _remember_game_pid(pid: int) -> None:
-    """记住启动器拉起的游戏 PID。进程没了就当作没记过，不留下会误杀别人的旧值。"""
-    try:
-        GAME_PID_PATH.parent.mkdir(parents=True, exist_ok=True)
-        GAME_PID_PATH.write_text(str(pid), encoding='utf-8')
-    except OSError:
-        pass
-
-
-def _remembered_game_pid() -> int | None:
-    try:
-        raw = GAME_PID_PATH.read_text(encoding='utf-8').strip()
-    except OSError:
-        return None
-    try:
-        pid = int(raw)
-    except ValueError:
-        return None
-    # 只认自己启动的那个进程；PID 会被系统复用，所以还要核对进程名。
-    if not _pid_is_game(pid):
-        return None
-    return pid
-
-
-def _forget_game_pid() -> None:
-    try:
-        GAME_PID_PATH.unlink(missing_ok=True)
-    except OSError:
-        pass
-
-
-def _pid_is_game(pid: int) -> bool:
-    try:
-        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
-                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    text = (out.stdout or b'').decode('gbk', errors='replace').lower()
-    return 'slaythespire2.exe' in text
-
-
-def _pid_is_alive(pid: int) -> bool:
-    try:
-        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
-                             capture_output=True, timeout=8, creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        return True   # 查不出来按还活着处理，别谎报已关闭
-    return str(pid) in (out.stdout or b'').decode('gbk', errors='replace')
-
-
 _state = {'window': None, 'host_proc': None, 'busy': False, 'lock': threading.Lock(),
-          'host_mode': None, 'obs_proc': None, 'game_proc': None}
+          'host_mode': None, 'obs_proc': None}
 
 # 页面消息队列：安装依赖时 pip 每秒能吐几十行，逐行 evaluate_js 会把跨线程调用
 # 堆满消息泵，窗口最大化/拖动时整个界面像卡死。这里合并成 ~8 次/秒的批量推送。
@@ -655,15 +425,6 @@ class Api:
             else:
                 items['packages'] = {'ok': False, 'text': '虚拟环境还没建'}
 
-            games = self.get_games()
-            current = next((g for g in games.get('games', [])
-                            if g.get('id') == games.get('active')), {})
-            if current.get('kind') == 'sts2':
-                game_path, mod = _sts2_mod_status()
-                items['game'] = {'ok': bool(game_path), 'path': game_path,
-                                 'text': game_path or '没找到游戏目录'}
-                items['mod'] = mod
-
             # 当前 games.json 选中的游戏是否有已启用的插件。启动器和主播程序共用同一份插件目录。
             plugin_text, plugin_ok = self._game_plugin_status()
             items['plugin'] = {'ok': plugin_ok, 'text': plugin_text}
@@ -698,34 +459,6 @@ class Api:
         except Exception as exc:
             return {'items': items, 'error': f'{type(exc).__name__}: {exc}'}
 
-    def install(self) -> dict:
-        with _state['lock']:
-            if _state['busy']:
-                return {'ok': False, 'message': '正在处理，请稍候'}
-            _state['busy'] = True
-        try:
-            return self._install()
-        finally:
-            _state['busy'] = False
-
-    def _install(self) -> dict:
-        self._push('setProgress', 8, '检查已安装的 game-sts2 插件…')
-        module, error = _installed_sts2_modinstall()
-        if module is None:
-            self._push('setProgress', 0, error)
-            return {'ok': False, 'message': error}
-        try:
-            paths = _sts2_tool_paths(module)
-            self._push('setProgress', 28, '检查资源与游戏进程，备份并校验 DLL…')
-            result = module.install(paths=paths)
-            if (not isinstance(result, dict) or type(result.get('ok')) is not bool
-                    or not isinstance(result.get('message'), str)):
-                raise ValueError('unsupported tool result')
-        except Exception:
-            result = {'ok': False, 'message': '请在插件市场修复 game-sts2 插件（安装工具接口异常）'}
-        self._push('setProgress', 100 if result['ok'] else 0, result['message'])
-        self._log(result['message'])
-        return result
 
     def _host_action(self, action, *args) -> dict:
         with _state['lock']:
@@ -1839,68 +1572,6 @@ class Api:
         folder = picked[0] if isinstance(picked, (list, tuple)) else picked
         return launcher_paths.remember(kind, folder)
 
-    def start_game(self) -> dict:
-        """启动游戏本体。
-
-        只做一件事：把游戏进程拉起来，让内置 Mod 去连自己的 HTTP 服务。
-        不启动主播程序、不改配置、不等 Mod 就绪——那两件事分别是「启动主播程序」
-        和游戏页的运行环境检查，混在一起会让失败原因看不清。
-        """
-        if game_running():
-            return {'ok': True, 'alreadyRunning': True, 'message': '游戏已经在运行了'}
-        hit = launcher_paths.detect('game')
-        if not hit.get('ok'):
-            return {'ok': False, 'message': '没找到游戏目录；先在游戏页点「选择目录」'}
-        root = Path(hit['path'])
-        exe = next((root / name for name in ('SlayTheSpire2.exe',) if (root / name).is_file()), None)
-        if exe is None:
-            return {'ok': False, 'message': f'游戏目录里没有 SlayTheSpire2.exe：{root}'}
-        try:
-            # 不接管 stdout：游戏自己开窗口，拉走的输出在关闭时还会卡住父进程。
-            proc = subprocess.Popen([str(exe)], cwd=str(root), creationflags=NO_WINDOW)
-            _state['game_proc'] = proc
-        except OSError as exc:
-            return {'ok': False, 'message': f'启动游戏失败：{exc}'}
-        # 记住 PID：启动器自己重启后内存里的 _state 就没了，只有落盘才能继续关掉自己拉起的游戏。
-        _remember_game_pid(proc.pid)
-        return {'ok': True, 'message': '游戏已启动；Mod 会在游戏内自己连上本地服务',
-                'path': str(root), 'pid': proc.pid}
-
-    def stop_game(self) -> dict:
-        """结束游戏进程。只关启动器自己拉起的那一个，不按名字杀别人的进程。"""
-        proc = _state.get('game_proc')
-        pid = None
-        if proc is not None and proc.poll() is None:
-            pid = proc.pid
-        else:
-            pid = _remembered_game_pid()
-        if pid is None:
-            if not game_running():
-                return {'ok': True, 'message': '游戏没有在运行'}
-            return {'ok': False,
-                    'message': '游戏不是这个启动器拉起的，请从游戏窗口或任务管理器关闭'}
-        if not _pid_is_alive(pid):
-            _forget_game_pid()
-            _state['game_proc'] = None
-            return {'ok': True, 'message': '游戏已经退出了'}
-        forced = False
-        try:
-            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True,
-                           timeout=10, creationflags=NO_WINDOW)
-            # taskkill 不带 /F 是请求关闭窗口；游戏可能弹「确认退出」，等一会儿再强杀。
-            deadline = time.monotonic() + 8
-            while time.monotonic() < deadline and _pid_is_alive(pid):
-                time.sleep(0.4)
-            forced = _pid_is_alive(pid)
-            if forced:
-                subprocess.run(['taskkill', '/PID', str(pid), '/F'], capture_output=True,
-                               timeout=10, creationflags=NO_WINDOW)
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {'ok': False, 'message': f'结束游戏失败：{exc}'}
-        _forget_game_pid()
-        _state['game_proc'] = None
-        return {'ok': True,
-                'message': '游戏没有响应关闭请求，已强制结束' if forced else '游戏已关闭'}
 
     def choose_venv_folder(self) -> dict:
         """选择 Python 环境目录：空目录会在下次配环境时创建，已有 venv 可直接用。"""
@@ -1972,58 +1643,6 @@ class Api:
         except Exception as exc:
             return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
 
-    def _modconfig_module(self):
-        """游戏 Mod 配置是纯文件读写；优先用已安装插件，其次内置插件，都不在则 None。"""
-        import importlib.util
-        if plugin_market is None:
-            return None
-        installed = Path(plugin_market.INSTALLED) / 'game-sts2'
-        folder = installed if installed.exists() else Path(plugin_market.BUILTIN) / 'game-sts2'
-        manifest = plugin_market.read_manifest(folder)
-        if (not manifest or manifest.get('id') != 'game-sts2' or manifest.get('type') != 'game'
-                or manifest.get('game', {}).get('kind') != 'sts2'
-                or not plugin_market.compatibility(manifest).get('compatible')):
-            return None
-        if folder == installed and not any(item.get('enabled') and item.get('id') == 'game-sts2'
-                                            for item in plugin_market.installed_plugins()):
-            return None
-        path = (folder / 'modconfig.py').resolve()
-        if not path.is_relative_to(folder.resolve()) or not path.is_file():
-            return None
-        try:
-            folder = str(path.parent)
-            if folder not in sys.path:
-                sys.path.insert(0, folder)  # modconfig 依赖同目录 modinstall
-            spec = importlib.util.spec_from_file_location('launcher_modconfig', path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            configure = getattr(module, 'configure', None)
-            if configure:
-                configure(host_root=BASE, settings_path=launcher_paths.CONFIG_PATH)
-            return module
-        except Exception:
-            return None
-
-    def get_mod_config(self) -> dict:
-        """游戏 Mod 自己的配置（%APPDATA%\\STS2AIAgent\\settings.json）。文件读写，离线可用。"""
-        module = self._modconfig_module()
-        if module is None:
-            return {'ok': False, 'message': '当前没有提供 Mod 工具的游戏插件'}
-        try:
-            return module.read()
-        except Exception as exc:
-            return {'ok': False, 'message': f'读不到 Mod 配置：{type(exc).__name__}'}
-
-    def save_mod_config(self, payload: dict) -> dict:
-        if not isinstance(payload, dict):
-            return {'ok': False, 'message': '参数不对'}
-        module = self._modconfig_module()
-        if module is None:
-            return {'ok': False, 'message': '当前没有提供 Mod 工具的游戏插件'}
-        try:
-            return module.write(payload)
-        except Exception as exc:
-            return {'ok': False, 'message': f'保存失败：{type(exc).__name__}: {exc}'}
 
     def test_chat(self, name: str, text: str, kind: str = 'danmaku') -> dict:
         """模拟一条弹幕/进场/送礼/点赞，验证 AI 会不会回——不用真开播、不用真观众。"""
@@ -2233,14 +1852,13 @@ class Api:
             return {}
 
     def get_game_environment(self) -> dict:
-        """游戏页顶部的环境摘要：当前插件、游戏目录、Mod、主播程序。"""
+        """游戏页顶部的环境摘要：当前插件、适配器状态、主播程序。"""
         data = self.get_games()
         if not data.get('ok'):
             return data
         current = next((g for g in data.get('games', []) if g.get('id') == data.get('active')), {})
         kind = str(current.get('kind') or '')
         plugin = (data.get('gameKinds') or {}).get(kind) or {}
-        game_dir, mod = _sts2_mod_status() if kind == 'sts2' else ('', None)
         running = host_alive()
         diagnostics = self._game_diagnostics(kind) if running else {}
         return {
@@ -2251,11 +1869,7 @@ class Api:
             'plugin': plugin,
             'kinds': data.get('kinds') or {},
             'gameKinds': data.get('gameKinds') or {},
-            'gamePath': str(game_dir) if game_dir else '',
-            'mod': mod,
             'hostRunning': running,
-            # 游戏本体是否在跑。和 hostRunning 分开：游戏先起、主播程序后起也能工作。
-            'gameRunning': game_running() if kind == 'sts2' else False,
             'diagnostics': diagnostics,
             'runtimeKnown': bool(diagnostics),
         }

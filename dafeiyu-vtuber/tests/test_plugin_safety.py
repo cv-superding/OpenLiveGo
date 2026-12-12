@@ -197,7 +197,7 @@ class MarketSafetyTests(unittest.TestCase):
     def test_builtin_game_plugins_declare_no_extra_python_deps(self):
         # 现有游戏插件只用基础依赖；增量机制对它们是空操作，不会强装任何东西。
         builtin = Path(__file__).resolve().parents[2] / 'plugins' / 'builtin'
-        for kind in ('game-sts2', 'game-sdv'):
+        for kind in ('game-ets2', 'game-ats', 'game-minecraft'):
             manifest = plugin_market.read_manifest(builtin / kind)
             self.assertIsNotNone(manifest)
             self.assertEqual(manifest.get('requirements', []), [])

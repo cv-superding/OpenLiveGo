@@ -5,6 +5,9 @@
 挂“视频延迟（异步）”滤镜。游戏声音单独用应用音频采集，同步偏移同样的秒数。她的声音和字幕不延迟。
 秒数取 config.yaml 的 overlay.game_delay_seconds，改了重新跑一次本脚本。
 
+游戏采集和游戏声音绑定的窗口取 overlay.game_window（launcher_settings.json 的 obs.gameWindow 优先），
+格式是 OBS 的 "标题:类名:exe"；没配就留空，生成后在 OBS 里给这两个源各选一次窗口。
+
     python scripts/make_obs.py [--obs-dir %APPDATA%\\obs-studio] [--obs-exe ...\\obs64.exe]
 
 不改已有的场景集合和配置文件；同名的旧文件先备份成 .bak-时间。
@@ -27,7 +30,6 @@ NAME = 'DaFeiYu'  # 配置文件和场景集合名；用英文是因为中文命
 STAGE = '大肥鱼直播'
 RAW = '游戏原画'
 CANVAS = '6c69626f-6273-4c00-9d88-c5136d61696e'  # OBS 主画布固定的 uuid
-GAME_WINDOW = 'Slay the Spire 2:Engine:SlayTheSpire2.exe'  # priority 2：按 exe 匹配，标题/类名对不上也能找到
 OBS_EXES = [r'C:\Program Files\obs-studio\bin\64bit\obs64.exe',
             r'C:\Program Files (x86)\Steam\steamapps\common\OBS Studio\bin\64bit\obs64.exe']
 
@@ -266,10 +268,18 @@ def apply_runtime_obs(cfg, settings_path=None):
         for key in ('game', 'danmaku', 'canvas', 'components'):
             if isinstance(obs.get(key), dict):
                 cfg['overlay'][key] = dict(obs[key])
+        if isinstance(obs.get('gameWindow'), str):
+            cfg['overlay']['game_window'] = obs['gameWindow']
         cfg['overlay']['game_delay_seconds'] = obs.get('delay', 0)
         cfg['overlay']['sources'] = obs.get('sources') or {}
         cfg['overlay']['preset'] = obs.get('preset') or 'custom'
     return cfg
+
+
+def game_window(overlay):
+    """OBS 的 window 字符串（"标题:类名:exe"）。没配就留空，生成后在 OBS 里给两个源各选一次窗口。"""
+    raw = overlay.get('game_window')
+    return raw.strip() if isinstance(raw, str) else ''
 
 
 def canvas_size(value):
@@ -287,11 +297,12 @@ def collection(cfg):
     game, delay = overlay['game'], float(overlay.get('game_delay_seconds') or 0)
     canvas = canvas_size(overlay.get('canvas'))
     flags = overlay.get('sources') or {}
+    window = game_window(overlay)
     def on(name):
         return bool(flags.get(name, True))
-    capture = source('game_capture', '游戏采集', {'capture_mode': 'window', 'window': GAME_WINDOW, 'priority': 2,
+    capture = source('game_capture', '游戏采集', {'capture_mode': 'window', 'window': window, 'priority': 2,
                                                 'capture_cursor': False, 'capture_audio': False}, mixers=0)
-    sound = source('wasapi_process_output_capture', '游戏声音', {'window': GAME_WINDOW, 'priority': 2},
+    sound = source('wasapi_process_output_capture', '游戏声音', {'window': window, 'priority': 2},
                    sync=int(delay * 1e9))
     port = cfg['server']['port']
     pages = []
@@ -413,6 +424,9 @@ def main():
     print(f'场景集合：{scenes}\n配置文件：{ini}\n启动脚本：{ROOT / "obs.bat"}\n'
           f'画布 {canvas.get("width")}×{canvas.get("height")}，'
           f'游戏画面和游戏声音延迟 {delay or 0} 秒')
+    if not game_window(cfg['overlay']):
+        print('游戏采集窗口未配置：请在 OBS 里给"游戏采集"和"游戏声音"各选一次窗口，'
+              '或在 config.yaml 的 overlay.game_window 填 "标题:类名:exe"。')
 
 
 if __name__ == '__main__':

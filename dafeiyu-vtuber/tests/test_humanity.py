@@ -136,7 +136,7 @@ class SocialTests(unittest.TestCase):
         topic = s.pick([chat('1', 'a', '随便聊聊'), chat('2', 'b', '小鲸鱼你好')])
         self.assertIn('小鲸鱼你好', topic)
         self.assertNotIn('随便聊聊', topic)
-        self.assertLess(s.last_priority, 22)   # 有人找她，排在日常出牌话题前面
+        self.assertLess(s.last_priority, 22)   # 有人找她，排在日常游戏话题前面
 
     def test_regular_is_recognised_with_nickname(self):
         topic = self.social(0).pick([chat('42', '海盐汽水', '来了')])
@@ -160,7 +160,7 @@ class SocialTests(unittest.TestCase):
         self.assertEqual(s.chance(chat('1', 'a', '这牌好'), False), calm)
         s.pick([chat('9', 'z', '小鲸鱼加油')])
         self.assertEqual(s.last_priority, 15)
-        self.assertIn('残血硬撑', s.context()[0]['气氛'])  # 牌局仍是聊天素材
+        self.assertIn('残血硬撑', s.context()[0]['气氛'])  # 游戏状态仍是聊天素材
 
     def test_greet_regulars_once_and_rate_limited(self):
         s = self.social(0)

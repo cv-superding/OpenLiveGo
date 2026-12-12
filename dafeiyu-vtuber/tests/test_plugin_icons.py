@@ -391,11 +391,11 @@ class PluginIconTests(unittest.TestCase):
         self.assertEqual(self.row('icon-test').get('icon_data'), '')
 
     def test_legacy_installed_display_uses_validated_builtin_without_changing_installation(self):
-        plugin_id = 'game-sdv'
+        plugin_id = 'game-ets2'
         folder, _ = self.plugin(
             self.installed / plugin_id, 'game', declaration=False,
             permissions=['speak'], requirements=['example-package>=1'],
-            game={'kind': 'sdv', 'capabilities': ['read-state']})
+            game={'kind': 'ets2', 'capabilities': ['read-state']})
         (folder / 'icon.png').unlink()
         (folder / '.install-generation').write_text('game:' + 'a' * 32, encoding='ascii')
         builtin_raw = png(2, 1)
@@ -423,7 +423,7 @@ class PluginIconTests(unittest.TestCase):
         self.assertEqual(row['installedManifest'], installed_manifest)
         self.assertEqual(row['installedVersion'], '1.0.0')
         self.assertEqual(row['installedType'], 'game')
-        self.assertEqual(row['installedGame'], {'kind': 'sdv', 'capabilities': ['read-state']})
+        self.assertEqual(row['installedGame'], {'kind': 'ets2', 'capabilities': ['read-state']})
         self.assertFalse(row['enabled'])
         self.assertEqual(row['version'], '9.0.0')
         self.assertEqual(row['type'], 'python')

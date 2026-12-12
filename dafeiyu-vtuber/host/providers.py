@@ -136,9 +136,9 @@ class Brain:
 
     async def generate(self, topic, game, context=None):
         if self.offline:
-            return {'text': '大肥鱼准备好啦，陪大家一起稳稳地爬尖塔！', 'emotion': 'happy'}
+            return {'text': '大肥鱼准备好啦，陪大家一起稳稳地开播！', 'emotion': 'happy'}
         b = self.c['brain']
-        # 牌局台词只说一句、很短：长了画面早就过去了，游戏也要等她说完才出手。
+        # 游戏解说台词只说一句、很短：长了画面早就过去了，游戏那一侧也要等她说完才出手。
         short = getattr(topic, 'kind', None) == 'game'
         limit = b.get('game_text_chars', 20) if short else b['max_text_chars']
         length = f'中文只说一句，{limit}个字以内，像边打边脱口而出' if short else '中文一到两句，可以很短'

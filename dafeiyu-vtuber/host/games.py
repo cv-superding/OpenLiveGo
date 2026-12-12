@@ -5,8 +5,11 @@
   而且它属于直播内容配置，和密钥/接口地址不是一类东西。
 
 两类适配器：
-  sts2     内置完整支持——能读牌局状态，按「该不该出这张牌」生成解说
+  游戏插件  由已安装的游戏插件提供（kind 就是插件清单里的 game.kind）
   generic  通用 HTTP——按约定格式读 JSON，只做简单播报，不写死任何游戏逻辑
+
+没有内置默认游戏：games.json 不存在、为空或读不出来时就是「还没配置游戏」，
+去插件市场装一个游戏插件，再在游戏页添加配置即可。
 
 想接新游戏时，加一个 adapter 即可：只要它能把游戏状态映射成
 {situation, detail} 这种通用描述，解说逻辑不用动。
@@ -26,17 +29,8 @@ KINDS = {}
 KIND_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
 
 DEFAULT = {
-    'active': 'sts2',
-    'games': [
-        {
-            'id': 'sts2',
-            'name': '杀戮尖塔 2',
-            'kind': 'sts2',
-            'baseUrl': 'http://127.0.0.1:8080',
-            'enabled': True,
-            'note': '内置 Mod：读牌局状态，能按每一手解说',
-        }
-    ],
+    'active': '',
+    'games': [],
 }
 
 
@@ -75,15 +69,13 @@ class GameStore:
             items = json.loads(json.dumps(DEFAULT))['games']
         active = str(raw.get('active') or '').strip()
         if active not in {g['id'] for g in items}:
-            active = items[0]['id']
+            active = items[0]['id'] if items else ''
         return {'active': active, 'games': items}
 
     def write(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             return {'ok': False, 'message': '格式不对'}
         items = [x for x in (_clean(i, n) for n, i in enumerate(payload.get('games') or [])) if x]
-        if not items:
-            return {'ok': False, 'message': '至少要保留一个游戏'}
 
         # id 冲突会让"当前游戏"指错，保存前直接顶掉重复的
         seen = set()
@@ -96,7 +88,7 @@ class GameStore:
 
         active = str(payload.get('active') or '').strip()
         if active not in seen:
-            active = unique[0]['id']
+            active = unique[0]['id'] if unique else ''
 
         data = {'active': active, 'games': unique}
         try:
@@ -113,4 +105,4 @@ class GameStore:
         for g in data['games']:
             if g['id'] == data['active']:
                 return g
-        return data['games'][0]
+        return data['games'][0] if data['games'] else {}

@@ -779,7 +779,7 @@ def create_app(hub, audio_store, life=None, test_chat=None, narrate=None, guidan
             body = await request.json()
         except (ValueError, TypeError):
             raise web.HTTPBadRequest()
-        text = str((body or {}).get('text') or '').strip()[:100] or '大家好，我是大肥鱼，今天也要一起爬塔呀。'
+        text = str((body or {}).get('text') or '').strip()[:100] or '大家好，我是大肥鱼，今天也一起开播呀。'
         if tts is None:
             return web.json_response({'ok': False, 'message': '语音模块没接入'})
         try:

@@ -62,7 +62,7 @@ class Reader:
 
 
 class Adapter(GameAdapter):
-    kind = 'sdv'
+    kind = 'ets2'
     name = 'Fixture'
 
     def __init__(self, ctx):
@@ -83,7 +83,7 @@ class Adapter(GameAdapter):
 
 
 class GameCoreTests(unittest.IsolatedAsyncioTestCase):
-    def runtime(self, *, kind='sdv', global_enabled=True, game_enabled=True,
+    def runtime(self, *, kind='ets2', global_enabled=True, game_enabled=True,
                 plugin_enabled=True, installed=True, registered=True,
                 dry_run=False, live_game=False, offline=False, factory=Adapter):
         self.assertTrue(hasattr(game_api, 'GameRuntime'), 'core game integration is missing')
@@ -217,7 +217,7 @@ class GameCoreTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(diag['status'], 'online')
                 self.assertEqual(diag['latency_ms'], 12.5)
                 self.assertEqual(diag['players_online'], 3)
-                self.assertEqual(diag['kind'], 'sdv')
+                self.assertEqual(diag['kind'], 'ets2')
                 self.assertEqual(diag['query_status'], 'disabled')
                 self.assertFalse(diag['online'], 'optional metadata is not a verified connection')
                 self.assertNotIn('TOKEN', json.dumps(diag))
@@ -245,7 +245,7 @@ class GameCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hub.status['game_diagnostics']['error'], '')
 
     async def test_real_adapters_have_independent_demo_and_reader_protocol(self):
-        for kind in ('sts2', 'sdv', 'ets2', 'ats', 'minecraft'):
+        for kind in ('ets2', 'ats', 'minecraft'):
             with self.subTest(kind=kind), patch.dict(sys.modules):
                 old_path = list(sys.path)
                 try:
@@ -262,8 +262,7 @@ class GameCoreTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsInstance(data['projection'], dict)
                     self.assertEqual(runtime.diagnostics()['kind'], kind)
                     self.assertEqual(hub.status['game_diagnostics']['reader_tasks'], [])
-                    if kind != 'sts2':
-                        self.assertTrue(data['projection']['demo'])
+                    self.assertTrue(data['projection']['demo'])
                 finally:
                     sys.path[:] = old_path
 
@@ -285,11 +284,11 @@ class AppRunTests(unittest.IsolatedAsyncioTestCase):
             created.append(adapter)
             return adapter
         manager = SimpleNamespace(load=lambda: manager, persona_text=lambda: '',
-                                  game_kinds=lambda: {'sdv': {'plugin': 'game-sdv'}} if installed else {},
+                                  game_kinds=lambda: {'ets2': {'plugin': 'game-ets2'}} if installed else {},
                                   create_game=Mock(side_effect=factory), tick_loop=hold,
                                   spawn=Mock())
-        rows = [{'enabled': plugin_enabled, 'manifest': {'id': 'game-sdv', 'type': 'game',
-                                                       'game': {'kind': 'sdv'}}}] if installed else []
+        rows = [{'enabled': plugin_enabled, 'manifest': {'id': 'game-ets2', 'type': 'game',
+                                                        'game': {'kind': 'ets2'}}}] if installed else []
         def create_app(*args, **kwargs):
             captured['stop'] = kwargs['stop_event']
             return object()
@@ -315,7 +314,7 @@ class AppRunTests(unittest.IsolatedAsyncioTestCase):
                 'Brain': Mock(), 'TTS': Mock(),
                 'StreamLife': Mock(return_value=SimpleNamespace(recover=AsyncMock(), event=Mock())),
                 'GameStore': Mock(return_value=SimpleNamespace(active_game=lambda: {
-                    'kind': 'sdv', 'name': 'Fixture', 'enabled': enabled, 'baseUrl': ''})),
+                    'kind': 'ets2', 'name': 'Fixture', 'enabled': enabled, 'baseUrl': ''})),
                 'PluginManager': Mock(return_value=manager), 'worker': worker, 'demo': hold,
                 'create_app': create_app,
             }
@@ -378,8 +377,8 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                 await app.demo(queue, topics, hub, adapter, live_game=live, chat=chat, runtime=runtime)
         return hub, topics, queue
 
-    async def test_non_sts2_demos_use_selected_adapter_without_card_events(self):
-        for kind in ('sdv', 'ets2', 'ats', 'minecraft'):
+    async def test_demos_use_selected_adapter_without_card_events(self):
+        for kind in ('ets2', 'ats', 'minecraft'):
             with self.subTest(kind=kind):
                 adapter = SimpleNamespace(kind=kind, demo_state=lambda c, chat: {
                     'state': {'game': kind}, 'projection': {'screen': 'DEMO', 'kind': kind}})
@@ -395,24 +394,17 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn('格挡', texts)
                 self.assertNotIn('张牌', texts)
 
-    async def test_sts2_demo_preserves_existing_decision_event(self):
-        adapter = SimpleNamespace(kind='sts2', demo_state=lambda c, chat: {
-            'state': {'screen': 'COMBAT'}, 'projection': {'screen': 'COMBAT'}})
-        _, topics, _ = await self.cycle(adapter)
-        self.assertEqual(topics.events[0][0], 'decision_made')
-        self.assertEqual(topics.events[0][1]['data']['action'], 'play_card')
-
     async def test_no_adapter_no_demo_and_real_reader_mode_emit_no_synthetic_decision(self):
-        for adapter, live in ((None, False), (SimpleNamespace(kind='sts2', demo_state=lambda *a, **k: None), False),
-                              (SimpleNamespace(kind='sts2', demo_state=Mock(side_effect=AssertionError())), True)):
+        for adapter, live in ((None, False), (SimpleNamespace(kind='ets2', demo_state=lambda *a, **k: None), False),
+                              (SimpleNamespace(kind='ets2', demo_state=Mock(side_effect=AssertionError())), True)):
             _, topics, _ = await self.cycle(adapter, live=live)
             self.assertEqual(topics.events, [])
             self.assertEqual(topics.states, [])
 
-    async def test_invalid_or_raising_demo_is_isolated_and_not_an_sts2_event(self):
+    async def test_invalid_or_raising_demo_is_isolated_and_not_a_decision_event(self):
         for value in (None, [], {'state': {}}, {'state': [], 'projection': {}}, RuntimeError('TOKEN')):
             factory = Mock(side_effect=value) if isinstance(value, Exception) else Mock(return_value=value)
-            adapter = SimpleNamespace(kind='sdv', demo_state=factory)
+            adapter = SimpleNamespace(kind='ets2', demo_state=factory)
             hub, topics, _ = await self.cycle(adapter)
             self.assertEqual(topics.events, [])
             self.assertEqual(topics.states, [])

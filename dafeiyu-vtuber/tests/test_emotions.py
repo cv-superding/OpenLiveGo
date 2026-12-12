@@ -51,7 +51,7 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_original_and_new_values_preserved(self):
         for emotion in sorted(EXPECTED):
             with self.subTest(emotion=emotion):
-                brain, session = self.make_brain({'text': '小鲸鱼陪你稳稳爬塔。', 'emotion': emotion})
+                brain, session = self.make_brain({'text': '小鲸鱼陪你稳稳看游戏。', 'emotion': emotion})
                 result = await brain.generate(SimpleNamespace(text='一个安全的本地测试话题'), {})
                 self.assertEqual(result['emotion'], emotion)
                 self.assertEqual(len(session.calls), 1)  # A stub call, never a network request.
@@ -59,12 +59,12 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_values_fall_back_without_type_errors(self):
         for emotion in ['unknown', 'Shy', 'cry ', 'starry\n', '', None, True, 42, [], {}, ['happy']]:
             with self.subTest(emotion=emotion):
-                brain, _ = self.make_brain({'text': '继续慢慢看尖塔。', 'emotion': emotion})
+                brain, _ = self.make_brain({'text': '继续慢慢看游戏。', 'emotion': emotion})
                 result = await brain.generate(SimpleNamespace(text='本地测试'), {})
                 self.assertEqual(result['emotion'], 'neutral')
 
     async def test_missing_emotion_falls_back(self):
-        brain, _ = self.make_brain({'text': '继续慢慢看尖塔。'})
+        brain, _ = self.make_brain({'text': '继续慢慢看游戏。'})
         result = await brain.generate(SimpleNamespace(text='本地测试'), {})
         self.assertEqual(result['emotion'], 'neutral')
 
@@ -98,7 +98,7 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
     async def test_game_lines_are_one_short_sentence(self):
         long = '中毒八层还带力量四，这构装体下回合要是强化起来就难顶了。我得先算算这波怎么打。'
         brain, session = self.make_brain({'text': long, 'emotion': 'neutral'})
-        result = await brain.generate(SimpleNamespace(text='牌局', kind='game'), {})
+        result = await brain.generate(SimpleNamespace(text='游戏解说', kind='game'), {})
         self.assertLessEqual(len(result['text']), load_config()['brain']['game_text_chars'])
         self.assertNotIn('我得先算算', result['text'])                     # 只留第一句
         self.assertEqual(result['text'], '中毒八层还带力量四')                 # 超长退到逗号处，不切半个词
@@ -109,7 +109,7 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_chat_reply_calls_the_viewer_by_name(self):
         topic = SimpleNamespace(text='观众 小明 的弹幕：你好', kind='chat', reply_names=('小明',))
-        brain, session = self.make_brain({'text': '你好呀，今天也来看我打牌啦。', 'emotion': 'happy'})
+        brain, session = self.make_brain({'text': '你好呀，今天也来看我玩游戏啦。', 'emotion': 'happy'})
         result = await brain.generate(topic, {})
         self.assertTrue(result['text'].startswith('小明,你好呀'), result['text'])   # 漏了名字：句首补上
         payload = session.calls[0][1]['json']['messages']
@@ -122,7 +122,7 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await brain.generate(two, {}))['text'].startswith('阿花,谢谢支持'))  # 按 to 补回的那位，去掉了粉丝牌括号
         brain, session = self.make_brain({'text': '先防一手', 'emotion': 'neutral'})
         game = await brain.generate(SimpleNamespace(text='牌局', kind='game', reply_names=('小明',)), {})
-        self.assertNotIn('小明', game['text'])                                       # 牌局台词不叫人
+        self.assertNotIn('小明', game['text'])                                       # 游戏解说台词不叫人
         self.assertNotIn('必须原样叫出', session.calls[0][1]['json']['messages'][0]['content'])
 
     async def test_reply_hands_viewer_advice_to_the_board(self):
@@ -138,8 +138,8 @@ class EmotionTests(unittest.IsolatedAsyncioTestCase):
         await brain.generate(topic, {})
         brain, _ = self.make_brain({'text': '先防一手', 'emotion': 'neutral', 'advice': '乱出'})
         brain.on_advice = lambda name, text: heard.append((name, text))
-        await brain.generate(SimpleNamespace(text='牌局', kind='game'), {})
-        self.assertEqual(len(heard), 1)                                            # 闲聊、牌局台词都不算建议
+        await brain.generate(SimpleNamespace(text='游戏解说', kind='game'), {})
+        self.assertEqual(len(heard), 1)                                            # 闲聊、游戏解说都不算建议
 
     async def test_output_safety_still_filters_with_new_emotion(self):
         brain, _ = self.make_brain({'text': 'fake-local-secret-123456', 'emotion': 'cry'})

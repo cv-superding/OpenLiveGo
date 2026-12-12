@@ -14,7 +14,7 @@
 ### speech
 
 ```json
-{"type":"speech","v":1,"ts":1790000000,"id":"uuid","text":"这场精英战可得小心啦！","emotion":"excited","audio_url":"/audio/uuid.mp3","duration_s":3.7,"timeout_s":15.7,"player_id":"active连接ID","visemes":[{"t":0.0,"v":"N"},{"t":0.1,"v":"E"},{"t":0.3,"v":"A"},{"t":3.6,"v":"N"}]}
+{"type":"speech","v":1,"ts":1790000000,"id":"uuid","text":"这一波可得小心啦！","emotion":"excited","audio_url":"/audio/uuid.mp3","duration_s":3.7,"timeout_s":15.7,"player_id":"active连接ID","visemes":[{"t":0.0,"v":"N"},{"t":0.1,"v":"E"},{"t":0.3,"v":"A"},{"t":3.6,"v":"N"}]}
 ```
 
 - `emotion` 只允许以下14个精确小写值：`neutral / happy / excited / surprised / sad / angry / shy / smug / confused / cry / pout / starry / dizzy / playful`。原6种保持不变；缺失、大小写错误、未知值或非字符串均由主播大脑回落为neutral。

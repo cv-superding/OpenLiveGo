@@ -8,8 +8,6 @@ const SCREENS = {
   COMBAT: '战斗中', MAP: '选路线', REWARD: '领奖励', SHOP: '商店', FAKE_MERCHANT: '商店',
   EVENT: '事件', REST: '篝火', REST_SITE: '篝火', TREASURE: '宝箱', CHEST: '宝箱',
   CARD_SELECTION: '选牌', GAME_OVER: '本局结束', MAIN_MENU: '主菜单', CHARACTER_SELECT: '选角色',
-  // 星露谷（NagiBridge）没有尖塔的楼层/血量字段，用通用投影显示地点和时间
-  FARMING: '农场',
 };
 const CHARACTERS = {
   IRONCLAD: '铁甲战士', SILENT: '静默猎手', DEFECT: '故障机器人', REGENT: '储君', NECROBINDER: '亡灵契约师',
@@ -49,9 +47,9 @@ function render(d) {
   const layout = resolveLayout(d.layout);
   applyCanvas(layout.canvas);
   place(card, layout.status);
-  const [title, ...rest] = String(d.banner || '大肥鱼的深海尖塔电台').split(' · ');
+  const [title, ...rest] = String(d.banner || '大肥鱼的深海电台').split(' · ');
   $('title').textContent = title;
-  $('tagline').textContent = rest.join(' · ') || 'AI 主播 · 杀戮尖塔2 实况';
+  $('tagline').textContent = rest.join(' · ') || 'AI 主播 · 游戏实况';
 
   const live = $('live');
   live.className = 'live';
