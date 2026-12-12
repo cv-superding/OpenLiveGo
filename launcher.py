@@ -769,7 +769,7 @@ class Api:
             pass  # 连不上通常就是空闲；TIME_WAIT 也不会误报
         py = self._venv_python()
         if not py.is_file():
-            return {'ok': False, 'message': '虚拟环境不存在，先在环境页点「一键配齐」'}
+            return {'ok': False, 'message': '虚拟环境不存在，先在环境页点「一键配置环境」'}
         missing = self._env_missing(mode)
         if missing:
             return {'ok': False, 'needsConfig': True, 'mode': mode,
@@ -1720,7 +1720,7 @@ class Api:
             self._push('setSetupStep', 'config', 'done' if env_ok else 'warn',
                        '已就绪' if env_ok else '缺少 .env')
             self._push('setProgress', 100, '环境已配齐')
-            self._log('一键配齐环境完成', 'ok')
+            self._log('一键配置环境完成', 'ok')
             message = '环境已配齐：Python 依赖已就绪'
             if warnings:
                 message += '；注意：' + '；'.join(warnings)
@@ -1930,7 +1930,7 @@ class Api:
         if python.is_file():
             message = f'环境目录已切换：{folder}'
         else:
-            message = f'环境目录已切换：{folder}；点「一键配齐」安装依赖'
+            message = f'环境目录已切换：{folder}；点「一键配置环境」安装依赖'
         return {'ok': True, 'path': str(folder), 'isCustom': True, 'message': message}
 
     def reset_venv_folder(self) -> dict:
