@@ -170,12 +170,13 @@ body {
 .main { flex: 1; min-width: 0; display: flex; }
 
 .panel {
+  --panel-pad-top: 24px;
   display: none;
   flex-direction: column;
   align-items: center;
   width: 100%;
   height: 100%;
-  padding: 24px 28px 36px;
+  padding: var(--panel-pad-top) 28px 36px;
   overflow: auto;
 }
 
@@ -1461,6 +1462,27 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .obs-summary-actions .btn { height: var(--h-sm); padding: 0 11px; font-size: 12px; border-radius: var(--r-s); }
 .obs-summary-actions .btn:disabled { background: var(--sunk); border-color: var(--line); color: var(--text-3); opacity: 1; }
 
+/* 主操作放在页面顶部并吸顶：滚进布局预览里拖色块时也能直接应用，不用回到页面最底下。
+   面板自带顶部内边距，粘住时要连那段内边距一起盖住，否则滚上来的内容会从按钮上方露出来。 */
+.obs-actionbar {
+  position: sticky;
+  top: calc(-1 * var(--panel-pad-top, 24px));
+  z-index: 4;
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.obs-actionbar .actions { margin-top: 0; }
+.obs-actionbar .progress-wrap { margin: 0 0 10px; }
+.obs-actionbar .test-tip { margin: 8px 0 0; }
+
+/* 极矮的窗口吸顶会吃掉大半个可视区，退回普通流 */
+@media (max-height: 540px) {
+  .obs-actionbar { position: static; }
+}
+
 .obs-files { margin: 12px 0 4px; }
 
 .obs-files > summary {
@@ -2396,7 +2418,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 }
 
 @media (max-width: 980px) {
-  .panel { padding: 20px 20px 28px; }
+  .panel { --panel-pad-top: 20px; padding: 20px 20px 28px; }
   #panel-games { padding: 0 20px; }
   .cards, .cards.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-hero { flex-wrap: wrap; }
@@ -2418,7 +2440,7 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
   .logo-text, .nav-item span:last-child, .health span:last-child { display: none; }
   .nav-item { justify-content: center; padding: 0; }
   .health { justify-content: center; padding: 7px 0; }
-  .panel { padding: 18px 16px 24px; }
+  .panel { --panel-pad-top: 18px; padding: 18px 16px 24px; }
   #panel-games { padding: 0 16px; }
   .page-head h1 { font-size: 20px; }
   .env-guide-head { flex-direction: column; align-items: flex-start; }

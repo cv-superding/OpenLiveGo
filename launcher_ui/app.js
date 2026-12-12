@@ -484,11 +484,14 @@ function renderEnvSettingUp() {
   }
 }
 
-function setProgress(pct, text) {
+// scope：env 只写环境页的进度卡片，obs 只写 OBS 页的操作条，both（默认）两处都写。
+// 环境检查/装依赖的进度不该出现在 OBS 页，生成场景的进度也不该出现在环境页。
+function setProgress(pct, text, scope = 'both') {
   clearTimeout(progressHideTimer);
   const value = Math.max(0, Math.min(100, Number(pct) || 0));
-  const bars = [['progressWrap', 'progressFill', 'progressText'],
-                ['obsProgressWrap', 'obsProgressFill', 'obsProgressText']];
+  const bars = [];
+  if (scope !== 'obs') bars.push(['progressWrap', 'progressFill', 'progressText']);
+  if (scope !== 'env') bars.push(['obsProgressWrap', 'obsProgressFill', 'obsProgressText']);
   for (const [wrap, fill, label] of bars) {
     const box = $(wrap);
     if (!box) continue;
@@ -496,10 +499,12 @@ function setProgress(pct, text) {
     $(fill).style.width = `${value}%`;
     $(label).textContent = text || '';
   }
-  const main = $('progressWrap');
-  if (main) main.dataset.state = value >= 100 ? 'done' : 'running';
-  const percent = $('progressPct');
-  if (percent) percent.textContent = `${Math.round(value)}%`;
+  if (scope !== 'obs') {
+    const main = $('progressWrap');
+    if (main) main.dataset.state = value >= 100 ? 'done' : 'running';
+    const percent = $('progressPct');
+    if (percent) percent.textContent = `${Math.round(value)}%`;
+  }
 }
 
 function hideProgress(delay = 0) {
@@ -3138,14 +3143,14 @@ async function setupAll() {
   resetSetupSteps();
   showSetupStages();
   renderEnvSettingUp();
-  setProgress(1, '检查运行环境…');
+  setProgress(1, '检查运行环境…', 'env');
   appendLog('开始一键配置环境：虚拟环境 → Python 依赖 → 外部程序', '');
   try {
     const result = await api.setup_environment();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     for (const warning of result.warnings || []) appendLog(`提示：${warning}`, 'warn');
     if (result.ok) {
-      setProgress(100, '环境已配齐');
+      setProgress(100, '环境已配齐', 'env');
       hideProgress(1800);
     } else {
       hideProgress(0);
@@ -3518,13 +3523,13 @@ async function installDependencies() {
   resetSetupSteps();
   showSetupStages();
   renderEnvSettingUp();
-  setProgress(2, '准备安装依赖…');
+  setProgress(2, '准备安装依赖…', 'env');
   appendLog('开始安装 / 修复 Python 依赖…', '');
   try {
     const result = await api.install_dependencies();
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     if (result.ok) {
-      setProgress(100, '依赖安装完成');
+      setProgress(100, '依赖安装完成', 'env');
       hideProgress(1500);
     } else {
       hideProgress(0);
@@ -4217,11 +4222,11 @@ async function saveObs(generate = false, openAfter = false) {
         return saved;
       }
       if (saved.obsRunning) return fail('布局已保存，但 OBS 正在运行；先完全退出 OBS 再应用场景。');
-      setProgress(3, '生成 OBS 场景…');
+      setProgress(3, '生成 OBS 场景…', 'obs');
       result = await api.make_obs_scene();
       if (!result || !result.ok) return fail(result?.message || '生成 OBS 场景失败，未打开 OBS');
       appendLog(result.message || 'OBS 场景已生成', 'ok');
-      setProgress(100, 'OBS 场景已生成');
+      setProgress(100, 'OBS 场景已生成', 'obs');
       hideProgress(1400);
       obsDirty = false;
       await loadObs(false, true);

@@ -2032,6 +2032,26 @@ class LauncherStructureTests(unittest.TestCase):
         for control in ('testText', 'mediaPrompt', 'musicQuery', 'chatLog', 'mediaHistory'):
             self.assertEqual(self.html.count(f'id="{control}"'), 1, f'{control} must exist exactly once')
 
+    def test_obs_actions_are_not_buried_at_the_bottom(self):
+        bar = self.html.index('id="obsActionBar"')
+        self.assertLess(bar, self.html.index('id="obsPresets"'),
+                        'the OBS actions must sit above the presets, not under the layout editor')
+        self.assertLess(bar, self.html.index('id="obsCustom"'))
+        for button in ('btnObsApply', 'btnObsSave', 'btnObsPreview', 'btnObsRestart'):
+            self.assertGreater(self.html.index(f'id="{button}"'), bar,
+                               f'{button} must live in the top action bar')
+
+    def test_obs_actionbar_sticks_while_scrolling(self):
+        block = self.css[self.css.index('.obs-actionbar {'):].split('}')[0]
+        self.assertIn('position: sticky', block)
+        self.assertIn('var(--panel-pad-top', block,
+                      'the sticky offset must cover the panel top padding, or content peeks above it')
+
+    def test_env_progress_does_not_leak_into_the_obs_bar(self):
+        self.assertIn("setProgress(1, '检查运行环境…', 'env')", self.js)
+        self.assertIn("setProgress(2, '准备安装依赖…', 'env')", self.js)
+        self.assertIn("setProgress(3, '生成 OBS 场景…', 'obs')", self.js)
+
 
 if __name__ == '__main__':
     unittest.main()
