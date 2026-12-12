@@ -122,7 +122,7 @@ function parse(text, parent) {
 function fixture() {
   const doc = new Element('document', null); doc.doc = doc; doc.focusCalls = []; doc.scrollCalls = []; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
   parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
-  const logs = []; const confirmations = []; const win = { innerHeight: 640, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
+  const logs = []; const confirmations = []; const win = { innerHeight: 640, innerWidth: 1095, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
   const sandbox = { document: doc, window: win, console, atob, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
   const ctx = vm.createContext(sandbox); vm.runInContext(source, ctx, { filename: 'app.js' });
   const run = s => vm.runInContext(s, ctx);
@@ -136,7 +136,7 @@ function fixture() {
     run('loadAvatarPacks = loadEnvForm = loadPaths = loadNetwork = refresh = async () => {};');
     run('bind();');
   }
-  return { ctx, run, doc, $, api, logs, confirmations, settings, render, bind };
+  return { ctx, run, doc, $, api, win, logs, confirmations, settings, render, bind };
 }
 const deferred = () => { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; }); return {promise, resolve, reject}; };
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -1776,6 +1776,52 @@ tests.setup_progress_detail_never_leaks_outside_the_progress_card = async h => {
   assert.equal(h.$('progressDetail').textContent, 'Collecting aiohttp');
 };
 
+tests.plugin_action_feedback_stays_inside_the_fixed_action_row = async h => {
+  h.bind(); h.api.list_plugins = async () => ({ok:true, items:[samplePlugin]}); await h.run('loadPlugins()');
+  const card = () => h.$('pluginGrid').querySelector(`[data-plugin-id="${samplePlugin.id}"]`);
+  const slot = () => card().querySelector('.plugin-actions .plugin-feedback');
+  const shape = () => card().children.map(x => x.className).join('|');
+  const before = shape();
+  assert.equal(card().children.filter(x => x.classList.contains('plugin-feedback')).length, 0, '反馈不能是卡片的直接子节点');
+  assert.equal(slot().textContent, '');
+  h.run(`setPluginFeedback('森林绿：正在安装…', 'idle', '${samplePlugin.id}')`);
+  h.run('renderPlugins()');
+  assert.equal(slot().textContent, '森林绿：正在安装…');
+  assert.equal(slot().dataset.tone, 'idle');
+  assert.equal(slot().getAttribute('role'), 'status');
+  assert.equal(shape(), before, '点安装前后卡片结构不变，高度才不会变');
+  assert.equal(h.$('pluginHint').textContent, '森林绿：正在安装…');
+  assert.equal(h.$('pluginHint').title, '森林绿：正在安装…');
+};
+tests.game_nav_is_visible_before_plugins_finish_loading = async h => {
+  assert.equal(h.$('navGames').hidden, false, '启动就显示，不能等插件列表回来才出现');
+  assert.equal(h.$('navGames').getAttribute('hidden'), null);
+  h.bind();
+  assert.equal(h.$('navGames').hidden, false);
+};
+tests.titlebar_drives_window_buttons_and_breadcrumb = async h => {
+  const calls = [];
+  h.api.window_command = async (action) => { calls.push(action); return {ok:true}; };
+  h.api.window_set_metrics = async (...args) => { calls.push(['metrics', ...args]); return {ok:true}; };
+  h.api.window_state = async () => ({ok:true, maximized:false});
+  h.bind();
+  const metrics = calls.filter(x => Array.isArray(x));
+  assert.equal(metrics.length, 1, '标题栏几何要报给 Python，否则不知道哪里算标题栏');
+  assert.equal(metrics[0].length, 5, '缩放、标题栏高、按钮区宽、视口宽');
+  assert.equal(metrics[0][4], h.win.innerWidth, '视口宽度用来把 CSS 像素换算成窗口坐标');
+  assert.equal(h.$('titlebarPage').textContent, '环境');
+  h.run("switchTab('games')");
+  assert.equal(h.$('titlebarPage').textContent, '游戏');
+  h.run("setWindowState('maximized')");
+  assert.equal(h.$('titlebar').classList.contains('is-maximized'), true);
+  assert.equal(h.$('btnWinMax').title, '向下还原');
+  h.run("setWindowState('normal')");
+  assert.equal(h.$('titlebar').classList.contains('is-maximized'), false);
+  assert.equal(h.$('btnWinMax').title, '最大化');
+  await h.$('btnWinMin').emit('click'); await h.$('btnWinMax').emit('click'); await h.$('btnWinClose').emit('click');
+  assert.deepEqual(calls.filter(x => typeof x === 'string'), ['minimize', 'toggle-maximize', 'close']);
+};
+
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -1924,6 +1970,9 @@ for _name in (
     'env_next_step_jump_stays_a_jump_for_later_steps',
     'setup_progress_shows_stage_percent_and_live_detail',
     'setup_progress_detail_never_leaks_outside_the_progress_card',
+    'plugin_action_feedback_stays_inside_the_fixed_action_row',
+    'game_nav_is_visible_before_plugins_finish_loading',
+    'titlebar_drives_window_buttons_and_breadcrumb',
 ):
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 
@@ -1995,6 +2044,35 @@ class LauncherStructureTests(unittest.TestCase):
         self.assertIn("setProgress(1, '检查运行环境…', 'env')", self.js)
         self.assertIn("setProgress(2, '准备安装依赖…', 'env')", self.js)
         self.assertIn("setProgress(3, '生成 OBS 场景…', 'obs')", self.js)
+
+    def test_titlebar_replaces_the_native_caption(self):
+        self.assertLess(self.html.index('id="titlebar"'), self.html.index('class="app"'),
+                        'the custom title bar must sit above the app shell')
+        for control in ('btnWinMin', 'btnWinMax', 'btnWinClose'):
+            self.assertEqual(self.html.count(f'id="{control}"'), 1)
+        block = self.css[self.css.index('.titlebar {'):].split('}')[0]
+        self.assertIn('height: 48px', block)
+        self.assertNotIn('border-bottom', block, 'the title bar is one piece with the app, no divider under it')
+        side = self.css[self.css.index('.titlebar-side {'):].split('}')[0]
+        self.assertIn('var(--sidebar)', side)
+        self.assertIn('border-right', side)
+
+    def test_page_hands_titlebar_and_edge_presses_to_the_window(self):
+        """页面盖满整个窗口，系统收不到标题栏和边框的鼠标消息，必须由页面转过去。"""
+        self.assertIn('class="resize-layer"', self.html)
+        for edge in ('top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'):
+            self.assertEqual(self.html.count(f'data-edge="{edge}"'), 1)
+            self.assertIn(f'i[data-edge="{edge}"]', self.css)
+        for call in ("fire('window_drag')", "fire('window_dblclick')", "fire('window_resize'"):
+            self.assertIn(call, self.js)
+        self.assertIn("onControls(event)", self.js, 'the window buttons must never start a drag')
+        self.assertIn('body.is-maximized .resize-layer', self.css)
+
+    def test_plugin_status_lines_never_change_height(self):
+        block = self.css[self.css.index('#pluginListStatus,'):].split('}')[0]
+        self.assertIn('height: 1.6em', block)
+        self.assertIn('text-overflow: ellipsis', block)
+        self.assertIn('.plugin-actions .plugin-feedback', self.css)
 
 
 if __name__ == '__main__':

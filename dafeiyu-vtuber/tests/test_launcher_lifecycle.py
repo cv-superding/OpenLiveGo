@@ -1,8 +1,10 @@
 """启动器回归：只用临时配置和受控子进程，不启动真实服务。"""
 
+import ctypes
 import importlib.util
 import io
 import json
+from ctypes import wintypes
 from pathlib import Path
 import sys
 import tempfile
@@ -236,6 +238,99 @@ class LauncherLayoutTests(unittest.TestCase):
             self.assertGreaterEqual(rect['height'], 1)
             self.assertLessEqual(rect['left'] + rect['width'], 320)
             self.assertLessEqual(rect['top'] + rect['height'], 320)
+
+
+class LauncherWindowControlTests(unittest.TestCase):
+    def test_window_api_is_inert_without_a_native_window(self):
+        launcher._state['window'] = None
+        api = launcher.Api()
+        self.assertEqual(api.window_state(), {'ok': False, 'maximized': False})
+        self.assertEqual(api.window_command('minimize'), {'ok': False})
+        self.assertEqual(api.window_command('close'), {'ok': False})
+        self.assertEqual(api.window_drag(), {'ok': False})
+        self.assertEqual(api.window_dblclick(), {'ok': False})
+        self.assertEqual(api.window_resize('bottom-right'), {'ok': False})
+        self.assertEqual(api.window_set_metrics(1.25, 40, 138), {'ok': True})
+
+    def test_frame_command_maps_every_resize_edge(self):
+        frame = launcher.launcher_frame
+        self.assertEqual(set(frame._EDGES), {'left', 'right', 'top', 'bottom', 'top-left', 'top-right',
+                                             'bottom-left', 'bottom-right'})
+        self.assertEqual(frame._EDGES['top-left'], frame._HTTOPLEFT)
+        self.assertEqual(frame._EDGES['bottom-right'], frame._HTBOTTOMRIGHT)
+        self.assertFalse(frame.command(0, 'resize-left'), 'no window handle, no message')
+
+    def test_main_hands_the_custom_frame_worker_to_webview(self):
+        started = {}
+        with patch.object(launcher.webview, 'create_window', lambda *a, **k: object(), create=True), \
+                patch.object(launcher.webview, 'start', lambda fn: started.setdefault('fn', fn), create=True):
+            launcher.main()
+        self.assertIs(started['fn'], launcher._startup_worker)
+
+    def test_frame_metrics_accept_page_geometry_and_reject_garbage(self):
+        frame = launcher.launcher_frame
+        frame.set_metrics(1.25, 44, 138, 1095)
+        self.assertEqual((frame._state['dpr'], frame._state['bar'], frame._state['inset'], frame._state['inner']),
+                         (1.25, 44.0, 138.0, 1095.0))
+        frame.set_metrics('x', None, object(), object())
+        self.assertEqual((frame._state['dpr'], frame._state['bar'], frame._state['inset'], frame._state['inner']),
+                         (1.25, 44.0, 138.0, 1095.0))
+        frame.set_metrics(1.0, 40, 138)
+        self.assertEqual(frame._state['inner'], 0.0)
+
+    def test_frame_forwards_a_press_with_the_capture_released_and_the_real_cursor(self):
+        """系统拖动循环自己管捕获、按真实光标位置算起点：少一样窗口都不会动。"""
+        frame = launcher.launcher_frame
+        started, skipped = frame._state['drag_started'], frame._state['drag_skipped']
+
+        class FakeUser32:
+            def __init__(self, down):
+                self.down = down
+                self.calls = []
+
+            def GetAsyncKeyState(self, vk):
+                self.calls.append(('key', vk))
+                return 0x8000 if self.down else 0
+
+            def ReleaseCapture(self):
+                self.calls.append(('release',))
+                return True
+
+            def GetCursorPos(self, ref):
+                point = ctypes.cast(ref, ctypes.POINTER(wintypes.POINT)).contents
+                point.x, point.y = 2400, -128
+                return True
+
+            def CallWindowProcW(self, old, hwnd, msg, wparam, lparam):
+                self.calls.append(('call', old, hwnd, msg, wparam, lparam))
+                return 7
+
+        pressed = FakeUser32(True)
+        result = frame._forward_press(pressed, 99, 1234, frame._HTCAPTION, frame._WM_NCLBUTTONDOWN)
+        self.assertEqual(result, 7)
+        self.assertEqual(pressed.calls, [
+            ('key', frame._VK_LBUTTON), ('release',),
+            ('call', 99, 1234, frame._WM_NCLBUTTONDOWN, frame._HTCAPTION, ((-128 & 0xFFFF) << 16) | 2400),
+        ])
+        self.assertEqual(frame._state['drag_started'], started + 1)
+
+        released = FakeUser32(False)
+        self.assertEqual(frame._forward_press(released, 99, 1234, frame._HTRIGHT, frame._WM_NCLBUTTONDOWN), 0)
+        self.assertEqual(released.calls, [('key', frame._VK_LBUTTON)])
+        self.assertEqual(frame._state['drag_skipped'], skipped + 1)
+
+        double = FakeUser32(True)
+        frame._forward_press(double, 99, 1234, frame._HTCAPTION, frame._WM_NCLBUTTONDBLCLK)
+        self.assertNotIn(('release',), double.calls, '双击不需要放捕获，页面还要收到鼠标松开')
+        self.assertEqual(frame._state['drag_started'], started + 1)
+
+    def test_window_handle_never_matches_another_process_window(self):
+        """标题和正在运行的旧版本完全一样，按标题找会改到别人的窗口上。"""
+        launcher._state['window'] = None
+        self.assertEqual(launcher._window_hwnd(), 0)
+        launcher._state['window'] = types.SimpleNamespace(title='DaFeiYu-Live · 大肥鱼直播助手')
+        self.assertEqual(launcher._window_hwnd(), 0, 'the same title in another process must never match')
+        launcher._state['window'] = None
 
 
 if __name__ == '__main__':

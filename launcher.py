@@ -31,6 +31,7 @@ from pathlib import Path
 
 import webview
 
+import launcher_frame
 import launcher_paths
 
 
@@ -306,6 +307,113 @@ def _icon_worker():
         if apply_window_icon():
             return
         time.sleep(0.3)
+
+
+def _push_ui(fn: str, *args) -> None:
+    """把界面更新塞进队列，由后台线程合并后再进页面。
+
+    日志按批送（window.appendLogs），进度/状态只保留最新一条。
+    这样即使 pip 日志刷屏，也不会在窗口最大化时阻塞窗口消息循环。
+    """
+    if not _state['window']:
+        return
+    global _push_worker_started
+    with _push_lock:
+        if fn == 'appendLog':
+            text = str(args[0]) if args else ''
+            tone = str(args[1]) if len(args) > 1 else ''
+            _push_logs.append([text, tone])
+            if len(_push_logs) > 600:
+                del _push_logs[:-600]
+        else:
+            _push_pending[fn] = args
+        start_worker = not _push_worker_started
+        if start_worker:
+            _push_worker_started = True
+    if start_worker:
+        threading.Thread(target=_push_loop, name='launcher-ui-push', daemon=True).start()
+    _push_event.set()
+
+
+def _window_hwnd() -> int:
+    """本进程窗口的句柄：只认本进程里的 WinForms 窗体。
+
+    标题和正在运行的旧版本完全一样，只按标题找会把别人的窗口改掉。
+    也不能从后台线程去读 WinForms 窗体的 Handle：句柄还没建时那等于让后台线程
+    替 UI 线程建窗口，两个线程互相等，启动器直接卡死。
+    读类名不发消息，不会被正在建窗口的 UI 线程卡住。
+    """
+    window = _state.get('window')
+    if window is None:
+        return 0
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM), wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+
+    pid = os.getpid()
+    forms: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        owner = wintypes.DWORD()
+        if user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) != 0 and owner.value != pid:
+            return True
+        name = ctypes.create_unicode_buffer(256)
+        if not user32.GetClassNameW(hwnd, name, 256) or not name.value.startswith('WindowsForms10.'):
+            return True
+        forms.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    if len(forms) <= 1:
+        return forms[0] if forms else 0
+    title = getattr(window, 'title', '') or ''
+    for hwnd in forms:  # 进程里不止一个窗体时，再按标题挑
+        text = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, text, 256)
+        if text.value == title:
+            return hwnd
+    return forms[0]
+
+
+def _frame_state(maximized: bool) -> None:
+    _push_ui('setWindowState', 'maximized' if maximized else 'normal')
+
+
+def _frame_worker() -> None:
+    # 句柄一出现就装外框；窗口先隐藏着，等系统标题栏真的没了再显示，不会闪一下
+    for _ in range(120):
+        hwnd = _window_hwnd()
+        if hwnd and launcher_frame.install(hwnd, _frame_state) and launcher_frame.frame_applied(hwnd):
+            return
+        time.sleep(0.05)
+
+
+def _show_window() -> None:
+    window = _state.get('window')
+    if window is None:
+        return
+    try:
+        window.show()
+    except Exception:
+        pass
+
+
+def _startup_worker() -> None:
+    try:
+        _frame_worker()
+    finally:
+        _show_window()
+    _icon_worker()
 
 
 class Api:
@@ -2054,29 +2162,40 @@ class Api:
     # --- 往页面推消息 ---
 
     def _push(self, fn: str, *args) -> None:
-        """把界面更新塞进队列，由后台线程合并后再进页面。
+        _push_ui(fn, *args)
 
-        日志按批送（window.appendLogs），进度/状态只保留最新一条。
-        这样即使 pip 日志刷屏，也不会在窗口最大化时阻塞窗口消息循环。
-        """
-        if not _state['window']:
-            return
-        global _push_worker_started
-        with _push_lock:
-            if fn == 'appendLog':
-                text = str(args[0]) if args else ''
-                tone = str(args[1]) if len(args) > 1 else ''
-                _push_logs.append([text, tone])
-                if len(_push_logs) > 600:
-                    del _push_logs[:-600]
-            else:
-                _push_pending[fn] = args
-            start_worker = not _push_worker_started
-            if start_worker:
-                _push_worker_started = True
-        if start_worker:
-            threading.Thread(target=_push_loop, name='launcher-ui-push', daemon=True).start()
-        _push_event.set()
+    # --- 窗口控制（页面顶部的一体化标题栏） ---
+
+    def window_state(self) -> dict:
+        hwnd = _window_hwnd()
+        if not hwnd:
+            return {'ok': False, 'maximized': False}
+        return {'ok': True, 'maximized': launcher_frame.is_maximized(hwnd)}
+
+    def window_set_metrics(self, dpr, bar, inset, inner=0) -> dict:
+        """页面量到的标题栏高度、右侧窗口按钮区宽度和视口宽度（CSS px），用来判定哪里算标题栏。"""
+        launcher_frame.set_metrics(dpr, bar, inset, inner)
+        return {'ok': True}
+
+    def window_command(self, action: str) -> dict:
+        """minimize / toggle-maximize / close，走系统命令，和点系统标题栏一样。"""
+        hwnd = _window_hwnd()
+        return {'ok': bool(hwnd) and launcher_frame.command(hwnd, action)}
+
+    def window_drag(self) -> dict:
+        """标题栏按下：交给系统开始拖动，贴边吸附、拖出最大化自动还原都是系统行为。"""
+        hwnd = _window_hwnd()
+        return {'ok': bool(hwnd) and launcher_frame.command(hwnd, 'drag')}
+
+    def window_dblclick(self) -> dict:
+        """标题栏双击：交给系统最大化 / 还原。"""
+        hwnd = _window_hwnd()
+        return {'ok': bool(hwnd) and launcher_frame.command(hwnd, 'dblclick')}
+
+    def window_resize(self, edge: str) -> dict:
+        """窗口边缘按下：交给系统开始缩放，edge 是 left / right / top / bottom / 四个角。"""
+        hwnd = _window_hwnd()
+        return {'ok': bool(hwnd) and launcher_frame.command(hwnd, f'resize-{edge}')}
 
     def _log(self, text: str, tone: str = '') -> None:
         self._push('appendLog', text, tone)
@@ -2094,9 +2213,10 @@ def main():
         height=height,
         min_size=(900, 640),
         background_color='#f4f5f7',
+        hidden=True,   # 先不显示：等标题栏外框装好再 show，系统标题栏不会闪一下
     )
     _state['window'] = window
-    webview.start(_icon_worker)
+    webview.start(_startup_worker)
 
 
 if __name__ == '__main__':

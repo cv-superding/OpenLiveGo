@@ -2024,6 +2024,7 @@ function switchTab(name) {
   });
   const panel = document.querySelector('.panel.is-active');
   if (panel) panel.scrollTop = 0;
+  syncTitlebarPage(name);
   if (name === 'console') {
     startPolling();
     loadMusic();
@@ -4203,6 +4204,7 @@ function setPluginFeedback(text, tone = '', id = '') {
     if (!slot) continue;
     slot.textContent = text;
     slot.dataset.tone = tone;
+    slot.title = text;
   }
 }
 
@@ -4609,11 +4611,6 @@ function renderPlugins() {
       badges.appendChild(warning);
     }
     card.appendChild(badges);
-    if (pluginFeedback.id === item.id && pluginFeedback.text) {
-      const result = document.createElement('p'); result.className = 'plugin-feedback'; result.dataset.tone = pluginFeedback.tone;
-      result.textContent = pluginFeedback.text; result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite');
-      card.appendChild(result);
-    }
 
     const desc = document.createElement('p');
     desc.className = 'plugin-desc';
@@ -4672,6 +4669,15 @@ function renderPlugins() {
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
     }
     addAction('详情', 'detail', 'quiet');
+    // 操作反馈放在按钮行右侧的固定槽位里：槽位常驻、只占一行，
+    // 点「安装」前后卡片高度不变，同一行其它卡片不会被顶下去
+    const feedback = document.createElement('p');
+    feedback.className = 'plugin-feedback';
+    feedback.dataset.tone = pluginFeedback.id === item.id ? pluginFeedback.tone : '';
+    feedback.textContent = pluginFeedback.id === item.id ? pluginFeedback.text : '';
+    feedback.title = feedback.textContent;
+    if (feedback.textContent) { feedback.setAttribute('role', 'status'); feedback.setAttribute('aria-live', 'polite'); }
+    actions.appendChild(feedback);
     card.appendChild(actions);
     grid.appendChild(card);
   }
@@ -5095,8 +5101,87 @@ function bind() {
   $('btnApplyTheme').addEventListener('click', () => changeLauncherTheme($('launcherTheme').value));
   $('btnResetTheme').addEventListener('click', () => changeLauncherTheme(''));
   $('btnFindThemes').addEventListener('click', () => { $('pluginType').value = 'theme'; switchTab('plugins'); });
+  initTitlebar();
   syncGuideNav();
   refresh();
+}
+
+/* ---------- 一体化标题栏 ---------- */
+
+function setWindowState(state) {
+  const bar = $('titlebar');
+  if (!bar) return;
+  const maximized = state === 'maximized';
+  bar.classList.toggle('is-maximized', maximized);
+  document.body.classList.toggle('is-maximized', maximized);   // 最大化后边缘不能再缩放
+  const max = $('btnWinMax');
+  if (max) {
+    max.title = maximized ? '向下还原' : '最大化';
+    max.setAttribute('aria-label', max.title);
+  }
+}
+
+function syncTitlebarPage(name) {
+  const page = $('titlebarPage');
+  const label = document.querySelector(`.nav-item[data-tab="${name}"] span`);
+  if (page && label) page.textContent = label.textContent.trim();
+}
+
+function initTitlebar() {
+  const bar = $('titlebar');
+  if (!bar || !api) return;
+  // 标题栏高度和右侧按钮区宽度交给 Python，用来判定哪块算标题栏（拖动、双击最大化）
+  const report = () => {
+    const controls = $('titlebarControls');
+    const height = bar.getBoundingClientRect().height || 40;
+    const inset = controls ? controls.getBoundingClientRect().width : 0;
+    const call = api.window_set_metrics?.(window.devicePixelRatio || 1, height, inset, window.innerWidth || 0);
+    if (call && typeof call.catch === 'function') call.catch(() => {});
+  };
+  $('btnWinMin')?.addEventListener('click', () => api.window_command?.('minimize'));
+  $('btnWinMax')?.addEventListener('click', () => api.window_command?.('toggle-maximize'));
+  $('btnWinClose')?.addEventListener('click', () => api.window_command?.('close'));
+  // 页面盖满整个窗口，系统收不到标题栏和边框上的鼠标消息：转过去之后，
+  // 拖动、贴边吸附、双击最大化、边缘缩放全是系统行为。
+  // 标题栏按下先记着，鼠标移出 4px 才让系统开始拖动；原地点击不拖，双击照常触发。
+  const fire = (name, arg) => {
+    const call = arg === undefined ? api[name]?.() : api[name]?.(arg);
+    if (call && typeof call.catch === 'function') call.catch(() => {});
+  };
+  const controls = $('titlebarControls');
+  const onControls = (event) => Boolean(controls && controls.contains(event.target));
+  let press = null;
+  bar.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || onControls(event)) return;
+    event.preventDefault();   // 不选文字、不拖图片
+    press = { x: event.screenX, y: event.screenY };
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (!press) return;
+    if (event.buttons !== 1 || Math.abs(event.screenX - press.x) + Math.abs(event.screenY - press.y) < 4) return;
+    press = null;
+    fire('window_drag');
+  });
+  window.addEventListener('mouseup', () => { press = null; });
+  bar.addEventListener('dblclick', (event) => {
+    if (onControls(event)) return;
+    fire('window_dblclick');
+  });
+  document.querySelectorAll('.resize-layer i').forEach((strip) => {
+    strip.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      fire('window_resize', strip.dataset.edge);
+    });
+  });
+  window.addEventListener('resize', report);
+  report();
+  if (typeof api.window_state === 'function') {
+    api.window_state()
+      .then((state) => { if (state && state.ok) setWindowState(state.maximized ? 'maximized' : 'normal'); })
+      .catch(() => {});
+  }
 }
 
 window.addEventListener('pywebviewready', () => {
@@ -5111,4 +5196,5 @@ window.setSetupStep = setSetupStep;
 window.appendLog = appendLog;
 window.appendLogs = appendLogs;
 window.applyCheck = renderCheck;
+window.setWindowState = setWindowState;
 window.switchTab = switchTab;   // 便于用 URL hash 直接定位到某个页签
