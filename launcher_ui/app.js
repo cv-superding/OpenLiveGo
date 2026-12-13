@@ -4471,7 +4471,7 @@ function openPluginDetail(item) {
   };
   addLink('GitHub', item.repository);
   if (item.homepage && item.homepage !== item.repository) addLink('主页', item.homepage);
-  if (item.game && item.game.kind) addLink('插件市场', 'https://github.com/cv-superding/DaFeiYu-Live-Plugin-market');
+  if (item.game && item.game.kind) addLink('插件市场', 'https://github.com/cv-superding/OpenLive-plugin-market');
 
   const readme = $('pdReadme');
   readme.innerHTML = item.readme

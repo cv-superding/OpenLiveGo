@@ -276,7 +276,7 @@ start.bat --install-only
 
 ### 8.2 私有市场不必改成公开仓库
 
-[DaFeiYu-Live-Plugin-market](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market) 可以保持私有。先取得有访问权限的 checkout 或维护者提供的本地构建产物，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
+[OpenLive-plugin-market](https://github.com/cv-superding/OpenLive-plugin-market) 可以保持私有。先取得有访问权限的 checkout 或维护者提供的本地构建产物，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
 
 - 本地 catalog 按 `package` 的相对路径查找 ZIP，并校验 `sha256`；仅有 `plugins/` 源码目录还不够。
 - 目录中没有对应 ZIP 时先解决制品缺失，不用手工复制到 installed 绕过校验；源码新增也不等于 ZIP 已发布。
@@ -441,4 +441,4 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 
 许可证、依赖与可用性是不同维度：目录存在、插件可安装、诊断正常都不代表取得第三方许可，也不代表包已发布。启动器与桌面宠物沿用项目既有许可说明，不把整个组合项目重新宣称为同一个许可证。
 
-进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
+进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/OpenLive-plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
