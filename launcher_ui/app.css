@@ -195,19 +195,16 @@ body.is-maximized .resize-layer { display: none; }
 }
 
 .logo-mark {
-  /* 纯 alpha 蒙版：颜色跟着文字走，深浅主题都不用换图 */
-  width: 22px;
-  height: 22px;
+  /* 直接用润色后的彩色图标：渐变底 + 柔和投影，跟任务栏图标保持一致 */
+  width: 24px;
+  height: 24px;
   flex: none;
-  color: var(--text);
-  background: currentColor;
-  -webkit-mask: url(logo.png) center / contain no-repeat;
-  mask: url(logo.png) center / contain no-repeat;
+  border-radius: 6px;
+  display: block;
 }
 
 .logo-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
-.logo-text strong { font-size: 13px; font-weight: 640; letter-spacing: 0; color: var(--text); }
-.logo-text span { font-size: 11px; color: var(--text-3); }
+.logo-text strong { font-size: 14px; font-weight: 640; letter-spacing: 0; color: var(--text); }
 
 .nav { display: flex; flex-direction: column; gap: 2px; }
 
