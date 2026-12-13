@@ -1,4 +1,4 @@
-# DaFeiYu-Live · 拾贝直播助手
+# DaFeiYu-Live · OpenLive
 
 一个可扩展的中文 AI 虚拟主播助手：接收弹幕、生成台词、合成语音，并把形象、字幕等叠层交给 OBS。游戏解说、直播互动、人设、启动器主题和启动预设按插件组合；桌面宠物也能独立使用。
 
@@ -58,7 +58,7 @@ py -3.13 -m pip install pywebview PyYAML python-dotenv
 py -3.13 launcher.py
 ```
 
-以后可双击根目录的 `启动拾贝直播助手.bat`。若使用其他 Python 版本，就用那个已安装 pywebview 的解释器运行 `launcher.py`；安装依赖和运行时必须是同一解释器。
+以后可双击根目录的 `启动OpenLive.bat`。若使用其他 Python 版本，就用那个已安装 pywebview 的解释器运行 `launcher.py`；安装依赖和运行时必须是同一解释器。
 
 这里安装的是**启动器依赖**。主播的核心、平台和插件依赖另在「环境」与「插件市场」操作，不要混装进一个不明来源的 Python 环境。
 

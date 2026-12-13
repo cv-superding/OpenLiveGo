@@ -1,4 +1,4 @@
-"""拾贝直播助手 · 桌面启动器
+"""OpenLive · 桌面启动器
 
 一个窗口解决全部：左边环境检查，右边内嵌控制台，不再往外部浏览器跳。
 
@@ -35,7 +35,7 @@ import launcher_frame
 import launcher_paths
 
 # 品牌名只在这里改：窗口标题、任务栏提示、图标标题都从它来
-APP_TITLE = '拾贝直播助手'
+APP_TITLE = 'OpenLive'
 
 
 def app_dir() -> Path:
