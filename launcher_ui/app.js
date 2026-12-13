@@ -189,6 +189,8 @@ function switchEnvSection(name, focus = false) {
     panel.classList.toggle('is-active', on);
   }
   if (body) body.scrollTop = envScroll[name] || 0;
+  // 切到「程序路径」就重新探一次：刚装完软件不用再点顶部「重新检查」
+  if (name === 'paths') loadPaths();
   const logDot = $('envNavLogDot');
   if (logDot && name === 'log') logDot.hidden = true;
   if (name === 'log') {
@@ -574,20 +576,23 @@ async function loadPaths() {
     const row = document.querySelector(`.path[data-kind="${kind}"]`);
     if (!row) continue;
     const val = row.querySelector('[data-role="path"]');
-    const btn = row.querySelector('.ghost-btn');
+    const pick = row.querySelector('[data-action="pick"]');
+    const dl = row.querySelector('[data-action="download"]');
     row.dataset.status = item.ok ? 'ok' : 'bad';
 
     if (item.ok) {
       val.textContent = item.path;
       val.title = item.path;
-      btn.textContent = '更换';
-      btn.dataset.action = 'pick';
+      if (pick) pick.textContent = '更换';
     } else {
-      val.textContent = '没找到';
+      // 装好了但没自动认出来也能自己指过去，别逼着人家去下载
+      val.textContent = '没找到，点「选择」指到程序目录';
       val.title = '';
-      btn.textContent = '去下载';
-      btn.dataset.action = 'download';
-      btn.dataset.url = item.download || '';
+      if (pick) pick.textContent = '选择';
+    }
+    if (dl) {
+      dl.hidden = !!item.ok;
+      dl.dataset.url = item.download || '';
     }
   }
 }
@@ -595,7 +600,7 @@ async function loadPaths() {
 function bindPaths() {
   document.querySelectorAll('#pathList .ghost-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      // 找不到时按钮变成「去下载」，点它开官网而不是弹选择框
+      // 「去下载」只负责开官网；「选择/更换」永远可点，自动检测失败时也能手动指路
       if (btn.dataset.action === 'download') {
         if (btn.dataset.url) {
           const r = await api.open_url(btn.dataset.url).catch(() => null);

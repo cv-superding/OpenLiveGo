@@ -569,6 +569,18 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .path[data-status="bad"] .card-dot { background: var(--bad); }
 .path[data-status="bad"] .path-value { color: var(--bad); font-family: var(--font); }
 .path[data-status="bad"] .ghost-btn { color: var(--bad); border-color: var(--bad-line); }
+/* 没找到时「选择」才是主操作，下载只是备选 */
+.path[data-status="bad"] .ghost-btn[data-action="pick"] {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.path[data-status="bad"] .ghost-btn[data-action="pick"]:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+.path .ghost-btn + .ghost-btn { margin-left: 6px; }
 
 /* ============ 进度条 ============ */
 

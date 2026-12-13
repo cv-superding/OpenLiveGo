@@ -38,6 +38,13 @@ CONFIG_PATH = BASE / 'launcher_settings.json'
 # 只取输出的子进程不要弹黑窗（打包成 --windowed 后尤其明显）
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
 
+
+def _env_path(var: str, *parts: str) -> Path:
+    """拼一个带环境变量的候选路径；变量不存在时退化成相对路径，反正 is_dir() 会失败。"""
+    base = os.environ.get(var)
+    return Path(base, *parts) if base else Path(*parts)
+
+
 # 每个目标：识别用的 exe 名（可多个），以及已知的常见目录
 TARGETS = {
     'obs': {
@@ -64,8 +71,13 @@ TARGETS = {
             Path(r'C:\Program Files\DouyinMoyu'),
             Path(r'C:\Program Files (x86)\DouyinMoyu'),
             Path(r'F:\AdobeAll\douyin-zhibo\webcast_mate'),
+            Path(r'D:\Program Files\DouyinMoyu'),
+            Path(r'D:\DouyinMoyu'),
+            _env_path('LOCALAPPDATA', 'DouyinMoyu'),
+            _env_path('LOCALAPPDATA', 'Programs', 'DouyinMoyu'),
         ],
-        'process': None,   # 进程名不固定，交给注册表
+        # 进程名不固定，但开着的时候这两个名字能兜住；关着就只能靠注册表和手动选择
+        'process': '直播伴侣 Launcher.exe',
         'registry': ('直播伴侣', '直播伴侣'),
         'download': 'https://stream.douyin.com/',
     },
@@ -652,9 +664,19 @@ def remember(kind: str, directory: str) -> dict:
     spec = TARGETS[kind]
     p = Path(directory)
     hit = _has_target(p, spec)
+    # 很多人会选到上一层（比如 webcast_mate 的父目录），往下再找一层
+    if not hit and p.is_dir():
+        try:
+            for child in p.iterdir():
+                if child.is_dir():
+                    hit = _has_target(child, spec)
+                    if hit:
+                        break
+        except OSError:
+            pass
     if not hit:
         names = ' / '.join(spec['exe']) or spec['marker'][0]
-        return {'ok': False, 'message': f'这个目录里没找到 {names}，换一个试试'}
+        return {'ok': False, 'message': f'这个目录里没找到 {names}，选到程序所在的那个文件夹试试'}
 
     cfg = load_config()
     paths = cfg.setdefault('paths', {})

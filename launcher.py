@@ -1677,7 +1677,15 @@ class Api:
         window = _state['window']
         if window is None:
             return {'ok': False, 'message': '窗口还没准备好'}
-        start = (launcher_paths.load_config().get('paths') or {}).get(kind) or str(BASE)
+        # 起始目录：上次选的 → 这次自动探到的 → 项目目录，别让人从 C 盘根目录开始翻
+        start = (launcher_paths.load_config().get('paths') or {}).get(kind)
+        if not start:
+            try:
+                found = launcher_paths.detect(kind)
+                start = found.get('path') if found.get('ok') else None
+            except Exception:  # noqa: BLE001
+                start = None
+        start = start or str(BASE)
         try:
             picked = window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
         except Exception as exc:
