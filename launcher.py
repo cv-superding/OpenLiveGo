@@ -1,4 +1,4 @@
-"""大肥鱼直播助手 · 桌面启动器
+"""拾贝直播助手 · 桌面启动器
 
 一个窗口解决全部：左边环境检查，右边内嵌控制台，不再往外部浏览器跳。
 
@@ -33,6 +33,9 @@ import webview
 
 import launcher_frame
 import launcher_paths
+
+# 品牌名只在这里改：窗口标题、任务栏提示、图标标题都从它来
+APP_TITLE = '拾贝直播助手'
 
 
 def app_dir() -> Path:
@@ -248,7 +251,7 @@ def icon_path() -> Path:
     return Path(__file__).resolve().parent / 'app-icon.ico'
 
 
-def apply_window_icon(title: str = '大肥鱼直播助手') -> bool:
+def apply_window_icon(title: str = APP_TITLE) -> bool:
     """给 pywebview 的窗口换上自己的图标。
 
     pywebview 在 Windows 上不会把 exe 的图标继承给窗口，标题栏和任务栏会显示
@@ -2206,7 +2209,7 @@ def main():
     api = Api()
     width, height = _initial_window_size()
     window = webview.create_window(
-        'DaFeiYu-Live · 大肥鱼直播助手',
+        APP_TITLE,
         url=(ui_dir() / 'index.html').as_uri(),
         js_api=api,
         width=width,
