@@ -1,7 +1,7 @@
 {
   "id": "theme-dark",
   "name": "深色",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "author": "DaFeiYu-Live",
   "description": "深灰背景与浅色强调，完整24色令牌，按钮文字由启动器派生黑白前景。",

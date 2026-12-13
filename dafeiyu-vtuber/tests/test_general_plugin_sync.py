@@ -89,12 +89,12 @@ class GeneralPluginSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.manager.personas), 2)
         for plugin_id in ("hourly-chime", "keyword-checkin"):
             manifest = json.loads((self.installed / plugin_id / "plugin.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["version"], "1.0.3")
+            self.assertEqual(manifest["version"], "1.0.4")
             self.assertEqual(manifest["apiVersion"], 1)
             self.assertEqual(manifest["permissions"], ["speak"])
         for plugin_id in ("persona-deepsea", "persona-tsundere"):
             manifest = json.loads((self.installed / plugin_id / "plugin.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["version"], "1.0.2")
+            self.assertEqual(manifest["version"], "1.0.3")
             self.assertEqual(manifest["apiVersion"], 1)
 
     async def test_keyword_cooldown_and_message_dedup_are_real_scheduler_behavior(self):

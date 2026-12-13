@@ -1,7 +1,7 @@
 {
   "id": "game-minecraft",
   "name": "Minecraft Java 服务端状态",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "author": "cv-superding",
   "description": "只读 Java 1.7+ 服务端在线状态、延迟、MOTD、版本和人数；标准库 SLP，无额外依赖。Query 仅显式启用，不含玩家游戏内状态或控制。配置与离线演示命令见 minecraft_status.py 模块说明。",
@@ -15,8 +15,8 @@
     "description": "地址栏的 http:// 仅是主机端口标签，实际发送 Minecraft TCP SLP；不发送 HTTP。UDP basic Query 默认关闭，仅服务端 enable-query=true 且插件配置显式 true 时启用。"
   },
   "tags": ["game", "minecraft", "java", "server-status", "read-only"],
-  "repository": "https://github.com/cv-superding/DaFeiYu-Live-Plugin-market/tree/main/plugins/games/game-minecraft",
-  "homepage": "https://github.com/cv-superding/DaFeiYu-Live",
+  "repository": "https://github.com/cv-superding/OpenLive-plugin-market/tree/main/plugins/games/game-minecraft",
+  "homepage": "https://github.com/cv-superding/OpenLive",
   "readmeFile": "README.md",
   "icon": "icon.png"
 }

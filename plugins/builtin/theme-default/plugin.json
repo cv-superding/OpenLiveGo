@@ -1,7 +1,7 @@
 {
   "id": "theme-default",
   "name": "默认浅色",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "author": "DaFeiYu-Live",
   "description": "明亮的默认蓝色主题，完整24色令牌，保持文字和状态信息可读。",
