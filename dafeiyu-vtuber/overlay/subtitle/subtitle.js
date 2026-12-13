@@ -93,17 +93,23 @@ connect((d) => {
   if (d.type === 'subtitle_go' && pendingSpeech && pendingSpeech.id === d.id) {
     releaseSpeech(pendingSpeech);
   }
-  if (d.type === 'speech_cancel' && (d.id === active || (pendingSpeech && d.id === pendingSpeech.id))) {
-    clearTimeout(speakTimer);
-    pendingSpeech = null;
-    showIdle();
+  if (d.type === 'speech_cancel' || d.type === 'idle') {
+    const id = d.type === 'idle' ? d.last_speech_id : d.id;
+    // An older player may finish before sending audio_started. Cancel only
+    // the matching fallback so a late idle cannot erase the next line.
+    if (pendingSpeech && pendingSpeech.id === id) {
+      clearTimeout(speakTimer);
+      pendingSpeech = null;
+    }
+    if (active === id) showIdle();
   }
-  if (d.type === 'idle' && d.last_speech_id === active) showIdle();
 }, {
   onConnection(online) {
     // 空闲时不放提示语：观众眼里只有大肥鱼本人，只在断线时说一声。
     ticker.hidden = online;
     if (online) return;
+    clearTimeout(speakTimer);
+    pendingSpeech = null;
     showIdle();
     tickerText.textContent = '主播程序重连中…';
   },

@@ -1,0 +1,160 @@
+package live
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/cv-superding/OpenLive/internal/brain"
+	"github.com/cv-superding/OpenLive/internal/speech"
+	"github.com/cv-superding/OpenLive/internal/winvoice"
+)
+
+type clip struct {
+	name    string
+	data    []byte
+	expires time.Time
+}
+
+func (s *Server) prune(now time.Time) {
+	limits := s.cfg.Audio
+	for len(s.cache) > 0 {
+		oldest := s.cache[0]
+		if len(s.cache) <= limits.MaxFiles && s.cacheBytes <= limits.MaxBytes && now.Before(oldest.expires) {
+			break
+		}
+		s.cacheBytes -= len(oldest.data)
+		s.cache[0] = clip{}
+		s.cache = s.cache[1:]
+	}
+}
+func (s *Server) run() {
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.wake:
+		case <-tick.C:
+		}
+		now := time.Now()
+		s.mu.Lock()
+		s.music.Tick()
+		if s.plugins != nil && s.since != nil && !now.Before(s.nextPluginTick) {
+			s.nextPluginTick = now.Add(30 * time.Second)
+			s.plugins.Tick(now, s.pluginOffer(nil))
+		}
+		s.prune(now)
+		if play := s.pending; play != nil && !now.Before(play.deadline) {
+			s.finish("timeout")
+		}
+		j, ok := s.take(now)
+		if ok {
+			s.queue.generating = &j
+		}
+		s.mu.Unlock()
+		if ok {
+			s.generate(&j)
+		}
+	}
+}
+func (s *Server) synthesize(ctx context.Context, text string) (speech.Audio, error) {
+	limit := s.cfg.Audio.MaxSeconds
+	if s.voice == "windows" {
+		return winvoice.Synthesize(ctx, text, limit)
+	}
+	env := maps.Clone(s.cfg.Env)
+	env["TTS_PROVIDER"] = s.voice
+	return speech.Synthesize(ctx, s.client, env, text, s.voice == "tone", limit)
+}
+func (s *Server) generate(j *job) {
+	ctx, cancel := context.WithDeadline(s.ctx, j.expires)
+	defer cancel()
+	s.mu.Lock()
+	if s.queue.generating != j {
+		s.mu.Unlock()
+		return
+	}
+	s.queue.cancel = cancel
+	if s.plugins != nil {
+		j.topic.Persona = s.plugins.Persona()
+	}
+	history := slices.Clone(s.dialogue)
+	s.mu.Unlock()
+	line, err := s.brain.Reply(ctx, j.topic, history)
+	var audio speech.Audio
+	if err == nil {
+		s.mu.Lock()
+		valid := s.queue.generating == j && s.player != ""
+		if valid && j.gate != nil && j.gate.overlap {
+			j.gate.arm()
+		}
+		s.mu.Unlock()
+		if valid {
+			audio, err = s.synthesize(ctx, line.Text)
+		} else {
+			err = errors.New("播放端已断开")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.queue.generating != j {
+		return
+	}
+	s.queue.generating = nil
+	s.queue.cancel = nil
+	defer func() {
+		if s.pending == nil {
+			j.gate.resolve("skipped")
+		}
+	}()
+	if s.ctx.Err() != nil {
+		return
+	}
+	if ctx.Err() != nil {
+		err = errors.New("话题已过期")
+	}
+	if j.gate != nil && j.gate.expired() {
+		j.gate.resolve("expired")
+		return
+	}
+	if err != nil {
+		j.gate.resolve("error")
+		s.note("error", err.Error(), nil)
+		return
+	}
+	if s.player == "" {
+		return
+	}
+	if len(audio.Data) == 0 || len(audio.Data) > s.cfg.Audio.MaxBytes {
+		s.note("error", "合成音频为空或超过缓存上限", nil)
+		return
+	}
+	s.play(j, line, audio)
+}
+func (s *Server) play(j *job, line brain.Line, audio speech.Audio) {
+	token := id()
+	name := token + audio.Ext
+	timeout := audio.Duration + s.cfg.Audio.Grace
+	now := time.Now()
+	keep := max(seconds(timeout), time.Duration(s.cfg.Audio.Retention)*time.Second)
+	s.cache = append(s.cache, clip{name, audio.Data, now.Add(keep)})
+	s.cacheBytes += len(audio.Data)
+	s.prune(now)
+	play := &playback{
+		id: token, owner: s.player, text: line.Text, emotion: line.Emotion,
+		topic: j.topic, sources: append([]string{}, j.sources...), gate: j.gate,
+		deadline: now.Add(seconds(timeout)),
+	}
+	s.pending = play
+	s.queue.count++
+	if s.queue.max > 0 && s.queue.count >= s.queue.max {
+		s.cancelJobs(func(job) bool { return true }, "skipped")
+	}
+	s.broadcast("status", s.status())
+	s.broadcast("emotion", object{"emotion": line.Emotion, "speech_id": token})
+	s.broadcast("speech", object{"id": token, "player_id": play.owner, "text": line.Text, "emotion": line.Emotion, "audio_url": "/audio/" + name, "duration_s": audio.Duration, "timeout_s": timeout, "visemes": audio.Visemes, "source_ids": play.sources, "topic_kind": play.topic.Kind})
+}

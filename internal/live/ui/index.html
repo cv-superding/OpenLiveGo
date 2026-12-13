@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenLive · 直播控制室</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/console.css">
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/console.js" defer></script>
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4.5v15L19 12z"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="audio" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="wrap toolbar">
+      <div class="brand"><img src="/mark.png" alt="" width="42" height="42">OpenLive</div>
+      <h1>直播控制室</h1>
+      <span id="connection" class="signal" role="status">正在连接</span>
+      <a class="button" href="/api/obs/collection" download="OpenLive.json" title="下载场景集合，在 OBS 的「场景集合」中导入">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        下载 OBS 场景
+      </a>
+      <button id="studio-open" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>工具与设置</button>
+      <span class="local-only">仅本地，不推流</span>
+      <button id="rehearse" class="primary" disabled>
+        <svg aria-hidden="true"><use href="#play"/></svg><span>开始彩排</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap workspace">
+    <section class="panel monitor" aria-labelledby="preview-title">
+      <header class="bar">
+        <h2 id="preview-title">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg>
+          直播预览
+        </h2>
+        <span id="live" class="signal">同步中</span>
+        <a class="link" href="/overlay/preview/?avatar" target="_blank" rel="noopener" title="在新标签页打开完整预览">
+          独立预览<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>
+        </a>
+      </header>
+      <div class="screen">
+        <iframe id="preview" title="大肥鱼直播画面" src="/overlay/preview/?avatar" allow="autoplay"></iframe>
+      </div>
+      <div class="telemetry">
+        <span id="avatar" class="signal">形象同步中</span>
+        <span id="voice"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg><span>语音 —</span></span>
+        <span id="tts">TTS —</span>
+        <span id="queue">待处理 —</span>
+        <span id="canvas">16:9</span>
+      </div>
+      <p id="unlock-hint" role="status" hidden></p>
+    </section>
+
+    <section class="panel interaction" aria-labelledby="activity-title">
+      <header class="bar">
+        <h2 id="activity-title">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+          实时动态
+        </h2>
+        <span id="activity-count"></span>
+      </header>
+      <div class="log">
+        <div id="empty">
+          <div class="mascot"><img src="/mark.png" alt="" width="84" height="84"></div>
+          <strong>还没有动态</strong>
+          <p>发送一条测试弹幕，看看大肥鱼的回应。</p>
+        </div>
+        <ol id="events" tabindex="0" aria-label="最近动态，最新内容在下方"></ol>
+        <button id="latest" hidden>回到最新 ↓</button>
+      </div>
+      <form id="chat" autocomplete="off">
+        <h2>模拟互动</h2>
+        <div class="fields">
+          <label>观众昵称<input id="name" name="name" maxlength="24" placeholder="测试观众"></label>
+          <label>互动类型
+            <select id="kind" name="kind">
+              <option value="danmaku">弹幕</option>
+              <option value="enter">进场</option>
+              <option value="gift">礼物</option>
+              <option value="follow">关注</option>
+              <option value="sc">醒目留言</option>
+              <option value="like">点赞</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <input id="text" name="text" aria-label="互动内容" maxlength="200" placeholder="输入测试弹幕" required>
+          <button id="send" class="primary" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8zM11 13 21 3"/></svg>发送
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel player" aria-label="点歌台">
+      <div class="record" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M9 17V6l11-3v12"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></svg>
+      </div>
+      <div class="song"><strong id="track">点歌台</strong><span id="music-status">正在读取曲库</span></div>
+      <div class="transport">
+        <button id="toggle" class="round" aria-label="继续播放" disabled><svg aria-hidden="true"><use href="#play"/></svg></button>
+        <button id="next" class="icon" aria-label="下一首" title="下一首" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M5 5v14l10-7z"/><path d="M19 5v14"/></svg></button>
+      </div>
+      <label class="volume"><svg aria-hidden="true"><use href="#audio"/></svg><input type="range" aria-label="音乐音量" min="0" max="100" id="volume" disabled><output for="volume" id="percent">—</output></label>
+      <button id="catalog" aria-haspopup="dialog" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h12M3 10h9M3 15h5m10 2V7l4 1"/><ellipse cx="15" cy="17" rx="3" ry="2.5"/></svg>
+        曲库与队列
+      </button>
+    </section>
+  </main>
+
+  <dialog id="studio" aria-labelledby="studio-title">
+    <header class="bar"><h2 id="studio-title">工具与设置</h2><button type="button" class="icon" id="studio-close" aria-label="关闭工具与设置"><svg aria-hidden="true"><use href="#close"/></svg></button></header>
+    <nav aria-label="工具分类">
+      <button data-pane="extensions" aria-pressed="true">内置插件</button>
+      <button data-pane="assets">画面素材</button>
+      <button data-pane="diary">场次记忆</button>
+      <button data-pane="preferences">运行设置</button>
+      <button data-pane="diagnostics">环境检查</button>
+    </nav>
+    <div class="studio-body">
+      <section id="extensions">
+        <p>安装后需手动启用。互动插件在开始彩排后生效；切换主题、人设或预设会停用同类选项。</p>
+        <p id="preset-info"></p>
+        <div id="plugins"></div>
+      </section>
+      <section id="assets" hidden>
+        <form id="place-media">
+          <h3>显示位置</h3>
+          <div class="studio-fields">
+            <label>位置<select name="corner"><option value="right">右上</option><option value="left">左上</option><option value="center">居中</option></select></label>
+            <label>停留秒数（0 为常驻）<input name="ttl" type="number" min="0" max="86400" value="25" required></label>
+          </div>
+          <div class="tool-row"><strong>本地素材</strong><button type="button" id="assets-refresh">刷新</button><button type="button" id="media-hide">隐藏素材</button></div>
+          <div id="asset-list"></div>
+        </form>
+        <h3>手动生成</h3>
+        <p id="paid-hint">默认关闭。需配置 Agnes 并以 -dry-run -paid-media 启动。</p>
+        <form id="generate-media" hidden>
+          <p>生成后自动展示。请求可能计费，取消等待不能保证撤销上游费用。</p>
+          <label>描述<input name="prompt" required maxlength="2000" placeholder="描述要生成的画面"></label>
+          <div class="tool-row">
+            <select aria-label="生成类型" name="kind"><option value="image">图片 · 1024 × 768</option><option value="video">视频 · 1280 × 720</option></select>
+            <button class="primary" id="generate">付费生成并展示</button>
+            <button type="button" id="cancel-generation" hidden>取消等待</button>
+          </div>
+        </form>
+      </section>
+      <section id="preferences" hidden>
+        <p id="running-info"></p>
+        <p id="restart-hint" hidden>设置文件已变更。请结束彩排并重启服务；端口或画布变化后重新导出 OBS 场景。</p>
+        <form id="settings-form" autocomplete="off">
+          <fieldset id="settings-fields" disabled>
+            <h3>下次启动 · 本机服务</h3>
+            <div class="studio-fields">
+              <label>服务端口<input name="port" type="number" min="1024" max="65535" required></label>
+              <label>网络模式<select name="mode"><option value="system">环境变量代理</option><option value="direct">直连</option><option value="proxy">指定 HTTP 代理</option></select></label>
+            </div>
+            <div class="studio-fields" id="proxy-fields" hidden>
+              <label>代理主机<input name="proxyHost" maxlength="120" required></label>
+              <label>代理端口<input name="proxyPort" type="number" min="1" max="65535" required></label>
+            </div>
+            <h3>OBS 场景</h3>
+            <div class="studio-fields">
+              <label>画面布局<select name="preset"><option value="landscape">横屏</option><option value="portrait">竖屏</option><option value="custom">已有自定义布局</option></select></label>
+              <label>游戏画面延迟（秒）<input type="number" name="delay" min="0" max="30" step="any" required></label>
+            </div>
+            <label>OBS 路径（仅保存，不启动程序）<input name="obsPath" placeholder="OBS 安装目录或 obs64.exe 路径"></label>
+            <p>仅保存修改过的字段，与原版共用 launcher_settings.json。命令行端口优先；覆盖已有文件前保留一份备份。</p>
+            <div id="settings-actions">
+              <button type="button" id="settings-reload">重新读取</button>
+              <button type="button" id="settings-restore" disabled>恢复备份</button>
+              <button class="primary" id="settings-save">保存设置</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+      <section id="diagnostics" hidden>
+        <div class="tool-row"><strong>本机检查</strong><button type="button" id="check-refresh">重新检查</button></div>
+        <p>只检查本地文件和配置，不验证在线额度、授权或推流状态。</p>
+        <dl id="checks"></dl>
+        <h3>源码版本</h3>
+        <p id="update-hint"></p>
+        <button type="button" id="check-release" disabled>查询 GitHub 最新发布</button>
+        <p id="release-result" role="status"></p>
+      </section>
+      <section id="diary" hidden>
+        <h3>本地参与统计</h3><p id="memory-count"></p><p id="memory-last"></p>
+        <p>启动参数 <code>-memory</code> 开启记录。仅在结束彩排时保存统计，不存储弹幕正文。清除只涉及 Go 版数据。</p>
+        <button type="button" id="forget" disabled>清除统计与日记</button>
+      </section>
+    </div>
+    <p role="status" id="studio-message"></p>
+  </dialog>
+
+  <dialog id="library" aria-labelledby="library-title">
+    <header class="bar">
+      <h2 id="library-title">点歌台</h2>
+      <button type="button" id="dismiss" class="icon" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </header>
+    <form id="request" class="row" autocomplete="off">
+      <input type="search" id="query" aria-label="曲库搜索" placeholder="输入歌名或歌手筛选" maxlength="40" required autofocus>
+      <button id="add" class="primary">加入队列</button>
+    </form>
+    <div id="pending" hidden>
+      <div class="row"><h3 id="pending-title"></h3><button class="link" id="clear">清空队列</button></div>
+      <ol id="songs"></ol>
+    </div>
+    <div class="row"><h3 id="tracks-title">本地曲库</h3><button class="link" id="rescan">重新扫描</button></div>
+    <ul id="tracks"></ul>
+    <p id="library-notice" role="status"></p>
+  </dialog>
+  <div id="notice" role="status"></div>
+</body>
+</html>

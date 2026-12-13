@@ -1,0 +1,45 @@
+.toolbar { flex-wrap: wrap; row-gap: 6px; padding-block: 8px; }
+#studio { width: min(650px,95vw); padding: 0; }
+#studio[open] { display: flex; flex-direction: column; }
+#studio > .bar { padding-inline: 20px; }
+#studio nav { display: flex; gap: 6px; padding: 0 18px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+#studio nav button { flex: 1; font-weight: 500; color: var(--muted); border-color: transparent; }
+#studio nav [aria-pressed=true] { color: var(--blue); background: var(--wash); font-weight: 650; }
+.studio-body { overflow-y: auto; padding: 14px 22px; height: min(52dvh, 510px); scrollbar-gutter: stable; }
+.studio-body p, .tool-row small { color: var(--muted); font-weight: 400; font-size: 13px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.studio-body h3 { margin: 16px 0 7px; color: var(--blue); }
+.studio-body section > h3:first-child { margin-top: 0; }
+.studio-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 12px; margin-bottom: 12px; }
+.studio-body label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); min-width: 0; }
+.studio-body input:not([type=range]), .studio-body select { color: var(--ink); }
+#generate-media select { flex: 1 1 180px; }
+#settings-fields { padding: 0; margin: 0; border: 0; min-width: 0; }
+#settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+#settings-save { margin-left: auto; }
+#checks { margin: 0; display: grid; grid-template-columns: minmax(110px, 1fr) minmax(120px, 1.4fr); }
+#checks :is(dt, dd) { margin: 0; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+#checks dt { color: var(--muted); }
+#checks dd { text-align: right; overflow-wrap: anywhere; }
+#restart-hint { color: var(--blue); }
+#studio > nav, #studio > .bar, #studio-message { flex-shrink: 0; }
+#asset-list { max-height: 180px; overflow-y: auto; }
+.tool-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-block: 10px; border-bottom: 1px solid var(--border); }
+.tool-row strong { flex: 1 1 120px; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.tool-row small { display: block; margin: 2px 0 0; font-size: 12px; }
+#studio-message { min-height: 42px; padding: 10px 22px; background: var(--wash); font-size: 13px; color: var(--green); }
+#studio-message.error, #forget { color: var(--red); }
+@media (max-width: 690px) {
+  #studio-open { order: 2; flex: 1; }
+  #studio nav button, .tool-row button { padding-inline: 8px; }
+  .studio-body { padding-inline: 14px; }
+}
+.themed, .themed body { background: var(--background); color: var(--ink); }
+.themed .topbar { background: var(--bar); }
+.themed :is(dialog, .panel, button, .button, input:not([type=range]), select) { background: var(--panel); color: var(--ink); border-color: var(--border); }
+.themed :is(#chat, .kind, button:enabled:hover, .button:hover, #unlock-hint) { background: var(--wash); color: var(--softText); border-color: var(--border); }
+.themed :is(.link, .link:hover) { color: var(--blue); background: transparent; }
+.themed .primary, .themed .primary:enabled:hover { background: var(--blue); color: var(--on-accent); border-color: var(--blue); }
+.themed .primary.ending { color: var(--red); background: var(--panel); border-color: var(--red); }
+.themed input::placeholder { color: var(--muted); }
+.themed .kind { background: var(--soft); }
+.themed :focus-visible { outline-color: var(--hover); }

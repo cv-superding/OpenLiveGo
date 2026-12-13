@@ -1,5 +1,7 @@
 # DaFeiYu-Live · OpenLive
 
+> **Go 版（独立入口）**：Windows 双击 `OpenLive-Go.bat` 本地彩排，`Pet-Go.bat` 单独启动桌宠。源码首次构建需要 Go 1.25+。见 [Go 版使用说明](docs/GO.md) 和 [迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。下文仍是原版 Python 功能说明，两版不要求同时启动。
+
 一个可扩展的中文 AI 虚拟主播助手：接收弹幕、生成台词、合成语音，并把形象、字幕等叠层交给 OBS。游戏解说、直播互动、人设、启动器主题和启动预设按插件组合；桌面宠物也能独立使用。
 
 <img src="assets/chibi/chibi_base.png" width="180" align="right" alt="大肥鱼静态形象">

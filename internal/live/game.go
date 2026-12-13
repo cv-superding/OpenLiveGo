@@ -1,0 +1,131 @@
+package live
+
+import (
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cv-superding/OpenLive/internal/brain"
+	"github.com/cv-superding/OpenLive/internal/game"
+)
+
+type gameSession struct {
+	reader     *game.Reader
+	state      game.State
+	advice     []advice
+	version    int
+	nextAdvice time.Time
+	lines      []time.Time
+	current    *gate
+}
+type advice struct {
+	id, name, text string
+	at, expires    time.Time
+}
+
+func (g *gameSession) online() bool { return g.state.Character != "" && !g.state.Demo }
+func (s *Server) prepareGame(opt Options) error {
+	if opt.Game == "" && opt.GameURL == "" {
+		return nil
+	}
+	r, err := game.New(filepath.Dir(s.cfg.Dir), opt.Game, opt.GameURL)
+	if err != nil {
+		return err
+	}
+	s.game.reader = r
+	return nil
+}
+func (s *Server) monitorGame() {
+	timer := time.NewTicker(time.Duration(s.cfg.Game.Interval) * time.Second)
+	defer timer.Stop()
+	for s.ctx.Err() == nil {
+		state, err := s.game.reader.Poll(s.ctx)
+		if err != nil {
+			state = game.State{}
+		}
+		s.updateGame(state)
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+}
+func (s *Server) updateGame(state game.State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyGame(state)
+}
+
+func (s *Server) applyGame(state game.State) {
+	g := &s.game
+	if g.state == state || s.ctx.Err() != nil {
+		return
+	}
+	changed := state.Character != g.state.Character || state.Demo != g.state.Demo
+	g.state = state
+	// A changing speed invalidates automatic commentary, not a caller's explicit narration.
+	s.cancelJobs(func(j job) bool { return j.topic.Kind == "game" && (changed || j.gate == nil) }, "stale")
+	if p := s.pending; p != nil && p.topic.Kind == "game" && (changed || p.gate == nil) {
+		s.finish("stale")
+	}
+	if changed {
+		g.clearAdvice()
+	}
+	if state.Character != "" && state.Line != "" && s.brain.Safe(state.Line) {
+		s.enqueue(job{topic: brain.Topic{Kind: "game", Text: state.Line}, priority: 45, expires: time.Now().Add(time.Duration(s.cfg.Game.TTL) * time.Second)})
+	}
+	s.broadcast("status", s.status())
+}
+func (g *gameSession) clearAdvice() {
+	if len(g.advice) > 0 {
+		g.version++
+	}
+	g.advice = nil
+	g.nextAdvice = time.Time{}
+}
+func (s *Server) addAdvice(ev Event, now time.Time) {
+	g, b := &s.game, s.cfg.Brain
+	if g.state.Character == "" || b.AdviceMax == 0 || b.AdviceTTL == 0 || now.Before(g.nextAdvice) {
+		return
+	}
+	text, ok := strings.CutPrefix(ev.Text, "建议:")
+	text = strings.TrimSpace(text)
+	if !ok || text == "" || !s.brain.Safe(text) {
+		return
+	}
+	if s.queue.duplicate("advice:"+ev.UID, now, time.Duration(b.AdviceUser)*time.Second) {
+		return
+	}
+	g.nextAdvice = now.Add(time.Duration(b.AdviceGap) * time.Second)
+	g.advice = append(g.advice, advice{ev.ID, ev.Name, brain.Limit(text, 80), now, now.Add(time.Duration(b.AdviceTTL) * time.Second)})
+	if len(g.advice) > b.AdviceMax {
+		g.advice = g.advice[1:]
+	}
+	g.version++
+}
+func (s *Server) removeAdvice(ids map[string]bool) {
+	g := &s.game
+	now := time.Now()
+	n := len(g.advice)
+	g.advice = slices.DeleteFunc(g.advice, func(a advice) bool { return ids[a.id] || !now.Before(a.expires) })
+	if n != len(g.advice) {
+		g.version++
+	}
+}
+func (s *Server) guidance() object {
+	s.removeAdvice(nil)
+	items := []object{}
+	for _, a := range s.game.advice {
+		items = append(items, object{"name": a.name, "text": a.text, "age": int(time.Since(a.at).Seconds())})
+	}
+	return object{"ok": true, "version": s.game.version, "items": items}
+}
+func (s *Server) guidanceHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	snapshot := s.guidance()
+	s.mu.Unlock()
+	respond(w, 200, snapshot)
+}
