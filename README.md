@@ -58,6 +58,8 @@ py -3.13 -m pip install pywebview PyYAML python-dotenv
 py -3.13 launcher.py
 ```
 
+国内网络下载慢的话，在上面的 pip 命令后加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`；启动器里的「一键配置环境」默认就用这个镜像，不用自己配代理。
+
 以后可双击根目录的 `启动OpenLive.bat`。若使用其他 Python 版本，就用那个已安装 pywebview 的解释器运行 `launcher.py`；安装依赖和运行时必须是同一解释器。
 
 这里安装的是**启动器依赖**。主播的核心、平台和插件依赖另在「环境」与「插件市场」操作，不要混装进一个不明来源的 Python 环境。

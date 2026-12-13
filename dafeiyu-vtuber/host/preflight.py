@@ -78,7 +78,8 @@ def check_packages() -> dict:
     status = 'bad' if hard else 'warn'
     detail = f'缺少 {len(missing)} 个：{", ".join(missing)}'
     return _item('packages', 'Python 依赖', status, detail,
-                 '在 dafeiyu-vtuber 目录执行：.venv\\Scripts\\pip install -r requirements.txt',
+                 '在 dafeiyu-vtuber 目录执行：.venv\\Scripts\\pip install -r requirements.txt '
+                 '-i https://pypi.tuna.tsinghua.edu.cn/simple',
                  group='runtime')
 
 

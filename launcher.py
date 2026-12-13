@@ -1101,7 +1101,9 @@ class Api:
                 return {'ok': True, 'message': '基础环境已就绪；该插件无需额外 Python 依赖'}
             py = self._venv_python()
             env = dict(os.environ)
-            launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
+            network = launcher_paths.runtime_settings()['network']
+            launcher_paths.apply_network_env(env, network)
+            launcher_paths.apply_pip_env(env, network)
             env['PYTHONUTF8'] = '1'
             self._push('setProgress', 70, '增量补装插件依赖…')
             self._log(f'增量安装插件 {plugin_id} 声明的依赖：{", ".join(reqs)}')
@@ -1489,7 +1491,9 @@ class Api:
         if not py.is_file():
             return {'ok': False, 'message': '虚拟环境里没有 python.exe'}
         env = dict(os.environ)
-        launcher_paths.apply_network_env(env, launcher_paths.runtime_settings()['network'])
+        network = launcher_paths.runtime_settings()['network']
+        launcher_paths.apply_network_env(env, network)
+        launcher_paths.apply_pip_env(env, network)
         env['PYTHONUTF8'] = '1'
         platform = self._platform_name()
         # 基础只装通用核心 + 当前平台 extras；游戏插件依赖不在这里装（装插件时增量补）。

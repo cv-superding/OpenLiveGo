@@ -372,7 +372,7 @@
             <div class="set-group" id="envNetwork" tabindex="-1">
               <div class="set-head">
                 <h2>网络与端口</h2>
-                <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。</p>
+                <p>安装依赖、启动主播程序共用这套网络设置；端口修改后需要重启主播程序。装依赖默认走国内镜像，没有梯子也能装。</p>
               </div>
               <div class="set-fields">
                 <label class="set-field"><span>代理模式</span>
@@ -390,6 +390,18 @@
                 </label>
                 <label class="set-field"><span>服务端口</span>
                   <input id="serverPort" type="number" min="1024" max="65535" value="8765">
+                </label>
+                <label class="set-field"><span>pip 源</span>
+                  <select id="netPipSource">
+                    <option value="tsinghua">清华镜像（推荐）</option>
+                    <option value="aliyun">阿里云镜像</option>
+                    <option value="tencent">腾讯云镜像</option>
+                    <option value="official">官方源（需能访问 pypi.org）</option>
+                    <option value="custom">自定义</option>
+                  </select>
+                </label>
+                <label class="set-field"><span>自定义 pip 源</span>
+                  <input id="netPipUrl" type="text" placeholder="https://example.com/simple" autocomplete="off" disabled>
                 </label>
               </div>
               <div class="set-actions">

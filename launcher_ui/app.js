@@ -2761,6 +2761,9 @@ function setNetworkModeState() {
     const node = $(id);
     if (node) node.disabled = !proxy;
   }
+  const custom = $('netPipSource') && $('netPipSource').value === 'custom';
+  const url = $('netPipUrl');
+  if (url) url.disabled = !custom;
 }
 
 function fillNetwork(data) {
@@ -2768,6 +2771,8 @@ function fillNetwork(data) {
   $('netMode').value = data.network.mode || 'system';
   $('netHost').value = data.network.host || '127.0.0.1';
   $('netPort').value = data.network.port || 7897;
+  if ($('netPipSource')) $('netPipSource').value = data.network.pip_source || 'tsinghua';
+  if ($('netPipUrl')) $('netPipUrl').value = data.network.pip_url || '';
   $('serverPort').value = (data.server && data.server.port) || data.currentPort || 8765;
   setNetworkModeState();
   const hint = $('netHint');
@@ -2797,6 +2802,8 @@ function readNetworkForm() {
       mode: $('netMode').value,
       host: ($('netHost').value || '').trim(),
       port: Number($('netPort').value),
+      pip_source: $('netPipSource') ? $('netPipSource').value : 'tsinghua',
+      pip_url: $('netPipUrl') ? ($('netPipUrl').value || '').trim() : '',
     },
   };
 }
@@ -2815,6 +2822,10 @@ function validateNetworkForm(payload) {
   }
   if (mode === 'proxy' && payload.network.port === payload.server.port) {
     return '代理端口不能和服务端口相同';
+  }
+  if (payload.network.pip_source === 'custom') {
+    if (!payload.network.pip_url) return '自定义 pip 源需要填地址';
+    if (!/^https?:\/\/\S+$/.test(payload.network.pip_url)) return 'pip 源要以 http:// 或 https:// 开头';
   }
   return '';
 }
@@ -5013,6 +5024,7 @@ function bind() {
   bindObsPreview();
   $('btnReloadNetwork').addEventListener('click', loadNetwork);
   $('netMode').addEventListener('change', setNetworkModeState);
+  if ($('netPipSource')) $('netPipSource').addEventListener('change', setNetworkModeState);
   $('btnGuideSetup').addEventListener('click', setupAll);
   $('btnChooseVenv').addEventListener('click', chooseVenvFolder);
   $('btnResetVenv').addEventListener('click', resetVenvFolder);

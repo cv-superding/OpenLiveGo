@@ -103,11 +103,23 @@ def save_config(data: dict) -> bool:
 # ---------- 运行设置（服务端口 / 代理） ----------
 
 DEFAULT_SERVER = {'host': '127.0.0.1', 'port': 8765}
+
+# pip 源。默认走国内镜像：新手多半没有代理，官方源在国内经常几十 KB/s 甚至超时。
+PIP_MIRRORS = {
+    'tsinghua': 'https://pypi.tuna.tsinghua.edu.cn/simple',
+    'aliyun': 'https://mirrors.aliyun.com/pypi/simple',
+    'tencent': 'https://mirrors.cloud.tencent.com/pypi/simple',
+    'official': 'https://pypi.org/simple',
+}
+PIP_SOURCES = ('tsinghua', 'aliyun', 'tencent', 'official', 'custom')
+
 DEFAULT_NETWORK = {
     'mode': 'system',
     'host': '127.0.0.1',
     'port': 7897,
     'no_proxy': '127.0.0.1,localhost,::1',
+    'pip_source': 'tsinghua',
+    'pip_url': '',
 }
 NETWORK_MODES = ('system', 'proxy', 'direct')
 PROXY_KEYS = ('http_proxy', 'https_proxy', 'all_proxy',
@@ -143,7 +155,35 @@ def _clean_runtime_network(value) -> dict:
     no_proxy = str(raw.get('no_proxy') or DEFAULT_NETWORK['no_proxy']).strip()
     if len(no_proxy) > 500:
         no_proxy = DEFAULT_NETWORK['no_proxy']
-    return {'mode': mode, 'host': host, 'port': port, 'no_proxy': no_proxy}
+    pip_source = str(raw.get('pip_source') or DEFAULT_NETWORK['pip_source']).strip().lower()
+    if pip_source not in PIP_SOURCES:
+        pip_source = DEFAULT_NETWORK['pip_source']
+    pip_url = str(raw.get('pip_url') or '').strip()
+    if len(pip_url) > 300 or (pip_url and not re.match(r'^https?://[^\s]+$', pip_url)):
+        pip_url = ''
+    if pip_source == 'custom' and not pip_url:
+        pip_source = DEFAULT_NETWORK['pip_source']
+    return {'mode': mode, 'host': host, 'port': port, 'no_proxy': no_proxy,
+            'pip_source': pip_source, 'pip_url': pip_url}
+
+
+def pip_index_url(network: dict) -> str:
+    """把设置里的 pip 源转成实际的 index URL；返回空串表示用 pip 自带默认（官方源）。"""
+    source = str((network or {}).get('pip_source') or DEFAULT_NETWORK['pip_source']).strip().lower()
+    if source == 'custom':
+        return str(network.get('pip_url') or '').strip()
+    return PIP_MIRRORS.get(source, '')
+
+
+def apply_pip_env(env: dict, network: dict) -> dict:
+    """给 pip 子进程注入镜像源。不走 pip 配置文件，免得动到用户全局环境。"""
+    url = pip_index_url(network)
+    if url:
+        env['PIP_INDEX_URL'] = url
+        env['PIP_TRUSTED_HOST'] = url.split('://', 1)[-1].split('/', 1)[0]
+    env['PIP_DISABLE_PIP_VERSION_CHECK'] = '1'
+    env.setdefault('PIP_DEFAULT_TIMEOUT', '30')
+    return env
 
 
 DEFAULT_CANVAS = {'width': 1920, 'height': 1080}
