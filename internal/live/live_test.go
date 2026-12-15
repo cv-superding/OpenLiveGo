@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -122,10 +124,27 @@ func (f *fixture) ready(c *websocket.Conn, active bool) {
 }
 func TestOverlayContractsAndIsolation(t *testing.T) {
 	root := sandbox(t)
+	// Both the full checkout and the Go source package ship a default avatar.
+	const avatar = "dafeiyu-vtuber/overlay/avatar/"
+	assets, err := os.OpenRoot("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Close()
+	data, err := fs.ReadFile(assets.FS(), avatar+"avatar.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct{ Pack string }
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if match, _ := path.Match("packs/*/pack.json", cfg.Pack); !match || !fs.ValidPath(cfg.Pack) {
+		t.Fatal("invalid avatar pack path")
+	}
 	// Copy only public fixtures used by these routes, never the user's runtime data.
 	for _, name := range []string{
-		"launcher_ui/mark.png", "dafeiyu-vtuber/overlay/avatar/avatar.json",
-		"dafeiyu-vtuber/overlay/avatar/packs/dafeiyu-half/pack.json",
+		"launcher_ui/mark.png", avatar + "avatar.json", avatar + cfg.Pack,
 		"dafeiyu-vtuber/overlay/shared/base.css", "dafeiyu-vtuber/overlay/shared/layout.js",
 		"dafeiyu-vtuber/overlay/shared/socket.js", "dafeiyu-vtuber/overlay/shared/whale.svg",
 		"dafeiyu-vtuber/overlay/preview/index.html", "dafeiyu-vtuber/overlay/stage/index.html",
@@ -133,7 +152,7 @@ func TestOverlayContractsAndIsolation(t *testing.T) {
 		"dafeiyu-vtuber/overlay/status/index.html", "dafeiyu-vtuber/overlay/music/index.html",
 		"dafeiyu-vtuber/overlay/avatar/index.html",
 	} {
-		data, err := os.ReadFile(filepath.Join("..", "..", name))
+		data, err := fs.ReadFile(assets.FS(), name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,7 +168,7 @@ func TestOverlayContractsAndIsolation(t *testing.T) {
 	if h := f.json("/health", ""); h["service"] != "xiaojingyu-host" || h["protocol"] != 1.0 || h["mode"] != "offline" {
 		t.Fatal(h)
 	}
-	for _, path := range []string{"/", "/console.css", "/console.js", "/mark.png", "/shared/base.css", "/shared/layout.js", "/shared/socket.js", "/shared/whale.svg", "/overlay/preview/?avatar", "/overlay/avatar/avatar.json", "/overlay/avatar/packs/dafeiyu-half/pack.json", "/overlay/stage/", "/overlay/danmaku/", "/overlay/subtitle/", "/overlay/music/", "/overlay/status/", "/overlay/avatar/"} {
+	for _, path := range []string{"/", "/console.css", "/console.js", "/mark.png", "/shared/base.css", "/shared/layout.js", "/shared/socket.js", "/shared/whale.svg", "/overlay/preview/?avatar", "/overlay/avatar/avatar.json", "/overlay/avatar/" + cfg.Pack, "/overlay/stage/", "/overlay/danmaku/", "/overlay/subtitle/", "/overlay/music/", "/overlay/status/", "/overlay/avatar/"} {
 		if len(f.request(path, "", 200)) < 10 {
 			t.Error(path)
 		}
