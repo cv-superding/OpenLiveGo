@@ -35,6 +35,14 @@ func packet(kind string, fields object) object {
 	fields["type"], fields["v"], fields["ts"] = kind, 1, timestamp()
 	return fields
 }
+
+// ReloadAvatar asks connected overlays to reread the saved avatar pack.
+func (s *Server) ReloadAvatar() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcast("avatar_reload", object{})
+}
+
 func (s *Server) broadcast(kind string, fields object) { s.send("", packet(kind, fields)) }
 func (s *Server) send(to string, event object) {
 	raw, err := json.Marshal(event)

@@ -3,7 +3,7 @@ setlocal
 pushd "%~dp0" || exit /b 1
 if not exist "build\openlive.exe" call Build-Go.bat || goto failed
 if not "%~1"=="" goto custom
-"build\openlive.exe" -offline -tts windows -open
+start "" "build\openlive.exe"
 goto done
 :custom
 "build\openlive.exe" %*

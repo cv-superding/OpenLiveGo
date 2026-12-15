@@ -32,6 +32,7 @@ _backup/
 # 构建产物
 build-launcher/
 dist-launcher/
+/internal/startup/appicon_windows_*.syso
 build/
 dist/
 *.spec.bak

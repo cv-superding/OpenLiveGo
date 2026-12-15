@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 )
 
+const spritePath = "assets/chibi/chibi_base.png"
+
 func loadSprite(root string) (*image.RGBA, error) {
-	name := filepath.Join(root, "assets", "chibi", "chibi_base.png")
+	name := filepath.Join(root, spritePath)
 	f, err := os.Open(name)
 	if err != nil {
 		return nil, err

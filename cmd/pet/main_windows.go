@@ -3,29 +3,43 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"image"
-	"log"
+	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"github.com/cv-superding/OpenLive/internal/startup"
 )
 
 func main() {
-	root := flag.String("root", ".", "project directory containing assets/chibi/chibi_base.png")
-	size := flag.Int("size", baseSize, "canvas side in 96-DPI pixels (128–1024)")
-	flag.Parse()
-	if *size < minSize || *size > maxSize || flag.NArg() != 0 {
-		flag.Usage()
-		log.Fatal("invalid size or unexpected arguments")
+	if err := launch(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		startup.ReportError("OpenLive 桌宠运行失败", err)
+		os.Exit(1)
 	}
-	src, err := loadSprite(*root)
+}
+
+func launch(args []string) error {
+	flags := flag.NewFlagSet("openlive-pet", flag.ContinueOnError)
+	root := flags.String("root", "", "OpenLive 项目根目录（默认自动定位）")
+	size := flags.Int("size", baseSize, "canvas side in 96-DPI pixels (128–1024)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *size < minSize || *size > maxSize || flags.NArg() != 0 {
+		return errors.New("请使用 -size 128 到 1024 之间的数值，不接受位置参数")
+	}
+	dir, err := startup.Root(*root, spritePath)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if err := run(src, *size); err != nil {
-		log.Fatal(err)
+	src, err := loadSprite(dir)
+	if err != nil {
+		return err
 	}
+	return run(src, *size)
 }
 
 type pet struct {
@@ -59,7 +73,9 @@ func run(src *image.RGBA, size int) error {
 	a := &pet{src: src, size: size, dpi: 96}
 	a.motion.play(breath)
 	name, _ := syscall.UTF16PtrFromString("OpenLivePet")
-	wc := windowClass{instance: instance, proc: syscall.NewCallback(a.wndProc), name: name, cursor: cursor}
+	// Use the EXE's shared application icon. A bare go run may have no resources.
+	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 1)
+	wc := windowClass{instance: instance, proc: syscall.NewCallback(a.wndProc), name: name, cursor: cursor, icon: icon}
 	if atom, _, err := registerClass.Call(uintptr(unsafe.Pointer(&wc))); atom == 0 {
 		return apiError(registerClass, err)
 	}

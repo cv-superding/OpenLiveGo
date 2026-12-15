@@ -20,20 +20,30 @@ import (
 	"time"
 
 	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLive/internal/desktop"
 	"github.com/cv-superding/OpenLive/internal/live"
+	"github.com/cv-superding/OpenLive/internal/startup"
 )
 
 type options struct {
-	root, config         string
-	port                 int
-	events, open, preset bool
-	live                 live.Options
+	root, config                  string
+	port                          int
+	events, open, preset, desktop bool
+	live                          live.Options
+}
+
+// A no-argument Windows launch should behave like double-clicking OpenLive-Go.bat.
+func launchArgs(args []string, windows bool) []string {
+	if windows && len(args) == 0 {
+		return []string{"-desktop"}
+	}
+	return args
 }
 
 func parse(args []string) (options, error) {
 	var o options
 	flags := flag.NewFlagSet("openlive", flag.ContinueOnError)
-	flags.StringVar(&o.root, "root", ".", "OpenLive 项目根目录")
+	flags.StringVar(&o.root, "root", "", "OpenLive 项目根目录（默认自动定位）")
 	flags.StringVar(&o.config, "config", "", "额外的 YAML 配置文件")
 	flags.IntVar(&o.port, "port", 0, "覆盖监听端口（默认读取项目配置）")
 	offline := flags.Bool("offline", false, "本地固定回复，无在线请求（默认）")
@@ -48,6 +58,7 @@ func parse(args []string) (options, error) {
 	flags.BoolVar(&o.live.PaidMedia, "paid-media", false, "允许控制室手动生成付费素材（须同时指定 -dry-run）")
 	flags.BoolVar(&o.live.AllowUpdateCheck, "allow-update-check", false, "允许在控制室手动查询 GitHub 最新发布，不下载或安装")
 	flags.BoolVar(&o.preset, "preset", false, "使用已启用预设的预览选项，不自动开启计费或 OBS")
+	flags.BoolVar(&o.desktop, "desktop", false, "打开独立的 Windows 桌面启动器，不自动启动主播")
 	flags.BoolVar(&o.open, "open", false, "服务启动后打开浏览器控制台（优先于预设）")
 	flags.StringVar(&o.live.TTS, "tts", "", "语音引擎：tone / windows / elevenlabs（离线默认 tone）")
 	flags.IntVar(&o.live.MaxSpeeches, "max-speeches", 0, "最大播报条数，0 不限")
@@ -59,6 +70,14 @@ func parse(args []string) (options, error) {
 	}
 	if *offline && o.live.Online {
 		return o, errors.New("-offline 和 -dry-run 不能同时指定")
+	}
+	if o.desktop {
+		if o.open || o.preset || o.events || o.live.Online || o.live.PaidMedia || o.live.AllowUpdateCheck {
+			return o, errors.New("桌面启动器仅用于本地预览，请去掉 -desktop 再使用命令行服务选项")
+		}
+		if o.live.TTS == "" {
+			o.live.TTS = "windows"
+		}
 	}
 	return o, nil
 }
@@ -106,7 +125,14 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(opt.root, opt.config, opt.port)
+	root, err := startup.Root(opt.root, "dafeiyu-vtuber/config.yaml")
+	if err != nil {
+		return err
+	}
+	if opt.desktop {
+		return desktop.Run(desktop.NewLauncher(root, opt.config, opt.port, opt.live))
+	}
+	cfg, err := config.Load(root, opt.config, opt.port)
 	if err != nil {
 		return err
 	}
@@ -161,8 +187,12 @@ func run(args []string) error {
 	return server.Shutdown(shutdown)
 }
 func main() {
-	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, "OpenLive:", err)
+	if len(os.Args) > 1 {
+		attachConsole()
+	}
+	args := launchArgs(os.Args[1:], runtime.GOOS == "windows")
+	if err := run(args); err != nil && !errors.Is(err, flag.ErrHelp) {
+		startup.ReportError("OpenLive 启动失败", err)
 		os.Exit(1)
 	}
 }

@@ -21,6 +21,32 @@ func TestDefaultToOfflineAndExplicitPaidMode(t *testing.T) {
 		}
 	}
 }
+func TestWindowsDoubleClickUsesLauncherNotBrowser(t *testing.T) {
+	for _, tc := range []struct {
+		args                      []string
+		windows, desktop, browser bool
+	}{
+		{nil, true, true, false},
+		{nil, false, false, false},
+		{[]string{"-desktop", "-root", "测试副本"}, true, true, false},
+		{[]string{"-offline", "-root", "."}, true, false, false},
+		{[]string{"-tts", "tone", "-open"}, true, false, true},
+	} {
+		o, err := parse(launchArgs(tc.args, tc.windows))
+		if err != nil || o.live.Online || o.live.PaidMedia || o.desktop != tc.desktop || o.open != tc.browser {
+			t.Fatalf("windows=%t args=%v: %+v, err=%v", tc.windows, tc.args, o, err)
+		}
+		if o.desktop && o.browserTarget("http://localhost/", nil) != "" {
+			t.Fatal("desktop started browser")
+		}
+	}
+	for _, flag := range []string{"-open", "-preset", "-stdin", "-dry-run", "-paid-media", "-allow-update-check"} {
+		if _, err := parse([]string{"-desktop", flag}); err == nil {
+			t.Fatal("ambiguous desktop arguments", flag)
+		}
+	}
+}
+
 func TestPresetOnlyChoosesPreviewNotBilling(t *testing.T) {
 	opt, err := parse([]string{"-preset"})
 	if err != nil || !opt.preset || opt.live.Online {

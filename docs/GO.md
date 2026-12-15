@@ -1,8 +1,14 @@
 # OpenLive · Go 版
 
-Windows：在项目根目录双击 `OpenLive-Go.bat`，用本机 SAPI 声音和固定台词试播，不登录、不推流、不调用模型。看到“形象就绪”后发送弹幕；若提示允许声音，点击预览中的按钮。`Ctrl+C` 退出服务。`Pet-Go.bat` 单独运行桌宠。原版入口仍可用，但不要同时占用同一端口。
+Windows：双击 `build\openlive.exe` 或 `OpenLive-Go.bat`，在独立窗口打开原版启动器，默认显示「环境」。窗口使用 Microsoft Edge WebView2 运行时，原有 `launcher_ui` 随 EXE 打包。打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
 
-两个程序需要保留项目素材目录，不是脱离素材的单文件发行包。已有 `build` 下的 EXE 时无需 Python 或 Go。仅有源码时安装 Go 1.25+，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码后运行 `Build-Go.bat` 重建**，先关闭本项目正在运行的 EXE。脚本只在自身进程内清除错误的 GOROOT 并使用本机工具链。
+1. 点「本地预览」启动离线主播并进入「控制台」。无需模型密钥或房间号，使用本机 SAPI 和固定台词，不登录、不推流、不调用模型。端口被占用时，在「环境 → 网络与端口」更改并保存后重试。
+2. 要看画面、听声音，点「打开形象预览」才会打开浏览器，也可在 OBS 中加载形象页。形象就位后，用「测试互动」发送模拟弹幕。「开始彩排」只开始本地场次。
+3. 「停止主播程序」保留启动器窗口；关闭窗口会停止它启动的主播并释放端口。仅关闭形象预览不会停止主播。双击 `build\openlive-pet.exe` 或 `Pet-Go.bat` 单独运行桌宠，右键菜单可退出。
+
+两个 EXE 会先在自身目录、再在 `build` 的上一级查找对应资源，最后尝试当前工作目录。显式 `-root` 优先，包括 `-root .`。请保留完整项目：主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，桌宠需要 `assets/chibi/chibi_base.png`，不能只复制 EXE 到空目录。
+
+已有 EXE 时无需 Python 或 Go。仅有源码时安装 Go 1.25+，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码或图标后先关闭两个程序，运行 `Build-Go.bat` 重建**。脚本使用本机 Go 工具链，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源。全新检出时直接执行 `go build` 会跳过图标生成。
 
 ## 常用命令（项目根目录，PowerShell）
 
@@ -13,7 +19,7 @@ Windows：在项目根目录双击 `OpenLive-Go.bat`，用本机 SAPI 声音和�
 .\build\openlive-pet.exe -size 288
 ```
 
-带参数调用 `OpenLive-Go.bat` 时，参数完全取代双击默认值。控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
+带参数调用 `OpenLive-Go.bat` 时，使用 `-desktop` 保留桌面窗口，例如 `.\OpenLive-Go.bat -desktop -root . -tts tone`。不带 `-desktop` 的命令行参数启动独立服务，`-open` 显式打开网页版，按 `Ctrl+C` 停止命令行服务。网页版控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
 
 读取 `dafeiyu-vtuber/config.yaml`，然后应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局、最后是 `-port`。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
 
@@ -21,7 +27,7 @@ Windows：在项目根目录双击 `OpenLive-Go.bat`，用本机 SAPI 声音和�
 
 ## OBS 和输入
 
-控制室“下载 OBS 场景”只导出 JSON；在 OBS 备份当前集合，再手动导入，检查画布、游戏捕获窗口和声音路由。端口或画布变更后重新导出。浏览器和 OBS 只选一个形象播放器，要在 OBS 出声请关闭已抢先就绪的预览。曲库文件放在 `dafeiyu-vtuber/music/`。
+桌面版「OBS 预设 → 保存并导出场景」将 JSON 写入 `dafeiyu-vtuber/runtime/OpenLive.json`，不会改写 OBS 的配置目录。「只保存布局」不更新导出文件。网页版也可选「下载 OBS 场景」。先在 OBS 备份当前集合，再手动导入，检查画布、游戏捕获窗口和声音路由。端口或画布变更后重新导出。浏览器和 OBS 只选一个形象播放器，要在 OBS 出声请关闭已抢先就绪的预览。曲库文件放在 `dafeiyu-vtuber/music/`。
 
 启用 `-stdin` 后每行读取一条 UTF-8 JSON，结束输入不会关闭控制台。示例：
 
@@ -58,7 +64,13 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 
 有效游戏状态下，弹幕以「建议：」开头可进入临时建议列表。`GET /api/guidance` 只返回建议，不执行指令。`POST /api/narrate` 需要同源 `Origin` 和 JSON；普通模式返回 `said`，`overlap` 模式还需 `action_id`、`run_id` 和正数 `start_budget_ms`，只有选中的播放端确认起播才返回 `started`。用 `cancel` 和相同两项 ID 可撤销未起播请求。
 
-## 控制室 → 工具与设置
+## 桌面启动器和网页版的区别
+
+- 桌面端使用原来的「环境、控制台、游戏、OBS 预设、插件市场、设置」六页。设置页可编辑本地模型配置和角色卡；密钥留空表示保留，变更端点地址须重新填写密钥。已保存的在线配置不会让离线预览自动计费。
+- 桌面端插件市场只管理内置插件。游戏插件安装并启用后，在「游戏」添加配置，选择 `demo` 或本机 HTTP JSON 完整地址，保存后重启主播。桌面启动预设只提供查看和选择，命令行 `-preset` 才会读取其预览选项。
+- 需要在线模型彩排、付费生成或版本查询时，仍须显式使用对应的命令行选项。以下「工具与设置」指 `-open` 打开的网页控制室。
+
+## 网页控制室 → 工具与设置
 
 | 面板 | 操作和边界 |
 |---|---|
@@ -73,9 +85,9 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 
 ## 验证范围与回退
 
-- **本机已验证**：Windows amd64 构建、中文含空格路径启动、控制室和原叠层、模拟弹幕、字幕与播放回执、SAPI 中文 WAV、内置目录、备份及重启读取、本地图片展示。OBS 仅验证导出结构和地址，桌宠仅验证编译和自动化用例。
+- **本机已验证**：Windows amd64 构建、原版图标、从中文含空格路径双击打开独立窗口、六页导航、离线彩排和模拟弹幕、保存房间号、安装和启用内置游戏插件、导出竖屏 OBS 场景，以及关闭窗口后的端口释放。另测过网页控制室和原叠层、字幕与播放回执、SAPI 中文 WAV、备份及重启读取、本地图片展示。OBS 未实测导入和推流，桌宠仅验证构建、图标和自动化用例。
 - **仅本地样例或模拟**：B 站/抖音事件桥接，三款游戏数据，模型切换、ElevenLabs、Agnes 和版本查询。没有使用真实直播间、付费接口或实际推流。
-- **未替代的原版能力**：平台授权直连、私有插件市场及第三方 Python 插件、长期文字印象和自动总结/发布、Edge 云语音、完整桌面启动器与自动升级。需要这些功能时先停止 Go 服务，再用原 `启动OpenLive.bat` 或 `pet.bat`；切换前备份共享设置和自己的数据。
+- **未替代的原版能力**：平台授权直连、私有插件市场及第三方 Python 插件、长期文字印象和自动总结/发布、Edge 云语音、OBS 自动启动和导入、在线连通性测试与自动升级。需要这些功能时先停止 Go 服务，再用原 `启动OpenLive.bat` 或 `pet.bat`；切换前备份共享设置和自己的数据。
 
 ## 开发自检
 
@@ -85,7 +97,7 @@ go test -count=1 ./...
 go vet ./...
 go mod verify
 # 以下为可选专项验证，前端用例使用 Node.js 24，无需 npm install
-node --test internal/live/uitest/subtitle.test.mjs
+node --test internal/desktop/launcher.test.mjs internal/live/uitest/subtitle.test.mjs
 node --check internal/live/ui/console.js
 node --check internal/live/ui/studio.js
 $env:OPENLIVE_TEST_SAPI='1'

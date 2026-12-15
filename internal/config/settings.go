@@ -251,6 +251,14 @@ func editorValue(key string, value any) (any, error) {
 // when restore is true. Both require the revision returned by ReadSettings.
 // A complete editor view is also accepted; metadata is never written to JSON.
 func SaveSettings(root string, values map[string]any, revision string, restore bool) (map[string]any, error) {
+	return saveSettings(root, revision, restore, func(r *os.Root, doc, view map[string]any) (bool, error) {
+		return patchSettings(r, doc, view, values)
+	})
+}
+
+// Both editors share the lock, revision check, backup and atomic replacement,
+// but each supplies its own whitelist for editing the private document.
+func saveSettings(root, revision string, restore bool, patch func(*os.Root, map[string]any, map[string]any) (bool, error)) (map[string]any, error) {
 	if revision == "" {
 		return nil, errSettingsConflict
 	}
@@ -289,7 +297,7 @@ func SaveSettings(root string, values map[string]any, revision string, restore b
 			return nil, errors.New("设置备份格式错误")
 		}
 	} else {
-		changed, err := patchSettings(r, doc, view, values)
+		changed, err := patch(r, doc, view)
 		if err != nil {
 			return nil, err
 		}

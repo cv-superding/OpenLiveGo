@@ -2,6 +2,7 @@
    Python 侧通过 evaluate_js 调 window.setProgress / appendLog / applyCheck 推结果，
    反方向用 pywebview.api.* 发起动作——两边都不轮询。 */
 
+const goDesktop = window.openliveDesktop === true;
 const $ = (id) => document.getElementById(id);
 
 let state = {
@@ -40,7 +41,7 @@ function setStatus(tone, text) {
   status.dataset.tone = tone;
   status.title = text;
   status.setAttribute('aria-label', text);
-  $('statusText').textContent = text;
+  $('statusText').textContent = goDesktop && text === '主播程序运行中' ? '运行中' : text;
 }
 
 function appendLog(text, tone) {
@@ -219,6 +220,7 @@ function bindEnvNav() {
 
 // 第 1 步没有「上一步」，第 5 步没有「跳过引导」：留着就是点了没反应的死按钮
 function syncGuideNav() {
+  if (goDesktop) return;
   const step = GUIDE_KEYS.includes(guideActive) ? guideActive : GUIDE_KEYS[0];
   const back = $('btnGuideBack');
   if (back) back.hidden = step === GUIDE_KEYS[0];
@@ -250,9 +252,44 @@ function activateGuideStep(key, manual = true) {
   }
 }
 
+// 桌面版可以单独试播，不用五步向导的完成比例推断是否就绪。
+function showPreviewState(phase, message = '') {
+  const copy = {
+    checking: ['检查中', '正在检查运行环境', '正在读取本机配置和形象文件…'],
+    blocked: ['需要处理', '暂时无法试播', '请检查项目文件，然后点击「重新检查」。'],
+    ready: ['运行环境就绪', '开始本地试播', '用模拟弹幕和本机语音测试互动，无需连接直播间。'],
+    running: ['主播运行中', '本地预览已启动', '在控制台打开形象预览，查看画面、听取播报。'],
+  }[phase];
+  $('previewBanner').dataset.state = phase;
+  $('previewState').textContent = copy[0];
+  $('previewTitle').textContent = copy[1];
+  $('previewNote').textContent = message || copy[2];
+  $('btnPrimary').textContent = phase === 'running' ? '打开控制台' : '本地预览';
+  $('btnPrimary').disabled = toolBusy || phase === 'blocked' || phase === 'checking';
+  if (phase === 'blocked' || phase === 'checking') {
+    for (const id of ['modelSummary', 'roomSummary', 'sceneSummary']) {
+      setHealth(id, 'idle', phase === 'checking' ? '检查中' : '未知');
+    }
+  }
+}
+
+function renderDesktopGuide(items) {
+  const {envReady, hasDeepseek, hasRoom} = state;
+  const hostAlive = Boolean(items.host?.ok);
+  state.hostMode = hostAlive ? 'preview' : null;
+  if (hostAlive) showPreviewState('running');
+  else if (envReady) showPreviewState('ready');
+  else showPreviewState('blocked', items.runtime?.message);
+  setHealth('modelSummary', hasDeepseek ? 'ok' : 'idle', hasDeepseek ? '已配置' : '未配置');
+  setHealth('roomSummary', hasRoom ? 'ok' : 'idle', hasRoom ? '已填写' : '未填写');
+  const exported = items.obsScene?.exported && !obsDirty;
+  setHealth('sceneSummary', exported ? 'ok' : 'idle', obsDirty ? '有未保存修改' : exported ? '已导出' : '未导出');
+  $('envNavPathsDot').dataset.tone = state.obsOk ? 'ok' : 'idle';
+}
+
 function renderGuide(d) {
   const items = d.items || {};
-  const envReady = Boolean(items.python?.ok && items.packages?.ok);
+  const envReady = goDesktop ? Boolean(items.runtime?.ok) : Boolean(items.python?.ok && items.packages?.ok);
   const hasDeepseek = Boolean(items.config?.hasDeepseek);
   const hasDouyinRoom = Boolean(items.config?.hasDouyinRoom);
   const hasBiliRoom = Boolean(items.config?.hasBiliRoom);
@@ -268,6 +305,7 @@ function renderGuide(d) {
   state.hasRoom = hasRoom;
   state.obsOk = obsOk;
   state.obsSceneOk = sceneOk;
+  if (goDesktop) return renderDesktopGuide(items);
 
   const venvPath = $('venvPath');
   if (venvPath) {
@@ -424,6 +462,10 @@ function resetGuideProgress(phase) {
 }
 
 function renderEnvChecking() {
+  if (goDesktop) {
+    $('previewFeedback').hidden = true;
+    return showPreviewState('checking');
+  }
   // 旧检查的 5/5 不能留在页签上冒充当前进度
   resetGuideProgress('checking');
   const wrap = $('envNext');
@@ -448,6 +490,11 @@ function renderEnvChecking() {
 }
 
 function renderEnvCheckFailed(message) {
+  if (goDesktop) {
+    state.envReady = false;
+    hostProbe = null;
+    return showPreviewState('blocked', message);
+  }
   resetGuideProgress('failed');
   for (const id of ['healthEnv', 'healthKey', 'healthRoom', 'healthObs', 'healthHost']) {
     setHealth(id, 'idle', '未知');
@@ -524,9 +571,13 @@ function hideProgress(delay = 0) {
   }, delay);
 }
 
+function previewUnavailable() {
+  return goDesktop && !['ready', 'running'].includes($('previewBanner').dataset.state);
+}
+
 function setBusy(busy) {
   $('btnRefresh').disabled = busy;
-  $('btnPrimary').disabled = busy;
+  $('btnPrimary').disabled = busy || previewUnavailable();
 }
 
 function renderCheck(d) {
@@ -540,19 +591,14 @@ function renderCheck(d) {
   state.hostAlive = Boolean(d.items.host?.ok);
   hostProbe = state.hostAlive;   // 独立检查结果：确定在跑或确定没跑
   hideSetupStages();
-  renderSetupStepsFromCheck(d);
+  if (!goDesktop) renderSetupStepsFromCheck(d);
   renderGuide(d);
-  const depsButton = $('btnInstallDeps');
-  if (depsButton) {
-    const packages = d.items.packages;
-    depsButton.textContent = packages && packages.ok ? '重装依赖' : '安装 / 修复依赖';
-  }
-
   state.primary = state.hostAlive ? 'running' : 'start';
-  // 按钮 = 当前状态 + 是否可正式开播：没填房间号时是「本地预览」，填了才是「启动直播」。
-  const preview = !state.hostAlive && !state.hasRoom;
-  $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : (preview ? '本地预览' : '启动直播');
-  $('btnPrimary').disabled = false;
+  if (!goDesktop) {
+    const depsButton = $('btnInstallDeps');
+    if (depsButton) depsButton.textContent = d.items.packages?.ok ? '重装依赖' : '安装 / 修复依赖';
+    $('btnPrimary').textContent = state.hostAlive ? '打开控制台' : (state.hasRoom ? '启动直播' : '本地预览');
+  }
 
   setStatus(state.hostAlive ? 'ok' : 'idle', state.hostAlive ? '主播程序运行中' : '未启动');
   // 控制台空态跟着同一份独立证据走：检查确认没在跑就撤掉可能残留的运行卡片；
@@ -591,7 +637,7 @@ async function loadPaths() {
       if (pick) pick.textContent = '选择';
     }
     if (dl) {
-      dl.hidden = !!item.ok;
+      dl.hidden = goDesktop || !!item.ok;
       dl.dataset.url = item.download || '';
     }
   }
@@ -686,7 +732,8 @@ function showConsoleEmpty(kind) {
   const title = $('consoleEmptyTitle');
   const note = $('consoleEmptyNote');
   if (title) title.textContent = copy.title;
-  if (note) note.textContent = copy.note;
+  if (note) note.textContent = goDesktop && kind === 'stopped'
+    ? '在环境页点击「本地预览」，即可测试互动，无需配置模型或直播间。' : copy.note;
   const card = $('consoleLive');
   const empty = $('consoleEmpty');
   if (card) card.hidden = true;
@@ -718,6 +765,7 @@ function syncEnvHostRunning() {
   state.hostAlive = true;
   hostProbe = true;
   state.primary = 'running';
+  if (goDesktop) return showPreviewState('running');
   const primary = $('btnPrimary');
   if (primary) {
     primary.textContent = '打开控制台';
@@ -765,12 +813,14 @@ async function pollStatus() {
   // stream.live 只是会话记录（可能从上次恢复而来），
   // 真正在播还要三环齐全，否则观众其实看不到任何画面。
   const sessionLive = Boolean(s.live);
-  liveNow = sessionLive && Boolean(d.linkReady);
+  liveNow = sessionLive && (goDesktop || Boolean(d.linkReady));
   state.linkReady = Boolean(d.linkReady);
 
   card.dataset.live = liveNow ? 'true' : 'false';
 
-  if (liveNow) {
+  if (goDesktop) {
+    $('liveState').textContent = liveNow ? '彩排中' : '本地预览';
+  } else if (liveNow) {
     $('liveState').textContent = '直播中';
   } else if (sessionLive) {
     $('liveState').textContent = '直播中断';
@@ -791,7 +841,10 @@ async function pollStatus() {
     return wrap ? `${text}（${bits.join(' · ')}）` : `${text} · ${bits.join(' · ')}`;
   };
 
-  if (liveNow && s.since) {
+  if (goDesktop) {
+    const elapsed = liveNow && s.since ? Math.max(0, Math.floor((Date.now() - Date.parse(s.since)) / 60000)) : 0;
+    $('liveTime').textContent = liveNow ? `本地彩排 · 已进行 ${elapsed} 分钟` : '离线测试 · 不推流';
+  } else if (liveNow && s.since) {
     const mins = Math.max(0, Math.floor((Date.now() - new Date(s.since).getTime()) / 60000));
     $('liveTime').textContent = withBits(
       mins < 1 ? '刚开播' : `已播 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分`);
@@ -807,11 +860,14 @@ async function pollStatus() {
   const [ptext, ptone] = PLATFORM_STATE[st] || ['断开', 'bad'];
   const pname = { bilibili: 'B站', douyin: '抖音' }[d.platform] || d.platform || '';
 
-  mini('mObs', link.obs ? '运行中' : '未运行', link.obs ? 'ok' : 'bad');
+  if (goDesktop) mini('mObs', '未检测', 'idle');
+  else mini('mObs', link.obs ? '运行中' : '未运行', link.obs ? 'ok' : 'bad');
   mini('mPlatform', st === 'disabled' ? ptext : `${pname} ${ptext}`.trim(),
     link.platform ? 'ok' : (st === 'disabled' ? 'idle' : 'bad'));
-  mini('mAvatar', d.avatar_ready ? (d.speaking ? '说话中' : '就位') : '未连接', link.avatar ? 'ok' : 'bad');
-  mini('mGame', d.game_stream && d.game_online ? '游戏中' : (d.game_online ? '已连接' : '未接入'),
+  if (goDesktop && !d.avatar_ready) mini('mAvatar', '待预览', 'idle');
+  else mini('mAvatar', d.avatar_ready ? (d.speaking ? '说话中' : '就位') : '未连接', link.avatar ? 'ok' : 'bad');
+  if (goDesktop && d.game_demo) mini('mGame', '离线示例', 'idle');
+  else mini('mGame', d.game_stream && d.game_online ? '游戏中' : (d.game_online ? '已连接' : '未接入'),
     d.game_online ? (d.game_stream ? 'ok' : 'warn') : 'idle');
   if (gameEnv) {
     gameEnv.hostRunning = true;
@@ -821,7 +877,10 @@ async function pollStatus() {
   // 缺口提示：说清楚到底差哪一环，别让按钮状态成为谜
   const blockers = (d.blockers || []).map((k) => BLOCKER_NAME[k] || k);
   const hint = $('liveHint');
-  if (blockers.length) {
+  if (goDesktop) {
+    hint.hidden = Boolean(d.avatar_ready);
+    hint.textContent = '请打开形象预览，或在 OBS 中加载形象页，才能听到播报。';
+  } else if (blockers.length) {
     hint.hidden = false;
     hint.textContent = sessionLive
       ? `上次会话还没结束，但现在${blockers.join('、')}——观众看不到画面。`
@@ -831,7 +890,11 @@ async function pollStatus() {
   }
 
   const btn = $('btnLive');
-  if (liveNow) {
+  if (goDesktop) {
+    btn.textContent = liveNow ? '结束彩排' : '开始彩排';
+    btn.disabled = false;
+    btn.dataset.mode = liveNow ? 'live' : 'start';
+  } else if (liveNow) {
     // 下播是收尾动作，别用实心蓝去和「开播」抢主操作的语义
     btn.textContent = '下播';
     btn.disabled = false;
@@ -865,7 +928,7 @@ async function pollStatus() {
   }
 }
 
-const ACTIVITY_LABEL = { stream: '直播', speech: '她说', danmaku: '弹幕', media: '素材', avatar: '形象', game: '游戏' };
+const ACTIVITY_LABEL = { stream: goDesktop ? '彩排' : '直播', speech: '她说', danmaku: '弹幕', media: '素材', avatar: '形象', game: '游戏' };
 
 function renderActivity(items) {
   const box = $('activityFeed');
@@ -954,7 +1017,7 @@ function stopPolling() {
 
 async function toggleLive() {
   if (!api) return;
-  if (!liveNow && !state.linkReady) {
+  if (!goDesktop && !liveNow && !state.linkReady) {
     appendLog('链路未就绪，先补齐 OBS / 平台 / 形象页', 'bad');
     return;
   }
@@ -1081,7 +1144,7 @@ function noteGameConfigChange(data) {
 function syncGameWriteControls() {
   const save = $('btnSaveGames'), add = $('btnAddGame'), reload = $('btnReloadGames');
   if (save) save.disabled = !gamesReadReady || gamesSaving;
-  if (add) add.disabled = !gamesReadReady;
+  if (add) add.disabled = !gamesReadReady || (goDesktop && !Object.keys(gamesCache?.kinds || {}).length);
   if (reload) reload.disabled = gamesSaving;
 }
 
@@ -1206,6 +1269,22 @@ function renderGameEnvironment(env) {
   const active = selectedGame();
   const plugin = selectedGamePlugin();
   const runtimeSelected = Boolean(active.id) && hasSelectedGameRuntime();
+  if (goDesktop) {
+    const empty = !active.id;
+    const hasAdapter = Object.keys(gamesCache?.kinds || {}).length > 0;
+    $('gamePage').classList.toggle('is-empty', empty);
+    $('btnGamePluginDetail').hidden = empty;
+    $('btnGameMarket').textContent = empty && !hasAdapter ? '去插件市场' : '更多插件';
+    $('btnGameMarket').className = empty && !hasAdapter ? 'btn btn-primary' : 'ghost-btn';
+    if (empty) {
+      $('gameHeroTitle').textContent = hasAdapter ? '添加第一款游戏' : '还没有游戏插件';
+      $('gameHeroMeta').textContent = hasAdapter
+        ? '点击右上角「添加游戏」，填写 demo 即可使用离线示例。'
+        : '从插件市场安装并启用游戏插件，再添加游戏配置。';
+      $('gameEnvGrid').replaceChildren();
+      return;
+    }
+  }
   $('gameHeroTitle').textContent = active.name || '未选择游戏';
   const status = plugin.name
     ? `${plugin.name} · v${plugin.version || '—'} · ${plugin.enabled ? '已启用' : '未启用'}`
@@ -1229,7 +1308,9 @@ function renderGameEnvironment(env) {
   const runtimeCard = document.createElement('div');
   runtimeCard.id = 'gameRuntimeCard'; grid.appendChild(runtimeCard);
   updateGameDiagnostics(env?.diagnostics);
-  grid.appendChild(gameEnvCard('接入说明', GAME_SETUP_NOTES[active.kind] || '请查看已安装插件的 README，按其协议配置数据源。'));
+  const setupNote = goDesktop ? (plugin.description || '使用 demo 样例，或提供带端口的本机 HTTP JSON 完整地址。')
+    : (GAME_SETUP_NOTES[active.kind] || '请查看已安装插件的 README，按其协议配置数据源。');
+  grid.appendChild(gameEnvCard('接入说明', setupNote));
 
   grid.appendChild(gameEnvCard('数据地址', active.baseUrl || '未填写', active.baseUrl ? '' : 'warn'));
   grid.appendChild(gameEnvCard('游戏能力', (plugin.capabilities || []).join('、') || '基础状态', ''));
@@ -1298,7 +1379,7 @@ async function loadGamePage(force = false) {
 }
 
 async function setupGameEnvironment() {
-  if (!api || toolBusy) return;
+  if (goDesktop || !api || toolBusy) return;
   captureGameDraft();
   const plugin = selectedGamePlugin();
   const pluginId = plugin.pluginId || plugin.plugin || '';
@@ -1467,7 +1548,7 @@ function renderGames(data) {
   gamesKindMeta = gamesCache.gameKinds || {};
   const game = games.find(entry => entry.id === gameSelectedId);
   body.innerHTML = game ? gameCardHtml(game, gamesCache.kinds || {}, game.id === gamesCache.active)
-    : '<p class="empty-note">还没有游戏配置。添加游戏后可选择适配器；插件未安装时也可以保留并修复配置。</p><button type="button" class="ghost-btn" data-g-market>去插件市场安装游戏插件</button>';
+    : goDesktop ? '' : '<p class="empty-note">还没有游戏配置。添加游戏后可选择适配器；插件未安装时也可以保留并修复配置。</p><button type="button" class="ghost-btn" data-g-market>去插件市场安装游戏插件</button>';
   renderGameTabs();
   bindGameCards();
   renderGameEnvironment(gameEnv);
@@ -1919,7 +2000,7 @@ async function loadMediaHistory() {
   box.replaceChildren();
   if (!items.length) {
     box.appendChild(Object.assign(document.createElement('p'), {
-      className: 'test-tip', textContent: '还没有生成过素材。上面画一张或出一段视频，会存在本机。',
+      className: 'test-tip', textContent: goDesktop ? '将图片或视频放入 dafeiyu-vtuber/overlay/media/，再进入控制台查看。' : '还没有生成过素材。上面画一张或出一段视频，会存在本机。',
     }));
     return;
   }
@@ -2017,12 +2098,12 @@ function bindConsoleTabs() {
 }
 
 function switchTab(name) {
-  if (name !== 'settings' && previewAudio) {
-    previewAudio.pause();
-    previewAudio = null;
-  }
+  if (goDesktop || name !== 'settings') stopVoicePreview();
   document.querySelectorAll('.nav-item').forEach((b) => {
-    b.classList.toggle('is-active', b.dataset.tab === name);
+    const active = b.dataset.tab === name;
+    b.classList.toggle('is-active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   document.querySelectorAll('.panel').forEach((p) => {
     p.classList.toggle('is-active', p.id === `panel-${name}`);
@@ -2087,14 +2168,14 @@ async function startHostFromEnv() {
     appendLog('先完成第 1 步：准备运行环境', 'bad');
     return;
   }
-  if (!state.hasDeepseek) {
+  if (!goDesktop && !state.hasDeepseek) {
     activateGuideStep('key');
     appendLog('先完成第 2 步：填写模型接口', 'bad');
     return;
   }
   // 房间号为空 ≠ 不能启动：走「本地预览」（host --offline，不连直播间、零付费）。
   // 正式开播前仍会回到第 3 步，由后端 live 校验兜底。
-  const preview = !state.hasRoom;
+  const preview = goDesktop || !state.hasRoom;
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnPrimary');
@@ -2104,7 +2185,7 @@ async function startHostFromEnv() {
   try {
     result = await api.start_host(preview ? 'preview' : 'live');
     appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
-    if ((result && result.ok) && preview) {
+    if (!goDesktop && result?.ok && preview) {
       appendLog('提示：这是本地预览，未连接直播间；正式开播前在第 3 步填入房间号。', 'warn');
     }
     if (result && result.ok) {
@@ -2131,6 +2212,17 @@ async function startHostFromEnv() {
     toolBusy = false;
     setToolBusy(false);
   }
+  if (goDesktop) {
+    await refresh();
+    if (result?.ok) switchTab('console');
+    else {
+      const feedback = $('previewFeedback');
+      feedback.hidden = false;
+      feedback.dataset.tone = 'bad';
+      feedback.textContent = result?.message || '启动失败，请查看运行日志。';
+    }
+    return;
+  }
   setTimeout(refresh, result && result.ok ? 2600 : 500);
 }
 
@@ -2150,43 +2242,57 @@ function ttsPreviewHtml() {
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
     <p class="ep-test ep-wide" id="ttsResult" hidden></p>
-    <p class="ep-tip ep-wide">试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。</p>`;
+    <p class="ep-tip ep-wide">${goDesktop ? '试听使用本机 Windows SAPI，最多 150 字，不调用在线语音服务。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
 }
 
 function bindTtsPreview() {
   const btn = $('btnTtsPreview');
-  if (!btn) return;
-  btn.addEventListener('click', async () => {
-    const out = $('ttsResult');
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '合成中…';
-    out.hidden = false;
-    delete out.dataset.tone;
-    out.textContent = '正在合成…';
-    try {
-      const r = await api.tts_preview($('ttsText').value.trim());
-      if (r && r.ok) {
-        out.dataset.tone = 'ok';
-        out.textContent = `合成完成${r.duration ? '，' + r.duration.toFixed(1) + ' 秒' : ''}`;
-        // Python 侧已补成绝对地址；端口变化时也不会播错地方
-        if (previewAudio) previewAudio.pause();
-        previewAudio = new Audio(r.audioUrl);
-        const audio = previewAudio;
-        audio.addEventListener('ended', () => { if (previewAudio === audio) previewAudio = null; });
-        audio.play().catch(() => { out.textContent += '（点击页面后可播放）'; });
-      } else {
-        out.dataset.tone = 'bad';
-        out.textContent = (r && r.message) || '合成失败';
-      }
-    } catch (err) {
+  if (btn) btn.addEventListener('click', () => previewVoice(btn, $('ttsResult'), $('ttsText').value.trim()));
+}
+
+// 首页与设置共用一个播放器。切页后，不再播放之前发起的试听。
+let voiceRequest = 0;
+function stopVoicePreview() {
+  voiceRequest += 1;
+  if (previewAudio) previewAudio.pause();
+  previewAudio = null;
+}
+
+async function previewVoice(btn, out, text) {
+  if (!api || btn.disabled) return;
+  stopVoicePreview();
+  const request = voiceRequest;
+  const caption = btn.querySelector('span') || btn;
+  const label = caption.textContent;
+  btn.disabled = true;
+  caption.textContent = '合成中…';
+  out.hidden = false;
+  delete out.dataset.tone;
+  out.textContent = '正在合成…';
+  try {
+    const r = await api.tts_preview(text);
+    if (request !== voiceRequest) { out.hidden = true; return; }
+    if (!r?.ok) {
       out.dataset.tone = 'bad';
-      out.textContent = String(err);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
+      out.textContent = r?.message || '合成失败';
+      return;
     }
-  });
+    const audio = new Audio(r.audioUrl);
+    previewAudio = audio;
+    audio.addEventListener('ended', () => { if (previewAudio === audio) previewAudio = null; });
+    await audio.play();
+    if (request !== voiceRequest) return;
+    out.dataset.tone = 'ok';
+    out.textContent = `合成完成${r.duration ? '，' + r.duration.toFixed(1) + ' 秒' : ''}`;
+    if (btn.id === 'btnVoiceCheck') out.hidden = true;
+  } catch (err) {
+    if (request !== voiceRequest) { out.hidden = true; return; }
+    out.dataset.tone = 'bad';
+    out.textContent = goDesktop ? '语音试听失败，请检查本机的语音包和音频输出。' : String(err);
+  } finally {
+    btn.disabled = false;
+    caption.textContent = label;
+  }
 }
 
 /* ---------- 人格卡（系统提示词） ---------- */
@@ -2276,9 +2382,7 @@ function epRowHtml(ep, idx) {
       <label><span>API Key${keyBadge}</span><input data-ep="apiKey" data-api-key-set="${Boolean(ep.apiKeySet)}" data-api-key-tail="${esc(ep.apiKeyTail || '')}" type="password" value="${esc(ep.apiKey || '')}" placeholder="${keyPh}" autocomplete="new-password"></label>
       <label><span>模型</span><input type="text" data-ep="model" value="${esc(ep.model || '')}" placeholder="gpt-4o-mini"></label>
     </div>
-    <div class="ep-actions">
-      <button type="button" class="ghost-btn" data-ep-test>测试连通</button>
-    </div>
+    ${goDesktop ? '' : '<div class="ep-actions"><button type="button" class="ghost-btn" data-ep-test>测试连通</button></div>'}
     <p class="ep-test" data-ep-result hidden></p>
   </div>`;
 }
@@ -2409,7 +2513,7 @@ function fieldHtml(f, scope) {
   }
 
   // 抖音直播间：允许整段分享文案粘贴，额外给个「验证」按钮即时看能否认出房间
-  if (f.key === 'DOUYIN_ROOM_ID') {
+  if (!goDesktop && f.key === 'DOUYIN_ROOM_ID') {
     return `<label class="set-field is-wide" for="${id}">${label}
       <div class="field-row">
         <input id="${id}" data-scope="${scope}" data-key="${esc(f.key)}" type="text"
@@ -2434,6 +2538,7 @@ let envOriginal = {};       // 渲染时的字段值：保存时只提交真正�
 let settingsLoading = false;
 let settingsLoadSeq = 0;
 let settingsOriginalSignature = null;
+let originalEndpoints = '';
 let settingsEditVersion = 0;
 let personaLoadSeq = 0;
 let personaEditVersion = 0;
@@ -2608,7 +2713,7 @@ function renderSettingsBody(env) {
   bindEndpoints();
   bindTtsPreview();
   bindTtsProvider();
-  bindDouyinCheck();
+  if (!goDesktop) bindDouyinCheck();
 
   // 只提交用户改过的非密钥字段：打开设置页再点保存，
   // 不该把没填过的 TTS_PROVIDER 顺手写成一个隐式默认值。
@@ -2617,6 +2722,7 @@ function renderSettingsBody(env) {
     envOriginal[node.dataset.key] = node.type === 'password' ? null : node.value;
   });
   settingsOriginalSignature = settingsFormSignature(false);
+  if (goDesktop) originalEndpoints = JSON.stringify(readEndpoints());
 }
 
 /* 抖音直播间的「验证」：粘贴完立刻试解析，不用等重启才发现连错房间 */
@@ -2700,13 +2806,21 @@ async function saveSettings() {
     const touched = all.some((item) => item.baseUrl || item.model || item.apiKey);
     // 还没有任何模型端点、用户也没碰这一段时，不要因为它是空的就
     // 挡住「只改直播间/语音」的保存。
-    if (touched || existingEndpoints.length) {
+    if ((touched || existingEndpoints.length) && (!goDesktop || JSON.stringify(all) !== originalEndpoints)) {
       const items = [];
       for (let i = 0; i < all.length; i += 1) {
         const item = all[i];
-        if (!item.baseUrl || !item.model) continue;
+        if (!item.baseUrl || !item.model) {
+          if (goDesktop && (item.id || item.name || item.baseUrl || item.apiKey || item.model)) {
+            $('saveHint').textContent = `请补全第 ${i + 1} 个端点的地址和模型名，或删除这一行。`;
+            btn.disabled = false;
+            return;
+          }
+          continue;
+        }
         const existing = item.apiKeySet;
         if (!item.apiKey && !existing) {
+          if (goDesktop) $('saveHint').textContent = `第 ${i + 1} 个端点还没填 API Key`;
           appendLog(`第 ${i + 1} 个模型端点还没填 API Key`, 'bad');
           btn.disabled = false;
           return;
@@ -2715,6 +2829,7 @@ async function saveSettings() {
         items.push(payload);
       }
       if (!items.length) {
+        if (goDesktop) $('saveHint').textContent = '请保留至少一个有效的端点。';
         appendLog('至少要有一个填好接口地址和模型的端点', 'bad');
         btn.disabled = false;
         return;
@@ -2730,6 +2845,10 @@ async function saveSettings() {
   try {
     if (Object.keys(env).length) {
       const r = await api.save_env_config(env);
+      if (goDesktop && r.ok) {
+        envFormLoaded = false;
+        await refresh();
+      }
       if (!r.ok) failed = true;
       done.push(r.ok ? '用户配置已保存' : `用户配置：${r.message}`);
       if (r.ok) appendLog('用户配置已保存，重启主播程序后生效', 'ok');
@@ -2737,6 +2856,10 @@ async function saveSettings() {
     }
     const persona = await savePersona();   // 人格卡单独保存，改了就立刻生效
     if (persona && !persona.ok) failed = true;
+    if (goDesktop) {
+      if (persona) done.push(persona.message || (persona.ok ? '人格卡已保存' : '人格卡保存失败'));
+      $('saveHint').textContent = done.join('；') || '没有改动';
+    }
     if (!done.length && !persona) appendLog('没有改动', '');
     if (failed) {
       appendLog('保存未全部成功，当前输入已保留', 'bad');
@@ -2760,6 +2883,10 @@ async function saveSettings() {
 
 /* ---------- 网络与服务 ---------- */
 
+// 两个面板共用配置文件，但只能提交各自表单读取时的版本。
+let networkRevision = '';
+let networkLoadSeq = 0;
+
 function setNetworkModeState() {
   const proxy = $('netMode').value === 'proxy';
   for (const id of ['netHost', 'netPort']) {
@@ -2773,6 +2900,7 @@ function setNetworkModeState() {
 
 function fillNetwork(data) {
   if (!data || !data.network) return;
+  if (goDesktop) networkRevision = data.revision || '';
   $('netMode').value = data.network.mode || 'system';
   $('netHost').value = data.network.host || '127.0.0.1';
   $('netPort').value = data.network.port || 7897;
@@ -2791,12 +2919,27 @@ function fillNetwork(data) {
 async function loadNetwork() {
   if (!api) return;
   const hint = $('netHint');
+  if (goDesktop) {
+    $('btnTestNetwork').disabled = true;
+    $('btnTestNetwork').title = 'Go 版暂不支持连通性测试';
+    const note = document.querySelector('#envNetwork .set-head p');
+    if (note) note.textContent = '网络设置下次启动主播程序时生效。更改服务端口后，请重新导出场景并在 OBS 中手动导入。';
+  }
+  const seq = ++networkLoadSeq;
+  const before = goDesktop && JSON.stringify(readNetworkForm());
   try {
     const data = await api.get_runtime_config();
+    if (goDesktop) {
+      if (seq !== networkLoadSeq) return;
+      if (before !== JSON.stringify(readNetworkForm())) {
+        hint.textContent = '读取期间有新修改，已保留输入。请重新读取后再保存。';
+        return;
+      }
+    }
     if (data && data.ok) fillNetwork(data);
     else if (hint) hint.textContent = (data && data.message) || '读不到网络设置';
   } catch (err) {
-    if (hint) hint.textContent = `读不到网络设置：${err}`;
+    if (hint && (!goDesktop || seq === networkLoadSeq)) hint.textContent = `读不到网络设置：${err}`;
   }
 }
 
@@ -2807,8 +2950,10 @@ function readNetworkForm() {
       mode: $('netMode').value,
       host: ($('netHost').value || '').trim(),
       port: Number($('netPort').value),
-      pip_source: $('netPipSource') ? $('netPipSource').value : 'tsinghua',
-      pip_url: $('netPipUrl') ? ($('netPipUrl').value || '').trim() : '',
+      ...(!goDesktop && {
+        pip_source: $('netPipSource') ? $('netPipSource').value : 'tsinghua',
+        pip_url: $('netPipUrl') ? ($('netPipUrl').value || '').trim() : '',
+      }),
     },
   };
 }
@@ -2842,7 +2987,7 @@ function setToolBusy(busy) {
                     'btnSaveNetwork', 'btnTestNetwork', 'btnReloadNetwork', 'btnRestartHost',
                     'btnStopHost', 'btnGuideBack', 'btnGuideSkip']) {
     const button = $(id);
-    if (button) button.disabled = busy;
+    if (button) button.disabled = busy || (goDesktop && id === 'btnTestNetwork') || (id === 'btnPrimary' && previewUnavailable());
   }
   syncPluginControls();
   setObsReadBusy(obsLoading);
@@ -2882,27 +3027,42 @@ function setFieldError(input, errorId, message) {
 async function saveNetwork() {
   if (!api || toolBusy) return;
   const payload = readNetworkForm();
-  const error = validateNetworkForm(payload);
+  const hint = $('netHint');
+  const error = goDesktop && !networkRevision ? '请先重新读取网络设置再保存。' : validateNetworkForm(payload);
   if (error) {
+    if (goDesktop) hint.textContent = error;
     appendLog(error, 'bad');
     return;
   }
+  if (goDesktop) networkLoadSeq += 1;
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnSaveNetwork');
   const label = button.textContent;
   button.textContent = '保存中…';
   try {
-    const result = await api.save_runtime_config(payload);
+    const result = await api.save_runtime_config(goDesktop ? { ...payload, revision: networkRevision } : payload);
+    if (goDesktop) {
+      const message = result.conflict ? '网络设置保存冲突，已保留输入。请点「重新读取」后再修改并保存。'
+        : result.message || (result.ok ? '网络设置已保存，下次启动生效' : '保存网络设置失败');
+      if (result.ok) {
+        networkRevision = result.revision || '';
+        if (JSON.stringify(payload) === JSON.stringify(readNetworkForm())) fillNetwork(result);
+        else hint.textContent = '网络设置已保存，保存期间的新修改尚未保存。';
+      }
+      appendLog(message, result.ok ? 'ok' : 'bad');
+      if (!result.ok || JSON.stringify(payload) === JSON.stringify(readNetworkForm())) hint.textContent = message;
+      return;
+    }
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     if (result.ok) {
       fillNetwork(result);
-      const hint = $('netHint');
       if (hint) hint.textContent = result.hostRunning
         ? '网络设置已保存，重启主播程序后生效'
         : '网络设置已保存，下次启动生效';
     }
   } catch (err) {
+    if (goDesktop) hint.textContent = `保存网络设置失败：${err}`;
     appendLog(`保存网络设置失败：${err}`, 'bad');
   } finally {
     button.textContent = label;
@@ -3090,7 +3250,9 @@ async function loadEnvForm(force = false) {
     const room = $('guideDouyinRoom');
     const baseUrl = $('guideLlmBaseUrl');
     const model = $('guideLlmModel');
-    if (key) key.value = data.deepseekKey || '';
+    if (key && goDesktop) {
+      key.placeholder = data.deepseekKeySet ? '已设置，留空则保留；更换地址需重填' : 'API Key';
+    } else if (key) key.value = data.deepseekKey || '';
     if (room) room.value = data.douyinRoom || '';
     if (baseUrl) baseUrl.value = data.llmBaseUrl || '';
     if (model) model.value = data.llmModel || '';
@@ -3140,6 +3302,16 @@ async function testGuideLlm() {
   }
 }
 
+function syncDesktopSettings(result) {
+  state.hasDeepseek = Boolean(result.hasDeepseek);
+  state.hasRoom = Boolean(result.hasRoom);
+  if (settingsDirty()) {
+    $('saveHint').textContent = '向导已更新配置，当前草稿已保留；请核对后再保存。';
+  } else {
+    loadSettings(true, true);
+  }
+}
+
 async function saveGuideLlm() {
   if (!api || toolBusy) return;
   const baseInput = $('guideLlmBaseUrl'), keyInput = $('guideDeepseekKey'), modelInput = $('guideLlmModel');
@@ -3166,16 +3338,22 @@ async function saveGuideLlm() {
     appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
     if (result && result.ok) {
       envFormLoaded = true;
-      if (payload.deepseekKey) state.hasDeepseek = true;
-      setGuideStatus('key', '已保存');
-      activateGuideStep('room');
+      if (goDesktop) {
+        if (keyInput.value.trim() === payload.deepseekKey) keyInput.value = '';
+        keyInput.type = 'password';
+        $('guideToggleKey').textContent = '显示';
+        if (result.hasDeepseek) keyInput.placeholder = '已设置，留空则保留；更换地址需重填';
+        syncDesktopSettings(result);
+      } else if (payload.deepseekKey) state.hasDeepseek = true;
+      setGuideStatus('key', goDesktop && !result.hasDeepseek ? '已保存，模型接口信息尚未填全。' : '已保存');
+      if (!goDesktop) activateGuideStep('room');
     } else {
-      setGuideStatus('key', (result && result.message) || '保存失败');
-      setFieldError('guideDeepseekKey', 'errDeepseekKey', (result && result.message) || '保存失败');
+      if (!goDesktop) setGuideStatus('key', result?.message || '保存失败');
+      setFieldError('guideDeepseekKey', 'errDeepseekKey', result?.message || '保存失败');
     }
   } catch (err) {
     appendLog(`保存配置失败：${err}`, 'bad');
-    setGuideStatus('key', `保存失败：${err}`);
+    if (!goDesktop) setGuideStatus('key', `保存失败：${err}`);
     setFieldError('guideDeepseekKey', 'errDeepseekKey', `保存失败：${err}`);
   } finally {
     button.textContent = label;
@@ -3195,6 +3373,11 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
       value = match[1];
       if (input) input.value = value;
     }
+    if (goDesktop && value && !/^\d{1,32}$/.test(value)) {
+      setFieldError(inputId, 'errDouyinRoom', '请输入 1 至 32 位数字，或粘贴抖音直播间链接。');
+      input.focus();
+      return;
+    }
   }
   toolBusy = true;
   setToolBusy(true);
@@ -3209,22 +3392,25 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
     appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
     if (result && result.ok) {
       envFormLoaded = true;
-      if (field === 'deepseekKey') state.hasDeepseek = Boolean(value);
-      if (field === 'douyinRoom') state.hasRoom = Boolean(value);
+      if (goDesktop) syncDesktopSettings(result);
+      else if (field === 'deepseekKey') state.hasDeepseek = Boolean(value);
+      else if (field === 'douyinRoom') state.hasRoom = Boolean(value);
       setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', '');
-      if (value) {
+      if (goDesktop) {
+        setGuideStatus('room', value ? '抖音房间号已保存。' : '抖音房间号已清空。');
+      } else if (value) {
         activateGuideStep(nextStep);
       } else {
         setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', '已清空，请重新填写');
       }
     } else {
       const msg = (result && result.message) || '保存失败';
-      setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', msg);
+      if (!goDesktop) setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', msg);
       setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', msg);
     }
   } catch (err) {
     appendLog(`保存配置失败：${err}`, 'bad');
-    setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', `保存失败：${err}`);
+    if (!goDesktop) setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', `保存失败：${err}`);
     setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', `保存失败：${err}`);
   } finally {
     button.textContent = label;
@@ -3254,7 +3440,7 @@ async function guideObsAction() {
 
 async function guideObsSecondary() {
   if (!api || toolBusy) return;
-  if (state.obsOk) {
+  if (!goDesktop && state.obsOk) {
     await openObs();
     return;
   }
@@ -3521,6 +3707,7 @@ const OBS_PART_LABELS = {
 let obsBusy = false;
 let obsLoading = false;
 let obsReadReady = false;
+let obsRevision = ''; // 与网络表单独立，不能借用另一张表单刚保存的版本。
 let obsReadAttempted = false;
 let obsReadFinished = null;
 let obsDirty = false;
@@ -3629,11 +3816,15 @@ function fillObsForm(obs) {
   });
   setObsFields(obs);
   const hint = $('obsPresetHint');
-  if (hint) hint.textContent = preset ? `当前预设：${OBS_PRESETS[preset].name}` : '当前是自定义布局；修改后点「应用并生成场景」。';
+  if (hint) hint.textContent = preset ? `当前预设：${OBS_PRESETS[preset].name}` : customObsHint();
+}
+
+function customObsHint() {
+  return goDesktop ? '当前是自定义布局；修改后可保存或导出场景。' : '当前是自定义布局；修改后点「应用并生成场景」。';
 }
 
 function showObsPending() {
-  $('obsSummaryDetail').textContent = '当前布局待应用；打开 OBS 时会先保存并生成场景。';
+  $('obsSummaryDetail').textContent = goDesktop ? '布局已修改，导出后需在 OBS 中手动导入。' : '当前布局待应用；打开 OBS 时会先保存并生成场景。';
   $('obsSummaryDot').dataset.tone = 'warn';
   state.obsSceneOk = false;
 }
@@ -3644,7 +3835,7 @@ function markObsCustom() {
   showObsPending();
   document.querySelectorAll('input[name="obsPreset"]').forEach((radio) => { radio.checked = false; });
   const hint = $('obsPresetHint');
-  if (hint) hint.textContent = '当前是自定义布局；修改后点「应用并生成场景」。';
+  if (hint) hint.textContent = customObsHint();
 }
 
 function selectObsPreset(name) {
@@ -3658,7 +3849,8 @@ function selectObsPreset(name) {
   setObsFields({ ...preset, preset });
   renderObsPreview();
   const hint = $('obsPresetHint');
-  if (hint) hint.textContent = `已选择「${preset.name}」，点「应用并生成场景」写入 OBS。`;
+  if (hint) hint.textContent = goDesktop ? `已选择「${preset.name}」，点「保存并导出场景」生成 JSON。`
+    : `已选择「${preset.name}」，点「应用并生成场景」写入 OBS。`;
 }
 
 function readObsForm() {
@@ -3875,7 +4067,11 @@ function setObsReadBusy(busy) {
   const disabled = busy || obsBusy || toolBusy || !obsReadAttempted;
   for (const id of ['btnObsOpen', 'btnObsRefresh']) {
     const button = $(id);
-    if (button) button.disabled = disabled || (id === 'btnObsOpen' && !obsReadReady);
+    if (button) button.disabled = disabled || (id === 'btnObsOpen' && (goDesktop || !obsReadReady));
+  }
+  if (goDesktop) {
+    for (const id of ['btnObsApply', 'btnObsSave']) $(id).disabled = disabled || !obsRevision;
+    $('btnObsPreview').disabled = disabled || !state.hostAlive;
   }
   const summary = document.querySelector('.obs-summary');
   if (summary) {
@@ -3909,6 +4105,7 @@ async function loadObs(force = false, waitForRead = false) {
   const signature = JSON.stringify(readObsForm());
   const seq = ++obsLoadSeq;
   obsLoading = true;
+  if (goDesktop) obsRevision = '';
   let finishRead;
   obsReadFinished = new Promise((resolve) => { finishRead = resolve; });
   setObsReadBusy(true);
@@ -3921,7 +4118,7 @@ async function loadObs(force = false, waitForRead = false) {
       const hint = $('obsHint');
       if (hint) hint.textContent = (data && data.message) || '读不到 OBS 配置';
       $('obsSummaryState').textContent = '读取 OBS 配置失败';
-      $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
+      $('obsSummaryDetail').textContent = goDesktop ? '请检查本地布局配置后重新检测。' : '确认 OBS 已安装，再点「重新检测」';
       $('obsSummaryDot').dataset.tone = 'warn';
       if (!obsPreviewReady) {
         const presetHint = $('obsPresetHint');
@@ -3931,28 +4128,43 @@ async function loadObs(force = false, waitForRead = false) {
       return;
     }
     obsReadReady = true;
-    const running = Boolean(data.obsRunning);
-    $('obsState').textContent = running ? '运行中（生成前请先退出）' : '未运行';
-    $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
-    $('obsScenePath').textContent = data.scenePath
-      ? `${data.scenePath}${data.sceneReady ? ' · 当前布局已应用' : data.sceneExists ? ' · 文件存在，待更新' : ' · 还没生成'}`
-      : '—';
-    $('obsProfilePath').textContent = data.profilePath || '—';
-    $('obsExePath').textContent = data.obsPath || '没找到 OBS';
-    $('obsSummaryState').textContent = running ? 'OBS 正在运行' : 'OBS 未运行';
-    let summary = data.sceneReady
-      ? '当前布局已应用，打开时不会重复生成场景'
-      : data.sceneExists ? '当前布局待应用，旧场景需要更新' : '场景还没生成，打开时会先应用当前布局';
-    if (!data.sceneReady && running) summary += '；请先退出 OBS';
-    $('obsSummaryDetail').textContent = summary;
-    $('obsSummaryDot').dataset.tone = data.sceneReady ? 'ok' : 'warn';
-    state.obsSceneOk = Boolean(data.sceneReady);
+    if (goDesktop) {
+      obsRevision = data.revision || '';
+      $('obsState').textContent = '未检测运行状态';
+      $('obsStateRow').dataset.status = 'idle';
+      $('obsScenePath').textContent = data.scenePath || '—';
+      $('obsProfilePath').textContent = '不修改 OBS 配置文件';
+      $('obsExePath').textContent = data.obsPath || '没找到 OBS（不影响导出）';
+      $('obsSummaryState').textContent = data.sceneExists ? '已有场景文件' : '尚未导出场景';
+      $('obsSummaryDetail').textContent = data.sceneReason;
+      $('obsSummaryDot').dataset.tone = 'idle';
+      $('obsHint').textContent = data.hostRunning ? '改动布局后请重启主播，并在 OBS 中重新导入场景。' : '预览画面前请先在「环境」页启动本地预览。';
+      $('btnObsRestart').hidden = !data.hostRunning;
+      state.hostAlive = Boolean(data.hostRunning);
+    } else {
+      const running = Boolean(data.obsRunning);
+      $('obsState').textContent = running ? '运行中（生成前请先退出）' : '未运行';
+      $('obsStateRow').dataset.status = running ? 'ok' : 'bad';
+      $('obsScenePath').textContent = data.scenePath
+        ? `${data.scenePath}${data.sceneReady ? ' · 当前布局已应用' : data.sceneExists ? ' · 文件存在，待更新' : ' · 还没生成'}`
+        : '—';
+      $('obsProfilePath').textContent = data.profilePath || '—';
+      $('obsExePath').textContent = data.obsPath || '没找到 OBS';
+      $('obsSummaryState').textContent = running ? 'OBS 正在运行' : 'OBS 未运行';
+      let summary = data.sceneReady
+        ? '当前布局已应用，打开时不会重复生成场景'
+        : data.sceneExists ? '当前布局待应用，旧场景需要更新' : '场景还没生成，打开时会先应用当前布局';
+      if (!data.sceneReady && running) summary += '；请先退出 OBS';
+      $('obsSummaryDetail').textContent = summary;
+      $('obsSummaryDot').dataset.tone = data.sceneReady ? 'ok' : 'warn';
+      state.obsSceneOk = Boolean(data.sceneReady);
+    }
     fillObsForm(data.obs || {});
     obsDirty = false;
     obsPreviewReady = true;
     renderObsPreview();
     const hint = $('obsHint');
-    if (hint) {
+    if (hint && !goDesktop) {
       hint.textContent = data.hostRunning
         ? '布局改动要重启主播程序才会应用；生成场景前先退出 OBS。'
         : '主播程序未启动；布局和场景保存后，下次启动生效。生成场景前先退出 OBS。';
@@ -3963,7 +4175,7 @@ async function loadObs(force = false, waitForRead = false) {
     const hint = $('obsHint');
     if (hint) hint.textContent = `读取 OBS 配置失败：${err}`;
     $('obsSummaryState').textContent = '读取 OBS 配置失败';
-    $('obsSummaryDetail').textContent = '确认 OBS 已安装，再点「重新检测」';
+    $('obsSummaryDetail').textContent = goDesktop ? '请检查本地布局配置后重新检测。' : '确认 OBS 已安装，再点「重新检测」';
     $('obsSummaryDot').dataset.tone = 'warn';
   } finally {
     // 保存布局可以让读取结果过期，释放读取锁后才允许操作补读。
@@ -3984,7 +4196,7 @@ async function saveObs(generate = false, openAfter = false) {
   setToolBusy(true);
   const button = openAfter ? $('btnObsOpen') : generate ? $('btnObsApply') : $('btnObsSave');
   const label = button.textContent;
-  button.textContent = openAfter ? '准备场景并打开…' : generate ? '应用并生成中…' : '保存中…';
+  button.textContent = openAfter ? '准备场景并打开…' : generate ? (goDesktop ? '正在导出…' : '应用并生成中…') : '保存中…';
   const fail = (message) => {
     $('obsHint').textContent = message;
     appendLog(message, 'bad');
@@ -3992,6 +4204,23 @@ async function saveObs(generate = false, openAfter = false) {
     return { ok: false, message };
   };
   try {
+    if (goDesktop) {
+      if (openAfter || obsLoading || !obsRevision) return fail('请先重新检测布局后再保存。');
+      const obs = readObsForm();
+      const error = validateObsForm(obs);
+      if (error) return fail(error);
+      const saved = await api.save_obs_config({obs, revision: obsRevision});
+      if (!saved.ok) return fail(saved.conflict ? '设置已变化，草稿已保留。请重新检测后再修改并保存。' : saved.message);
+      obsDirty = false;
+      obsRevision = saved.revision;
+      const result = generate ? await api.make_obs_scene(obsRevision) : saved;
+      if (!result.ok) return fail('布局已保存。' + result.message);
+      await loadObs(false, true);
+      $('obsHint').textContent = result.message;
+      appendLog(result.message, 'ok');
+      await refresh();
+      return result;
+    }
     let current = null;
     if (generate) {
       current = await api.get_obs_config();
@@ -4183,7 +4412,7 @@ let pluginSourceKind = '';
 let pluginRestartRequired = false;
 let pluginFeedback = { text: '', tone: '', id: '' };
 let pluginReturnTarget = null;
-const PLUGIN_ACTION_LABELS = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖', apply: '应用主题', startup: '执行预设' };
+const PLUGIN_ACTION_LABELS = { install: '安装', update: '更新', uninstall: '卸载', enable: '启用', disable: '停用', rollback: '回滚', deps: '补装依赖', apply: '应用主题', startup: goDesktop ? '查看预设' : '执行预设' };
 
 function pluginRuntime(item) {
   if (!item.installed) return ['未安装', ''];
@@ -4458,6 +4687,7 @@ function openPluginDetail(item) {
   const links = $('pdLinks');
   links.replaceChildren();
   const addLink = (label, url) => {
+    if (goDesktop) return;
     if (!url || !/^https?:\/\//i.test(url)) return;
     const button = document.createElement('button');
     button.type = 'button';
@@ -4478,6 +4708,7 @@ function openPluginDetail(item) {
     ? markdown(item.readme)
     : '<p class="note">这个插件没有 README；如果有 GitHub 链接，可以打开仓库查看。</p>';
   for (const anchor of readme.querySelectorAll('a[data-ext]')) {
+    if (goDesktop) { anchor.replaceWith(anchor.textContent); continue; }
     anchor.addEventListener('click', (event) => {
       event.preventDefault();
       api.open_url(anchor.href).catch(() => {});
@@ -4508,8 +4739,8 @@ function openPluginDetail(item) {
     if (item.rollbackAvailable) addAction('回滚', 'rollback');
     const installedType = item.installedType || item.type;
     if (installedType === 'theme') addAction('应用主题', 'apply', true);
-    if (installedType === 'startup') addAction('预览并执行', 'startup', true);
-    if (!['theme', 'startup'].includes(installedType) && (item.installedManifest?.requirements || item.requirements || []).length) addAction('补装依赖', 'deps');
+    if (installedType === 'startup') addAction(goDesktop ? '查看预设' : '预览并执行', 'startup', true);
+    if (!goDesktop && !['theme', 'startup'].includes(installedType) && (item.installedManifest?.requirements || item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
   syncPluginControls();
@@ -4680,7 +4911,7 @@ function renderPlugins() {
       if (item.updateAvailable) addAction('更新', 'update', 'primary');
       const installedType = item.installedType || item.type;
       if (installedType === 'theme') addAction('应用主题', 'apply', 'primary');
-      if (installedType === 'startup') addAction('预览并执行', 'startup', 'primary');
+      if (installedType === 'startup') addAction(goDesktop ? '查看预设' : '预览并执行', 'startup', 'primary');
       addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
     }
@@ -4753,7 +4984,11 @@ async function syncGameAdapters() {
     // The catalogue owns metadata only; it must never replace drafts on hidden pages.
     gamesCache = { ...gamesCache, kinds: data.kinds || {}, gameKinds: data.gameKinds || {} };
     renderGames(gamesCache);
-  } else acceptGames(data);
+  } else {
+    acceptGames(data);
+    if (goDesktop) gamesReadReady = true;
+  }
+  if (goDesktop) syncGameWriteControls();
   await loadGameEnvironment();
 }
 
@@ -4828,7 +5063,11 @@ async function runPluginAction(item, action) {
     } else if (action === 'startup') {
       const plan = await api.prepare_startup_plugin(item.id);
       if (plan?.ok !== true) result = plan;
-      else {
+      else if (goDesktop) {
+        const steps = (plan.steps || []).map(step => step.label).join('、');
+        setPluginFeedback([steps, plan.message].filter(Boolean).join('。'), '', item.id);
+        return;
+      } else {
         if (!Array.isArray(plan.steps) || typeof plan.revision !== 'string' || !plan.revision
             || plan.steps.some(step => !step || !['host', 'obs', 'preview'].includes(step.id) || typeof step.label !== 'string')
             || new Set(plan.steps.map(step => step.id)).size !== plan.steps.length) {
@@ -4920,7 +5159,125 @@ async function openPluginDir() {
 
 /* ---------- 启动 ---------- */
 
+// 使用原表单本身，折叠、切页和重新检查都不重建输入框。
+function bindDesktopPrep() {
+  $('desktopPrep').hidden = false;
+  $('previewActions').prepend($('btnPrimary'));
+  $('btnPrimary').disabled = true;
+  $('btnVoiceCheck').addEventListener('click', () => previewVoice($('btnVoiceCheck'), $('previewFeedback'), ''));
+  $('btnGuideSaveKey').className = 'btn btn-primary';
+  for (const id of ['envGuideBadge', 'btnGuideSkip', 'envNext', 'setupStepper', 'healthFoot']) $(id).hidden = true;
+  for (const node of document.querySelectorAll('#envSectionGuide > .health-strip, .env-guide-foot, .guide-panels')) node.hidden = true;
+  for (const [id, label] of Object.entries({guideLlmBaseUrl: '接口地址', guideDeepseekKey: 'API Key', guideLlmModel: '模型名称', guideDouyinRoom: '抖音房间号'})) {
+    const input = $(id);
+    const caption = document.createElement('label');
+    caption.htmlFor = id;
+    caption.textContent = label;
+    (input.closest('.guide-input-row') || input).before(caption);
+  }
+  const options = document.querySelectorAll('.prep-option');
+  for (const toggle of options) {
+    const key = toggle.dataset.option;
+    const panel = document.querySelector(`.guide-panel[data-guide-panel="${key}"]`);
+    panel.id = toggle.getAttribute('aria-controls');
+    const status = panel.querySelector('[data-guide-status]');
+    status.textContent = '';
+    status.setAttribute('role', 'status');
+    panel.addEventListener('input', () => { status.textContent = ''; });
+    panel.hidden = true;
+    toggle.after(panel);
+    toggle.addEventListener('click', () => {
+      const open = panel.hidden;
+      for (const button of options) {
+        const expanded = open && button === toggle;
+        button.setAttribute('aria-expanded', String(expanded));
+        $(button.getAttribute('aria-controls')).hidden = !expanded;
+      }
+      if (!open) return;
+      if (key === 'key' || key === 'room') loadEnvForm();
+      // 把按钮与表单一起滚入视口，小窗口保留顶部的收起入口。
+      const area = $('envBody');
+      const excess = panel.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom + 12;
+      const offset = toggle.getBoundingClientRect().top - area.getBoundingClientRect().top;
+      area.scrollTop += Math.min(offset, Math.max(0, excess));
+    });
+    panel.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      toggle.click();
+      toggle.focus();
+    });
+  }
+}
+
+function bindDesktop() {
+  const text = (selector, value) => {
+    const el = document.querySelector(selector);
+    if (el) el.textContent = value;
+  };
+  bindDesktopPrep();
+  text('.titlebar-root', '大肥鱼直播助手');
+  text('.env-head h1', '运行环境');
+  text('#envTabGuide > span', '概览');
+  text('#guideKeyTitle + p', '填写 OpenAI 兼容接口。更换地址时，请重新填写密钥。');
+  text('#guideRoomTitle + p', '填写抖音直播间地址末尾的数字。B 站房间号可在「设置」中填写。');
+  text('#guideObsTitle + p', '选择预设或调整布局，将导出的 JSON 文件手动导入 OBS。');
+  text('#btnGuideObsAction', '前往 OBS 预设');
+  text('#btnGuideObsSecondary', '选择 OBS 目录');
+  text('#panel-console .page-head p', '离线彩排不会向直播平台推流。');
+  text('#workTest .test-tip', '按 Enter 发送测试弹幕。形象就位后，才能听到语音回复。');
+  text('#btnStopHost', '停止主播');
+  text('#btnRestartHost', '重启主播');
+  text('#btnBack', '前往运行环境');
+  $('btnTestChat').className = 'btn btn-primary';
+  document.querySelector('.service-icon').removeAttribute('hidden');
+  document.querySelector('.service-name').hidden = false;
+  // 把不常用的进程操作放到页头，避免和开始彩排挤在一起。
+  const tools = document.createElement('div');
+  tools.className = 'host-tools';
+  tools.append($('btnRestartHost'), $('btnStopHost'));
+  document.querySelector('#panel-console .page-head').append(tools);
+  document.querySelector('.live-card').append($('liveHint'));
+  $('liveHint').setAttribute('role', 'status');
+  text('#tabCreation', '形象素材');
+  text('#panel-games .page-head p', '选择已安装的只读适配器，使用 demo 样例或本机 HTTP JSON 地址。');
+  text('#panel-plugins .page-head p', '管理内置插件。安装后需手动启用，不执行 Python 代码。');
+  text('#panel-obs .page-head p', '调整画面布局，导出场景集合后在 OBS 中手动导入。');
+  text('#btnObsApply', '保存并导出场景');
+  text('#btnObsPreview', '打开形象预览');
+  text('#obsHint', '请在 OBS 中手动导入导出的 JSON 文件。');
+  text('#obsPresetHint', '选择预设后可继续微调布局。');
+  text('#panel-obs > .test-tip:last-child', '端口或布局变化后需重新导出场景并导入 OBS。打开形象预览前请先启动主播。');
+  text('#settingsEditor .set-head p', '保存的人格设定将在下一次在线模型回复时使用。离线预览使用固定台词。');
+  $('navGames').hidden = false;
+  for (const el of document.querySelectorAll('.plugin-local-source, .plugin-advanced')) el.hidden = true;
+  $('pluginUpdatesOnly').closest('label').hidden = true;
+  for (const id of ['netPipSource', 'netPipUrl']) $(id).closest('label').hidden = true;
+  text('#btnHideMedia', '收起素材');
+  const media = $('mediaPrompt').closest('.console-block');
+  media.querySelector('h2').textContent = '画面素材';
+  media.querySelector('.test-tip').textContent = '点击下方本地素材展示，25 秒后自动收起。';
+  $('mediaCount').parentElement.firstChild.textContent = '本地素材';
+  for (const id of ['btnInstallDeps', 'btnGuideTestKey', 'btnEditEnv', 'btnLoginBili', 'guideDeepseekLink', 'btnGameEnv', 'btnObsOpen', 'btnTestNetwork', 'btnGenImage', 'btnGenVideo', 'mediaPrompt']) {
+    $(id).hidden = true;
+  }
+  for (const step of ['env', 'room']) document.querySelector(`[data-guide-panel="${step}"] details`).hidden = true;
+  const preview = document.createElement('button');
+  preview.type = 'button';
+  preview.className = 'btn btn-ghost';
+  preview.textContent = '打开形象预览';
+  preview.addEventListener('click', () => withBusy(preview, async () => {
+    const result = await api.open_preview();
+    appendLog(result.message, result.ok ? 'ok' : 'bad');
+    if (!result.ok) {
+      $('liveHint').hidden = false;
+      $('liveHint').textContent = result.message;
+    }
+  }));
+  $('btnLive').after(preview);
+}
+
 function bind() {
+  if (goDesktop) bindDesktop();
   document.addEventListener('focusin', (event) => {
     const modal = modalStack[modalStack.length - 1];
     if (modal && !modal.contains(event.target)) {
@@ -5030,7 +5387,7 @@ function bind() {
   $('btnReloadNetwork').addEventListener('click', loadNetwork);
   $('netMode').addEventListener('change', setNetworkModeState);
   if ($('netPipSource')) $('netPipSource').addEventListener('change', setNetworkModeState);
-  $('btnGuideSetup').addEventListener('click', setupAll);
+  $('btnGuideSetup').addEventListener('click', goDesktop ? () => refresh(true) : setupAll);
   $('btnChooseVenv').addEventListener('click', chooseVenvFolder);
   $('btnResetVenv').addEventListener('click', resetVenvFolder);
   $('btnGuideTestKey').addEventListener('click', testGuideLlm);
@@ -5043,7 +5400,7 @@ function bind() {
     if (result && !result.ok) appendLog(result.message || '打不开 OpenAI 平台（可用任意兼容服务商）', 'bad');
   });
   $('btnInstallDeps').addEventListener('click', installDependencies);
-  $('btnGuideObsAction').addEventListener('click', guideObsAction);
+  $('btnGuideObsAction').addEventListener('click', goDesktop ? () => switchTab('obs') : guideObsAction);
   $('btnGuideObsSecondary').addEventListener('click', guideObsSecondary);
   document.querySelectorAll('.stepper-item[data-guide-step]').forEach((item) => {
     item.addEventListener('click', () => activateGuideStep(item.dataset.guideStep));
@@ -5152,6 +5509,7 @@ function initTitlebar() {
     const controls = $('titlebarControls');
     const height = bar.getBoundingClientRect().height || 40;
     const inset = controls ? controls.getBoundingClientRect().width : 0;
+    if (goDesktop) return; // Win32 uses the original drag and resize events directly.
     const call = api.window_set_metrics?.(window.devicePixelRatio || 1, height, inset, window.innerWidth || 0);
     if (call && typeof call.catch === 'function') call.catch(() => {});
   };
@@ -5205,6 +5563,7 @@ window.addEventListener('pywebviewready', () => {
   api = window.pywebview.api;
   appendLog('启动器已就绪');
   bind();
+  if (goDesktop) api.launcher_ready();
 });
 
 /* 下面三个由 Python 用 evaluate_js 调用 */
