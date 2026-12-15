@@ -12,13 +12,34 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// LiveGoID identifies the desktop-only relay adapter.
+	LiveGoID = "livego"
+
+	builtinBase = "plugins/builtin"
+	goBase      = "plugins/go"
+)
+
 var builtins = map[string]string{
+	LiveGoID: "relay",
 	"break-reminder": "python", "chat-milestones": "python", "hourly-chime": "python",
 	"keyword-checkin": "python", "stream-welcome": "python",
 	"game-ats": "game", "game-ets2": "game", "game-minecraft": "game",
 	"persona-deepsea": "persona", "persona-tsundere": "persona",
 	"startup-live-preview": "startup", "startup-preview": "startup", "startup-radio": "startup",
 	"theme-dark": "theme", "theme-default": "theme", "theme-forest": "theme", "theme-high-contrast": "theme",
+}
+
+// BuiltinDir returns a slash-separated, project-relative directory only for
+// allowlisted IDs. Go-only adapters stay outside the Python catalog.
+func BuiltinDir(id string) (string, bool) {
+	if _, ok := builtins[id]; !ok {
+		return "", false
+	}
+	if id == LiveGoID {
+		return goBase + "/" + id, true
+	}
+	return builtinBase + "/" + id, true
 }
 
 type object = map[string]any
@@ -142,6 +163,15 @@ func (p *plugin) validate(root *os.Root, dir, id string) error {
 		return errors.New("清单标识、类型、名称或版本无效")
 	}
 	p.name = name
+	if id == LiveGoID {
+		// Metadata only: the adapter has no entry, payload or configurable paths.
+		description, _ := m["description"].(string)
+		if len(m) != 8 || name != "LiveGo 本机中转" || p.version != "1.0.0" ||
+			m["author"] != "cv-superding" || m["license"] != "MIT" || strings.TrimSpace(description) == "" {
+			return errors.New("LiveGo 适配器清单无效")
+		}
+		return nil
+	}
 	for k := range m {
 		switch k {
 		case "id", "name", "type", "version", "apiVersion", "author", "description", "license", "homepage", "repository", "tags", "readmeFile", "icon":

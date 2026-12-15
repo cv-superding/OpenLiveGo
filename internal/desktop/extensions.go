@@ -151,8 +151,8 @@ func extensionIcon(r *os.Root, dir string) string {
 // Manager owns identity, validity and state. Only supplement its allowlisted
 // rows with presentation data; never follow filenames or URLs from a manifest.
 func extensionDetails(r *os.Root, row map[string]any) {
-	dir := "plugins/builtin/" + row["id"].(string)
-	if r == nil || extensionDir(r, dir, false) != nil {
+	dir, ok := plugins.BuiltinDir(row["id"].(string))
+	if !ok || r == nil || extensionDir(r, dir, false) != nil {
 		return
 	}
 	var meta struct {
@@ -187,7 +187,7 @@ func extensionCatalog(root string, m *plugins.Manager, running bool) map[string]
 	for _, row := range items {
 		installed := row["installed"] == true
 		reason, _ := row["error"].(string)
-		launcher := row["type"] == "theme" || row["type"] == "startup"
+		launcher := launcherPlugin(row["type"])
 		row["apiVersion"], row["tags"], row["permissions"], row["requirements"] = 1, []string{}, []string{}, []string{}
 		if reason == "" {
 			extensionDetails(r, row)
@@ -231,6 +231,10 @@ func extensionCatalog(root string, m *plugins.Manager, running bool) map[string]
 		"hostRunning": running, "runtimeKnown": false, "restartRequired": false}
 }
 
+func launcherPlugin(kind any) bool {
+	return kind == "theme" || kind == "startup" || kind == "relay"
+}
+
 func extensionAction(m *plugins.Manager, running bool, method, id string, enabled bool) map[string]any {
 	var item map[string]any
 	for _, row := range m.List() {
@@ -261,7 +265,10 @@ func extensionAction(m *plugins.Manager, running bool, method, id string, enable
 	if err := m.Action(id, op); err != nil {
 		return extensionError(err.Error())
 	}
-	restart := running && item["type"] != "theme" && item["type"] != "startup"
+	if id == plugins.LiveGoID && op == "enable" {
+		message = "已启用，前往「OBS 预设」管理中转"
+	}
+	restart := running && !launcherPlugin(item["type"])
 	if restart {
 		message += "，重启主播程序后生效"
 	}

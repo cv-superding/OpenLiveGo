@@ -1,0 +1,10 @@
+{
+  "id": "livego",
+  "name": "LiveGo 本机中转",
+  "type": "relay",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "cv-superding",
+  "description": "接收 OBS 的本机 RTMP 推流，供本机通过 FLV 或 HLS 预览，不向外部平台推流。LiveGo 0.0.20（Windows amd64）需单独获取并校验。MIT 仅适用于 OpenLive 适配器。",
+  "license": "MIT"
+}

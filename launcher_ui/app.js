@@ -2117,6 +2117,7 @@ function switchTab(name) {
     loadMediaHistory();
   } else stopPolling();
   if (name === 'games') loadGamePage();
+  if (goDesktop) showRelay(name === 'obs');
   if (name === 'obs') {
     loadObs();
     requestAnimationFrame(() => renderObsPreview());
@@ -4063,6 +4064,161 @@ function bindObsPreview() {
   });
 }
 
+let relayVisible = false;
+let relayState = null;
+let relayBusy = false;
+let relayTimer = 0;
+let relayView = 0;
+let relayKeyRequest = 0;
+
+function hideRelayKey() {
+  relayKeyRequest += 1;
+  $('relayKey').value = '';
+  $('btnRelayReveal').textContent = '显示';
+  $('btnRelayReveal').setAttribute('aria-pressed', 'false');
+}
+
+function renderRelay(data) {
+  relayState = data;
+  let status = '检查中', action = '检查中', tone = '', hint = '仅读取本机中转状态。';
+  if (data && !data.ok) {
+    status = '不可用'; tone = 'bad'; action = '不可用'; hint = '请刷新或检查插件文件。';
+  } else if (data?.supported === false) {
+    status = '不支持'; action = '不可用'; hint = '此版本的 LiveGo 组件仅支持 Windows x64。';
+  } else if (data?.downloading) {
+    status = '下载中'; action = '取消下载'; hint = '正在获取并校验 GitHub 官方 LiveGo 0.0.20 组件。';
+  } else if (data?.running) {
+    status = data.message ? '状态未知' : data.receiving ? '正在接收' : '等待推流';
+    tone = data.message ? 'bad' : data.receiving ? 'ok' : '';
+    action = '停止中转';
+    hint = '在 OBS「设置 → 直播」选择「自定义」，使用下方服务器和本次推流码。两种播放地址仅供本机使用。';
+  } else if (data?.enabled) {
+    status = data.prepared ? '中转未启动' : '需要组件';
+    action = data.prepared ? '启动中转' : '下载组件';
+    hint = data.prepared ? '按需启动，不需要先启动主播。' : '从 GitHub 下载并校验官方组件（约 3.4 MB），不会自动启动。';
+    if (data.message) tone = 'bad';
+  } else if (data?.ok) {
+    status = data.installed ? '已停用' : '未安装'; action = '去插件市场';
+    hint = '安装并启用可选插件后，可在本机接收 OBS 推流。';
+  }
+  const label = $('relayStatus');
+  if (label.textContent !== status) label.textContent = status;
+  label.dataset.tone = tone;
+  const detail = data?.message || hint;
+  if ($('relayHint').textContent !== detail) $('relayHint').textContent = detail;
+  $('btnRelayRefresh').disabled = false;
+  $('btnRelayAction').textContent = action;
+  $('btnRelayAction').disabled = !data?.ok || data.supported === false;
+  const running = data?.ok === true && data.running === true;
+  $('relayDetails').hidden = !running;
+  for (const [id, field] of [['relayServer', 'server'], ['relayFLV', 'flv'], ['relayHLS', 'hls']]) {
+    const value = running ? data[field] || '' : '';
+    if ($(id).value !== value) $(id).value = value;
+  }
+  if (!running) {
+    hideRelayKey();
+    $('relayFeedback').textContent = '';
+  }
+}
+
+async function updateRelay(method = 'get_relay_status') {
+  if (!api || !relayVisible || relayBusy) return;
+  window.clearTimeout(relayTimer);
+  relayBusy = true;
+  const view = relayView;
+  const changing = method !== 'get_relay_status';
+  if (changing) {
+    $('btnRelayAction').disabled = $('btnRelayRefresh').disabled = true;
+    hideRelayKey();
+    $('relayFeedback').textContent = '';
+  }
+  let data;
+  try {
+    data = await api[method]();
+  } catch {
+    data = {ok: false, message: '无法读取本机中转，请刷新重试。'};
+  } finally {
+    relayBusy = false;
+  }
+  if (!relayVisible) return;
+  if (view !== relayView) return updateRelay();
+  if (changing && data?.ok !== true && relayState?.ok) {
+    data = {...relayState, message: data?.message || '中转操作未完成，请重试。'};
+  }
+  renderRelay(data || {ok: false});
+  if (relayState?.downloading || relayState?.running) relayTimer = window.setTimeout(updateRelay, 2000);
+}
+
+function showRelay(visible) {
+  if (relayVisible === visible) return;
+  relayVisible = visible;
+  relayView += 1;
+  window.clearTimeout(relayTimer);
+  renderRelay(null);
+  if (visible) return updateRelay();
+}
+
+function relayAction() {
+  if (!relayVisible || relayBusy || relayState?.ok !== true || relayState.supported === false) return;
+  if (relayState.running || relayState.downloading) return updateRelay('stop_relay');
+  if (relayState.enabled) return updateRelay(relayState.prepared ? 'start_relay' : 'download_relay');
+  $('pluginType').value = 'relay';
+  $('pluginSearch').value = '';
+  $('pluginInstalledOnly').checked = $('pluginUpdatesOnly').checked = false;
+  switchTab('plugins');
+}
+
+function relayFeedback(text, tone = '') {
+  $('relayFeedback').textContent = text;
+  $('relayFeedback').dataset.tone = tone;
+}
+
+async function toggleRelayKey() {
+  if (!relayVisible || !relayState?.running) return;
+  if ($('relayKey').value) return hideRelayKey();
+  const seq = ++relayKeyRequest;
+  const data = await api.get_relay_key().catch(() => null);
+  if (seq !== relayKeyRequest || !relayState?.running) return;
+  if (data?.ok !== true || !data.key) return relayFeedback('取不到当前推流码，请刷新。', 'bad');
+  $('relayKey').value = data.key;
+  $('btnRelayReveal').textContent = '隐藏';
+  $('btnRelayReveal').setAttribute('aria-pressed', 'true');
+  relayFeedback('');
+}
+
+async function copyRelayField(id) {
+  if (!relayVisible || !relayState?.running) return;
+  const seq = relayKeyRequest;
+  const isKey = id === 'relayKey';
+  const data = isKey ? await api.get_relay_key().catch(() => null) : null;
+  if (seq !== relayKeyRequest || !relayState?.running) return;
+  const field = $(id);
+  const value = isKey ? data?.key : field.value;
+  if (!value) return relayFeedback('没有可复制的内容，请刷新。', 'bad');
+  try {
+    await navigator.clipboard.writeText(value);
+    if (seq === relayKeyRequest) relayFeedback(isKey ? '已复制本次推流码。' : '已复制地址。');
+  } catch {
+    if (seq !== relayKeyRequest) return;
+    if (field.value) { field.focus(); field.select(); }
+    relayFeedback(isKey && !field.value ? '无法访问剪贴板，请显示推流码后手动复制。' : '无法访问剪贴板，请按 Ctrl+C 复制选中的内容。', 'bad');
+  }
+}
+
+function bindDesktopRelay() {
+  $('relayCard').hidden = false;
+  const option = document.createElement('option');
+  option.value = 'relay';
+  option.textContent = '本机中转';
+  $('pluginType').append(option);
+  $('btnRelayRefresh').addEventListener('click', () => updateRelay());
+  $('btnRelayAction').addEventListener('click', relayAction);
+  $('btnRelayReveal').addEventListener('click', toggleRelayKey);
+  for (const button of $('relayDetails').querySelectorAll('[data-relay-copy]')) {
+    button.addEventListener('click', () => copyRelayField(button.dataset.relayCopy));
+  }
+}
+
 function setObsReadBusy(busy) {
   const disabled = busy || obsBusy || toolBusy || !obsReadAttempted;
   for (const id of ['btnObsOpen', 'btnObsRefresh']) {
@@ -4491,7 +4647,7 @@ function endPluginOperation() {
 }
 
 function pluginTypeName(type) {
-  return { python: '运行时', persona: '人设', game: '游戏', theme: '主题', startup: '启动预设' }[type] || type;
+  return { python: '运行时', persona: '人设', game: '游戏', theme: '主题', startup: '启动预设', relay: '本机中转' }[type] || type;
 }
 
 function pluginSourceName(item) {
@@ -4740,6 +4896,7 @@ function openPluginDetail(item) {
     const installedType = item.installedType || item.type;
     if (installedType === 'theme') addAction('应用主题', 'apply', true);
     if (installedType === 'startup') addAction(goDesktop ? '查看预设' : '预览并执行', 'startup', true);
+    if (goDesktop && installedType === 'relay' && item.enabled) addAction('管理中转', 'relay', true);
     if (!goDesktop && !['theme', 'startup'].includes(installedType) && (item.installedManifest?.requirements || item.requirements || []).length) addAction('补装依赖', 'deps');
     addAction('卸载', 'uninstall');
   }
@@ -4912,6 +5069,7 @@ function renderPlugins() {
       const installedType = item.installedType || item.type;
       if (installedType === 'theme') addAction('应用主题', 'apply', 'primary');
       if (installedType === 'startup') addAction(goDesktop ? '查看预设' : '预览并执行', 'startup', 'primary');
+      if (goDesktop && installedType === 'relay' && item.enabled) addAction('管理中转', 'relay', 'primary');
       addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
     }
@@ -5038,6 +5196,12 @@ function showStartupActionFeedback(item, plan, result) {
 
 async function runPluginAction(item, action) {
   if (!api || !item || pluginActionBlocked(item, action)) return;
+  if (goDesktop && action === 'relay' && item.id === 'livego' && item.enabled) {
+    if (pluginDetailId) closePluginDetail();
+    switchTab('obs');
+    $('btnRelayAction').focus({preventScroll: true});
+    return;
+  }
   if (action === 'install' || action === 'update') {
     if (!item.builtin) {
       const source = item.download || '远程地址';
@@ -5091,7 +5255,7 @@ async function runPluginAction(item, action) {
     const text = result?.message || `${item.name || item.id}：${label}${ok ? '完成' : '失败'}`;
     setPluginFeedback(text, ok ? 'ok' : 'bad', item.id);
     appendLog(text, ok ? 'ok' : 'bad');
-    if (ok && !['theme', 'startup'].includes(item.installedType || item.type)
+    if (ok && !['theme', 'startup', 'relay'].includes(item.installedType || item.type)
         && (result.restartRequired === true || (result.restartRequired === undefined && state.hostAlive && action !== 'deps'))) {
       pluginRestartRequired = true;
     }
@@ -5102,7 +5266,7 @@ async function runPluginAction(item, action) {
     try {
       await loadPlugins();
       await loadLauncherTheme();
-      if (!['theme', 'startup'].includes(item.installedType || item.type)) await syncGameAdapters();
+      if (!['theme', 'startup', 'relay'].includes(item.installedType || item.type)) await syncGameAdapters();
     } finally {
       endPluginOperation();
     }
@@ -5215,6 +5379,7 @@ function bindDesktop() {
     if (el) el.textContent = value;
   };
   bindDesktopPrep();
+  bindDesktopRelay();
   text('.titlebar-root', '大肥鱼直播助手');
   text('.env-head h1', '运行环境');
   text('#envTabGuide > span', '概览');

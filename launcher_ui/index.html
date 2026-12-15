@@ -743,6 +743,42 @@
           <p class="test-tip" id="obsHint">「打开 OBS」会先应用待更新的场景，成功后再启动 OBS；也可单独点「应用并生成场景」。OBS 已运行时请先退出；主播程序正在运行时，改完布局还需重启主播程序。</p>
         </div>
 
+        <section class="relay-card" id="relayCard" aria-labelledby="relayTitle" hidden>
+          <div class="relay-head">
+            <h2 id="relayTitle">LiveGo 本机中转</h2>
+            <span id="relayStatus" role="status">检查中</span>
+            <div class="obs-summary-actions">
+              <button class="btn btn-ghost" id="btnRelayRefresh" type="button" disabled>刷新</button>
+              <button class="btn btn-ghost" id="btnRelayAction" type="button" disabled>检查中</button>
+            </div>
+          </div>
+          <p id="relayHint">接收 OBS 推流，仅供本机播放。</p>
+          <div id="relayDetails" hidden>
+            <div class="relay-field">
+              <label for="relayServer">OBS 服务器</label>
+              <input type="text" id="relayServer" readonly spellcheck="false">
+              <button type="button" class="ghost-btn" data-relay-copy="relayServer" aria-label="复制 OBS 服务器">复制</button>
+            </div>
+            <div class="relay-field">
+              <label for="relayKey">本次推流码</label>
+              <input type="text" id="relayKey" readonly autocomplete="off" spellcheck="false" placeholder="仅本次有效，重启中转后请更新">
+              <button type="button" class="ghost-btn" id="btnRelayReveal" aria-controls="relayKey" aria-pressed="false">显示</button>
+              <button type="button" class="ghost-btn" data-relay-copy="relayKey" aria-label="复制本次推流码">复制</button>
+            </div>
+            <div class="relay-field">
+              <label for="relayFLV">HTTP-FLV</label>
+              <input type="text" id="relayFLV" readonly spellcheck="false">
+              <button type="button" class="ghost-btn" data-relay-copy="relayFLV" aria-label="复制 HTTP-FLV 地址">复制</button>
+            </div>
+            <div class="relay-field">
+              <label for="relayHLS">HLS</label>
+              <input type="text" id="relayHLS" readonly spellcheck="false">
+              <button type="button" class="ghost-btn" data-relay-copy="relayHLS" aria-label="复制 HLS 地址">复制</button>
+            </div>
+            <p id="relayFeedback" role="status"></p>
+          </div>
+        </section>
+
         <details class="obs-files">
           <summary>查看文件位置</summary>
           <div class="paths" id="obsStatusList">

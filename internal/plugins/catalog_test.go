@@ -36,9 +36,14 @@ func project(t *testing.T, ids ...string) string {
 	if len(ids) == 0 {
 		ids = strings.Fields(`break-reminder chat-milestones hourly-chime keyword-checkin stream-welcome
 			game-ats game-ets2 game-minecraft persona-deepsea persona-tsundere
-			startup-live-preview startup-preview startup-radio theme-dark theme-default theme-forest theme-high-contrast`)
+			startup-live-preview startup-preview startup-radio theme-dark theme-default theme-forest theme-high-contrast livego`)
 	}
 	for _, id := range ids {
+		if id == "livego" {
+			const manifest = "plugins/go/livego/plugin.json"
+			put(t, filepath.Join(root, manifest), read(t, filepath.Join("../..", manifest)))
+			continue
+		}
 		dir := filepath.Join(builtin, id)
 		copyFile := func(file string) {
 			put(t, filepath.Join(root, dir, file), read(t, filepath.Join("../..", dir, file)))
@@ -82,11 +87,46 @@ func TestCatalog(t *testing.T) {
 		prev = id
 		counts[item["type"].(string)]++
 	}
-	if !reflect.DeepEqual(counts, map[string]int{"python": 5, "game": 3, "persona": 2, "theme": 4, "startup": 3}) {
+	if !reflect.DeepEqual(counts, map[string]int{"python": 5, "game": 3, "persona": 2, "theme": 4, "startup": 3, "relay": 1}) {
 		t.Fatal(counts)
 	}
 	if _, err := os.Stat(filepath.Join(root, "dafeiyu-vtuber")); !os.IsNotExist(err) {
 		t.Fatal("Load/List created runtime files")
+	}
+}
+
+func TestBuiltinDir(t *testing.T) {
+	for id, want := range map[string]string{
+		"livego": "plugins/go/livego", "game-ats": "plugins/builtin/game-ats",
+		"unknown": "", "../go/livego": "", "LiveGo": "", "": "",
+	} {
+		if dir, ok := BuiltinDir(id); dir != want || ok != (want != "") {
+			t.Errorf("BuiltinDir(%q) = %q, %v", id, dir, ok)
+		}
+	}
+}
+
+func TestLiveGoFixedManifest(t *testing.T) {
+	root := project(t, "livego", "hourly-chime")
+	manifest := filepath.Join(root, "plugins/go/livego/plugin.json")
+	original := read(t, manifest)
+	for _, tc := range []struct{ old, replacement string }{
+		{`"livego"`, `"other"`},
+		{`"relay"`, `"game"`},
+		{`"1.0.0"`, `"0.0.20"`},
+		{`"LiveGo 本机中转"`, `"LiveGo"`},
+		{`{`, `{"entry":"plugin.py",`},
+		{`{`, `{"file":"relay.json",`},
+		{`{`, `{"executable":"other.exe",`},
+		{`{`, `{"readmeFile":"../README.md",`},
+		{`{`, `{"icon":"icon.png",`},
+	} {
+		put(t, manifest, strings.Replace(original, tc.old, tc.replacement, 1))
+		m := load(t, root)
+		rows := m.List()
+		if len(rows) != 2 || rows[0]["error"] != nil || rows[1]["error"] == nil || m.Action("livego", "install") == nil {
+			t.Fatalf("unexpected catalog for %s: %v", tc.replacement, rows)
+		}
 	}
 }
 

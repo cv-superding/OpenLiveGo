@@ -283,6 +283,23 @@ button:disabled { cursor: default; }
 .plugin-search { flex: 1 1 160px; }
 .plugin-card.is-clickable:hover { border-color: var(--accent-line); background: var(--surface); }
 .obs-summary, .game-hero { padding: 16px 20px; }
+.relay-card {
+  margin: 14px 0 0; padding: 14px 20px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l);
+}
+.relay-head, .relay-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.relay-head h2 { font-size: 14px; font-weight: 650; margin: 0; }
+.relay-head .obs-summary-actions { margin-left: auto; }
+#relayStatus { font-size: 12px; color: var(--text-3); }
+#relayStatus[data-tone="ok"], #relayFeedback { color: var(--ok); }
+#relayStatus[data-tone="bad"], #relayFeedback[data-tone="bad"] { color: var(--bad); }
+#relayHint, #relayFeedback { margin: 6px 0 0; line-height: 1.6; font-size: 12px; }
+#relayHint { color: var(--text-2); }
+#relayFeedback:empty { display: none; }
+.relay-field { margin-top: 8px; font-size: 12px; }
+.relay-field label { width: 76px; color: var(--text-2); }
+.relay-field input { flex: 1; min-width: 0; font: 12px/1.4 Consolas, monospace; height: 32px; }
+.relay-field .ghost-btn { font-size: 12px; }
 /* 没有游戏配置时只给一个操作入口，不把尚不存在的连接标成异常。 */
 .game-page.is-empty > :is(.game-section-title, .game-env-grid),
 #gameTabs:empty, #panel-games:has(.game-page.is-empty) #btnSaveGames { display: none; }

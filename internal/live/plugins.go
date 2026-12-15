@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/cv-superding/OpenLive/internal/brain"
 	"github.com/cv-superding/OpenLive/internal/game"
+	"github.com/cv-superding/OpenLive/internal/plugins"
 )
 
 func (s *Server) pluginOffer(sources []string) func(string, int, time.Duration) bool {
@@ -81,8 +83,15 @@ func (s *Server) pluginAction(id, action string) error {
 
 func (s *Server) pluginsHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct{ ID, Action string }
-	if r.Method == http.MethodPost && !decodeJSON(w, r, &req) {
-		return
+	if r.Method == http.MethodPost {
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		// Only the desktop owns the relay process and its enablement state.
+		if req.ID == plugins.LiveGoID {
+			reject(w, http.StatusForbidden, "请在桌面启动器中管理 LiveGo 本机中转")
+			return
+		}
 	}
 	if s.plugins == nil {
 		reject(w, 503, "插件记录不可用，已停用插件。请检查 runtime/go-plugins.json 后重启")
@@ -93,7 +102,8 @@ func (s *Server) pluginsHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		err = s.pluginAction(req.ID, req.Action)
 	}
-	data := object{"ok": true, "items": s.plugins.List(), "theme": s.plugins.Theme(), "preset": s.plugins.Preset(), "demo": s.demoPlugin, "gameLocked": s.game.reader != nil}
+	items := slices.DeleteFunc(s.plugins.List(), func(row object) bool { return row["id"] == plugins.LiveGoID })
+	data := object{"ok": true, "items": items, "theme": s.plugins.Theme(), "preset": s.plugins.Preset(), "demo": s.demoPlugin, "gameLocked": s.game.reader != nil}
 	s.mu.Unlock()
 	if err != nil {
 		reject(w, 400, err.Error())

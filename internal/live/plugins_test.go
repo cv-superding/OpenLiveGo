@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cv-superding/OpenLive/internal/plugins"
 )
 
 func pluginRoot(t *testing.T) string {
@@ -66,6 +68,42 @@ func TestBuiltinsOnlySelectedPluginsApply(t *testing.T) {
 		t.Fatal("retracted greeting left behind")
 	}
 }
+
+func TestLiveGoDesktopOnly(t *testing.T) {
+	root := pluginRoot(t)
+	const dir = "plugins/go/livego"
+	if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join("../..", dir))); err != nil {
+		t.Fatal(err)
+	}
+	m, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"install", "enable"} {
+		if err := m.Action("livego", op); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := launchTest(t, root, Options{})
+	for _, response := range []object{f.json("/api/plugins", ""), f.plugin("theme-dark", "install")} {
+		items := response["items"].([]any)
+		if len(items) != 17 {
+			t.Errorf("got %d browser plugins, want 17", len(items))
+		}
+		for _, item := range items {
+			if item.(object)["id"] == "livego" {
+				t.Error("desktop-only relay listed in browser")
+			}
+		}
+	}
+	for _, op := range []string{"disable", "remove", "install", "enable"} {
+		f.request("/api/plugins/action", `{"id":"livego","action":"`+op+`"}`, 403)
+	}
+	if m, err := plugins.Load(root); err != nil || !m.Enabled("livego") {
+		t.Fatal("browser changed desktop relay state", err)
+	}
+}
+
 func TestControlPanelAssets(t *testing.T) {
 	f := setup(t)
 	for _, path := range []string{"/studio.js", "/studio.css"} {

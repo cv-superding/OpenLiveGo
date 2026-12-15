@@ -34,7 +34,7 @@ type State struct {
 	Running   bool   `json:"running"`
 	Receiving bool   `json:"receiving"`
 	Server    string `json:"server,omitempty"`
-	Key       string `json:"key,omitempty"`
+	Key       string `json:"-"`
 	FLV       string `json:"flv,omitempty"`
 	HLS       string `json:"hls,omitempty"`
 	Message   string `json:"message,omitempty"`

@@ -142,6 +142,69 @@ test('voice check ignores a delayed response after leaving the page', async () =
   assert.equal(control('previewFeedback').hidden, true);
 });
 
+test('relay actions distinguish registration, download, readiness and local input', async () => {
+  const {run, control, calls, window} = desktop();
+  const respond = async (promise, state) => {
+    window.dispatchEvent({type: 'message', data: JSON.stringify({id: calls.at(-1).id, result: {ok: true, supported: true, ...state}})});
+    await promise;
+  };
+  run('api = window.pywebview.api; window.setTimeout = () => 1; window.clearTimeout = () => {};');
+  await respond(run('showRelay(true)'), {installed: false});
+  assert.equal(control('btnRelayAction').textContent, '去插件市场');
+  assert.deepEqual(calls.map(c => c.method), ['get_relay_status']);
+  const enabled = {installed: true, enabled: true};
+  await respond(run('updateRelay()'), enabled);
+  assert.equal(control('btnRelayAction').textContent, '下载组件');
+  await respond(run('relayAction()'), {...enabled, downloading: true});
+  assert.equal(calls.at(-1).method, 'download_relay');
+  assert.equal(control('btnRelayAction').textContent, '取消下载');
+  await respond(run('updateRelay()'), {...enabled, prepared: true});
+  assert.equal(control('btnRelayAction').textContent, '启动中转');
+  const listening = {...enabled, prepared: true, running: true, server: 'rtmp://127.0.0.1:1935/live'};
+  await respond(run('relayAction()'), listening);
+  assert.equal(calls.at(-1).method, 'start_relay');
+  assert.equal(control('relayStatus').textContent, '等待推流');
+  assert.equal(control('relayServer').value, listening.server);
+  assert.equal(control('relayKey').value, '');
+  await respond(run('updateRelay()'), {...listening, receiving: true});
+  assert.equal(control('relayStatus').textContent, '正在接收');
+  assert.equal(calls.some(c => c.method === 'get_relay_key'), false);
+  await respond(run('relayAction()'), {...enabled, prepared: true});
+  assert.equal(calls.at(-1).method, 'stop_relay');
+  assert.equal(control('relayDetails').hidden, true);
+  assert.equal(control('relayServer').value, '');
+});
+
+test('relay hides codes on navigation and drops late replies', async () => {
+  const {run, control, window, calls} = desktop();
+  run(`api = window.pywebview.api; window.setTimeout = () => 1; window.clearTimeout = () => {};
+    relayVisible = true; renderRelay({ok:true, enabled:true, prepared:true, running:true})`);
+  const reply = () => window.dispatchEvent({type:'message', data:JSON.stringify({id:calls.at(-1).id, result:{ok:true, key:'test-only'}})});
+  const first = run('toggleRelayKey()');
+  assert.equal(calls.at(-1).method, 'get_relay_key');
+  reply(); await first;
+  assert.equal(control('relayKey').value, 'test-only');
+  run('showRelay(false)');
+  assert.equal(control('relayKey').value, '');
+  run('relayVisible = true; renderRelay({ok:true, enabled:true, prepared:true, running:true})');
+  const pending = run('toggleRelayKey()');
+  run('showRelay(false)');
+  reply(); await pending;
+  assert.equal(control('relayKey').value, '');
+});
+
+test('relay failures stay actionable and never imply a broadcast', () => {
+  const {run, control} = desktop();
+  run(`renderRelay({ok:true, installed:true, enabled:true, prepared:true, running:true, message:'无法读取收流状态'})`);
+  assert.equal(control('relayStatus').textContent, '状态未知');
+  assert.equal(control('btnRelayAction').textContent, '停止中转');
+  run(`renderRelay({ok:true, installed:true, enabled:true, prepared:true, message:'LiveGo 意外退出'})`);
+  assert.match(control('relayHint').textContent, /意外退出/);
+  assert.equal(control('btnRelayAction').textContent, '启动中转');
+  assert.equal(control('relayDetails').hidden, true);
+  assert.equal(run(`pluginTypeName('relay')`), '本机中转');
+});
+
 test('a failed host start stays visible on the desktop overview', async () => {
   const {run, control} = desktop();
   run(`api = {start_host: async () => ({ok: false, message: '端口已占用'})};

@@ -19,6 +19,7 @@ import (
 	"github.com/cv-superding/OpenLive/internal/config"
 	"github.com/cv-superding/OpenLive/internal/live"
 	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLive/internal/relay"
 	"github.com/cv-superding/OpenLive/internal/winvoice"
 )
 
@@ -30,6 +31,7 @@ type Launcher struct {
 	closed       bool
 	host         *host
 	plugins      *plugins.Manager
+	relay        relayControl
 	open         func(string) error
 	pick         func(string) string
 }
@@ -47,7 +49,8 @@ func NewLauncher(root, custom string, port int, opt live.Options) *Launcher {
 		root = abs
 	}
 	manager, _ := plugins.Load(root)
-	return &Launcher{root: root, custom: custom, port: port, options: opt, plugins: manager}
+	return &Launcher{root: root, custom: custom, port: port, options: opt, plugins: manager,
+		relay: relayControl{service: relay.New(root)}}
 }
 
 func failure(message string) map[string]any { return map[string]any{"ok": false, "message": message} }
@@ -57,6 +60,7 @@ func (l *Launcher) Close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	l.relay.stop()
 	l.stop()
 }
 
@@ -168,6 +172,8 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 	switch method {
 	case "check":
 		return l.check()
+	case "get_relay_status", "get_relay_key", "download_relay", "start_relay", "stop_relay":
+		return l.relayCall(ctx, method, args)
 	case "start_host", "restart_host":
 		if l.options.Online || l.options.PaidMedia || (len(args) != 0 && (len(args) != 1 || arg(args, 0) != "preview")) {
 			return failure("桌面启动器只支持本地预览")
@@ -224,6 +230,9 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		return data
 	}
 	if data := extensionCall(l.root, l.plugins, l.host != nil, method, args); data != nil {
+		if data["ok"] == true && data["pluginId"] == plugins.LiveGoID && !l.plugins.Enabled(plugins.LiveGoID) {
+			l.relay.stop()
+		}
 		return data
 	}
 	if l.host == nil {

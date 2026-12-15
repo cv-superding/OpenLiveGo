@@ -55,6 +55,35 @@ func TestInstallAndRemove(t *testing.T) {
 	}
 }
 
+func TestLiveGoAdapterLifecycle(t *testing.T) {
+	root := project(t, "livego") // No upstream component or executable needed.
+	m := load(t, root)
+	rows := m.List()
+	if len(rows) != 1 || rows[0]["id"] != "livego" || rows[0]["type"] != "relay" ||
+		rows[0]["name"] != "LiveGo 本机中转" || rows[0]["version"] != "1.0.0" || rows[0]["error"] != nil {
+		t.Fatal(rows)
+	}
+	if m.Action("livego", "enable") == nil {
+		t.Fatal("enabled without installing")
+	}
+	for _, step := range []struct {
+		action             string
+		installed, enabled bool
+	}{
+		{"install", true, false},
+		{"enable", true, true},
+		{"disable", true, false},
+		{"remove", false, false},
+	} {
+		action(t, m, "livego", step.action)
+		m = load(t, root)
+		row := m.List()[0]
+		if row["installed"] != step.installed || row["enabled"] != step.enabled || m.Enabled("livego") != step.enabled {
+			t.Fatalf("after %s: %v", step.action, row)
+		}
+	}
+}
+
 func TestExclusiveData(t *testing.T) {
 	root := project(t, "theme-forest", "theme-dark", "startup-radio", "startup-preview", "persona-tsundere", "persona-deepsea")
 	m := load(t, root)

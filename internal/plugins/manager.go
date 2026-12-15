@@ -32,12 +32,13 @@ func Load(root string) (*Manager, error) {
 	if err := m.loadState(r); err != nil {
 		return nil, err
 	}
-	base := "plugins/builtin"
-	if err := directory(r, base, false); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	for _, base := range []string{builtinBase, goBase} {
+		if err := directory(r, base, false); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 	}
 	for id, kind := range builtins {
-		dir := filepath.Join(base, id)
+		dir, _ := BuiltinDir(id)
 		info, err := r.Lstat(dir)
 		if _, installed := m.installed[id]; !installed && errors.Is(err, os.ErrNotExist) {
 			continue
