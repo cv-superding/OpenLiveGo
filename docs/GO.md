@@ -21,7 +21,7 @@ Windows：双击 `build\openlive.exe` 或 `OpenLive-Go.bat`，在独立窗口打
 
 带参数调用 `OpenLive-Go.bat` 时，使用 `-desktop` 保留桌面窗口，例如 `.\OpenLive-Go.bat -desktop -root . -tts tone`。不带 `-desktop` 的命令行参数启动独立服务，`-open` 显式打开网页版，按 `Ctrl+C` 停止命令行服务。网页版控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
 
-读取 `dafeiyu-vtuber/config.yaml`，然后应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局、最后是 `-port`。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
+先读取 `dafeiyu-vtuber/config.yaml`，再依次应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局，最后应用 `-port`。Go 和 Python 启动器共用项目根目录的 `launcher_settings.json`。首次运行使用默认设置，保存路径、网络或布局时会自动创建这个本机文件。Git 会忽略它，换电脑前请单独备份。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
 
 **真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\openlive.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。原 .env 选择 edge 时，Windows 彩排改用 SAPI，并非 Edge 云端服务。
 

@@ -69,6 +69,12 @@ Thumbs.db
 *.key
 secrets.*
 
+# 本机路径、网络和 OBS 设置，以及 Python / Go 保存时的临时文件
+/launcher_settings.json
+/launcher_settings.json.tmp
+/launcher_settings.json.*.tmp
+/launcher_settings.json.bak
+
 # 子仓库历史备份
 **/.git.bak/
 
