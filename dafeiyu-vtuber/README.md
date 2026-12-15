@@ -78,7 +78,7 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 
 ## 许可
 
-- 本仓库的代码和文档：[MIT](LICENSE)。
+- 本目录原作者的代码和文档：[MIT](LICENSE)。第三方组件另计，尤其是 Python 抖音接入直接使用的 [AGPLv3 组件](vendor/douyin_live/LICENSE)；组合使用与分发见[第三方说明](../THIRD_PARTY_NOTICES.md)。
 - 分句并行合成/顺序送播适配自 [Open-LLM-VTuber 的 TTSTaskManager](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/blob/992309c0aa19845960228f880013d4685fde93b5/src/open_llm_vtuber/conversations/tts_manager.py)；Windows WPF 播放生命周期适配自 [sts2-coach](https://github.com/proto-git/sts2-coach/blob/81ec2d9ec52bd99d0e2ae5c91ce9ebaca159fab2/src/main/tts.ts)。两者均保留 MIT 许可及版权，见 `third_party/`；未复制 Live2D 模型或整套应用。位置起播回执、有限预合成和动作取消是本地适配，不是上游已有功能。
 - 形象素材 `overlay/avatar/packs/whale-maid/`、`overlay/avatar/packs/dsh-whale/`：**CC BY-NC-SA 4.0，仅限非商业使用**，署名见各目录的 `ATTRIBUTION.md`。
   - 原型「溟月」：B站 @上善无形；女仆鲸鱼娘（大肥鱼）设计：B站 @ZipZipPipe；dsh-whale 动画来自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)。

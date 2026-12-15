@@ -1,5 +1,7 @@
 # DaFeiYu-Live · OpenLive
 
+OpenLive 自有代码和文档采用 [MIT 许可证](LICENSE)。第三方代码和形象素材另有条款，特别是 Python 抖音组件及两套非商用形象，见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
+
 > **Go 版（独立入口）**：Windows 双击 `build\openlive.exe` 或 `OpenLive-Go.bat` 打开原版桌面启动器，默认显示「环境」，不会自动打开浏览器。点「本地预览」进入离线控制台。桌宠单独双击 `build\openlive-pet.exe` 或 `Pet-Go.bat`。桌面启动器需要 WebView2 运行时，源码首次构建需要 Go 1.25+。见 [Go 版使用说明](docs/GO.md) 和 [迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。下文仍是原版 Python 功能说明，两版不要求同时启动。
 
 一个可扩展的中文 AI 虚拟主播助手：接收弹幕、生成台词、合成语音，并把形象、字幕等叠层交给 OBS。游戏解说、直播互动、人设、启动器主题和启动预设按插件组合；桌面宠物也能独立使用。
@@ -435,12 +437,15 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 
 | 部分 | 许可证/来源 | 使用边界 |
 |---|---|---|
-| 主播后端 | [MIT 原文](dafeiyu-vtuber/LICENSE) | 第三方组件另按各自许可证 |
+| OpenLive 自有代码与文档 | [MIT](LICENSE) | 使用、修改和再分发时保留版权及许可声明 |
+| 原主播后端 | [FAYER-0610 · MIT](dafeiyu-vtuber/LICENSE) | 保留原作者署名，第三方组件另计 |
+| Python 抖音接入 | [DouyinLiveWebFetcher · AGPLv3](dafeiyu-vtuber/vendor/douyin_live/LICENSE) | 组合程序的分发与网络服务义务需另行核对 |
+| `whale-maid`、`dsh-whale` 形象 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | 署名、非商业性使用、相同方式共享；不在 MIT 范围内 |
 | Funbit 外部服务 | [GNU GPL v3](https://github.com/Funbit/ets2-telemetry-server/blob/master/LICENSE) | 插件是客户端，不捆绑/安装其服务端或遥测 DLL |
 | Minecraft 参考库 mcstatus | [Apache-2.0](https://github.com/py-mine/mcstatus/blob/main/LICENSE) | 当前适配器为标准库独立实现，不隐式安装/分发该库 |
 | 新直播/主题/启动包 | 各包内 `LICENSE`，例如 [主题包 MIT](plugins/builtin/theme-default/LICENSE) | 不能据此推导其他旧包或外部服务许可 |
 | 形象、桌宠、视频、音乐 | 见对应资源包与 [桌宠说明](PET-README.md) | 素材单独核对，界面标注仅限非商用的不能当作商用授权 |
 
-许可证、依赖与可用性是不同维度：目录存在、插件可安装、诊断正常都不代表取得第三方许可，也不代表包已发布。启动器与桌面宠物沿用项目既有许可说明，不把整个组合项目重新宣称为同一个许可证。
+复制代码时请保留原作者、版权与许可原文。商业直播或重新打包 EXE 前，还要核对所用形象、图标及其他素材的授权。详见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
 
 进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/OpenLive-plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
