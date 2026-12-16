@@ -21,7 +21,7 @@ const (
 )
 
 var builtins = map[string]string{
-	LiveGoID: "relay",
+	LiveGoID:         "relay",
 	"break-reminder": "python", "chat-milestones": "python", "hourly-chime": "python",
 	"keyword-checkin": "python", "stream-welcome": "python",
 	"game-ats": "game", "game-ets2": "game", "game-minecraft": "game",
@@ -49,6 +49,7 @@ type plugin struct {
 	err                 error
 	persona             string
 	data                object
+	pkg                 *Package
 }
 
 // All paths are fixed by this package, never constructed from manifest values.
@@ -95,7 +96,9 @@ func readFile(root *os.Root, path string) ([]byte, error) {
 
 // UseNumber distinguishes schema 1 from 1.0. Reject duplicate keys at any depth
 // instead of letting encoding/json silently replace an earlier value.
-func parse(data []byte) (object, error) {
+func parse(data []byte) (object, error) { return parseDocument(data, 5) }
+
+func parseDocument(data []byte, maxDepth int) (object, error) {
 	invalid := errors.New("JSON 无效或字段重复")
 	if !json.Valid(data) {
 		return nil, invalid
@@ -104,7 +107,7 @@ func parse(data []byte) (object, error) {
 	d.UseNumber()
 	var value func(int) (any, error)
 	value = func(depth int) (any, error) {
-		if depth > 5 {
+		if depth > maxDepth {
 			return nil, invalid
 		}
 		token, err := d.Token()
@@ -145,7 +148,7 @@ func parse(data []byte) (object, error) {
 	return nil, invalid
 }
 
-var version = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var version = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$`)
 
 func (p *plugin) validate(root *os.Root, dir, id string) error {
 	data, err := readFile(root, filepath.Join(dir, "plugin.json"))

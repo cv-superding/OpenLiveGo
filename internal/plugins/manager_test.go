@@ -165,7 +165,7 @@ func TestCorruptRecordNeverOverwritten(t *testing.T) {
 	action(t, m, "theme-forest", "install")
 	path := filepath.Join(root, record)
 	for _, bad := range []string{"", "{", "null", "{}", `{"schema":1,"installed":null}`,
-		`{"schema":1,"installed":{"theme-dark":1}}`, `{"schema":1,"installed":{"external":true}}`,
+		`{"schema":1,"installed":{"theme-dark":1}}`, `{"schema":1,"installed":{"../external":true}}`,
 		`{"schema":1,"installed":{"theme-dark":false,"theme-dark":true}}`,
 		`{"schema":1,"installed":{"theme-dark":true,"theme-forest":true}}`} {
 		put(t, path, bad)

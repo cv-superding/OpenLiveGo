@@ -1,7 +1,8 @@
-// Package plugins provides the fixed OpenLive catalog. Callers serialize Manager calls.
+// Package plugins manages built-in and dynamically installed packages. Callers serialize Manager calls.
 package plugins
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"maps"
 	"os"
@@ -10,11 +11,15 @@ import (
 )
 
 type Manager struct {
-	root      string
-	catalog   map[string]*plugin
-	installed map[string]bool // presence means installed, value means enabled
-	snapshot  string
-	hooks     hooks
+	root       string
+	catalog    map[string]*plugin
+	installed  map[string]bool // presence means installed, value means enabled
+	snapshot   string
+	hooks      hooks
+	packages   map[string]PackageRecord
+	revision   uint64
+	candidates map[string]Candidate
+	trusted    map[string]map[string]ed25519.PublicKey
 }
 
 // Load uses the project root, not the Python installed tree or catalog.
@@ -28,7 +33,7 @@ func Load(root string) (*Manager, error) {
 		return nil, err
 	}
 	defer r.Close()
-	m := &Manager{root: root, catalog: make(map[string]*plugin), installed: make(map[string]bool)}
+	m := &Manager{root: root, catalog: make(map[string]*plugin), installed: make(map[string]bool), packages: make(map[string]PackageRecord)}
 	if err := m.loadState(r); err != nil {
 		return nil, err
 	}
@@ -51,6 +56,7 @@ func Load(root string) (*Manager, error) {
 		}
 		m.catalog[id] = p
 	}
+	m.discover(r)
 	return m, nil
 }
 
@@ -93,9 +99,12 @@ func (m *Manager) Action(id, action string) error {
 		if !installed {
 			return errors.New("请先安装插件")
 		}
+		if p.pkg != nil && p.pkg.Manifest.GoRuntime != nil && !m.authorized(id) {
+			return errors.New("请先核对当前包摘要并授权")
+		}
 		if exclusive(p.kind) {
 			for other := range next {
-				if builtins[other] == p.kind {
+				if candidate := m.catalog[other]; candidate != nil && candidate.kind == p.kind {
 					next[other] = false
 				}
 			}
@@ -125,7 +134,8 @@ func (m *Manager) Action(id, action string) error {
 
 func (m *Manager) Enabled(id string) bool {
 	p := m.catalog[id]
-	return p != nil && p.err == nil && m.installed[id]
+	return p != nil && p.err == nil && m.installed[id] &&
+		(p.pkg == nil || p.pkg.Manifest.GoRuntime == nil || m.authorized(id))
 }
 
 func (m *Manager) selected(kind string) *plugin {

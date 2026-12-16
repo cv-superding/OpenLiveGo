@@ -86,3 +86,5 @@ plugins/installed/
 plugins/state.json
 plugins/remote_catalog.json
 plugins/.games-migrated
+plugins/go-store/
+.go-plugins.lock
