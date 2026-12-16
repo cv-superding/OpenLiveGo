@@ -30,6 +30,8 @@
 
 Go 版使用随主程序提供的插件，不执行市场 ZIP 中的 Python 脚本。要加载[独立插件市场](https://github.com/cv-superding/OpenLiveGo-plugin-market)的本地目录，请使用下方的 Python 版。切换版本前先停止正在运行的主播，两版共用本机启动器设置。
 
+**制作插件**：[从零制作与发布](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [给 Go 宿主新增能力](docs/GO_PLUGINS.md)。当前新增 Go 插件需源码集成并重新构建，不是投放一个脚本或 EXE 即可动态加载。
+
 自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。[Go 版使用说明](docs/GO.md)也介绍了如何导出只含 Go 版和「泡泡鱼」示例素材的源码包。
 
 ## Python 版使用指南

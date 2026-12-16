@@ -1,4 +1,6 @@
-# DaFeiYu-Live 插件
+# OpenLiveGo 插件
+
+要制作插件：先读市场的[从零制作指南](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md)与[可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples)。下文的目录安装与 Python 钩子属于原版宿主契约；**Go 版仅管理已登记的内置 ID，不执行 Python 入口**。给 Go 版增加能力请看 [Go 扩展说明](../docs/GO_PLUGINS.md)。
 
 插件由桌面启动器管理。内置插件源码位于 `plugins/builtin/`，由 `plugins/catalog.json` 索引；用户安装副本位于运行目录的 `plugins/installed/`，启用状态位于 `plugins/state.json`。后两者是本机运行数据，不手工维护、不入源码 catalog。
 
