@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/config"
-	"github.com/cv-superding/OpenLive/internal/media"
-	"github.com/cv-superding/OpenLive/internal/memory"
-	"github.com/cv-superding/OpenLive/internal/music"
-	"github.com/cv-superding/OpenLive/internal/platform"
-	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/media"
+	"github.com/cv-superding/OpenLiveGo/internal/memory"
+	"github.com/cv-superding/OpenLiveGo/internal/music"
+	"github.com/cv-superding/OpenLiveGo/internal/platform"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
 type object = map[string]any

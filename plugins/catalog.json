@@ -4,87 +4,87 @@
     {
       "id": "break-reminder",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "chat-milestones",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "game-ats",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "game-ets2",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "game-minecraft",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "hourly-chime",
       "builtin": true,
-      "version": "1.0.3"
+      "version": "1.0.5"
     },
     {
       "id": "keyword-checkin",
       "builtin": true,
-      "version": "1.0.3"
+      "version": "1.0.5"
     },
     {
       "id": "persona-deepsea",
       "builtin": true,
-      "version": "1.0.2"
+      "version": "1.0.4"
     },
     {
       "id": "persona-tsundere",
       "builtin": true,
-      "version": "1.0.2"
+      "version": "1.0.4"
     },
     {
       "id": "startup-live-preview",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "startup-preview",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "startup-radio",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "stream-welcome",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.3"
     },
     {
       "id": "theme-dark",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "theme-default",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "theme-forest",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     },
     {
       "id": "theme-high-contrast",
       "builtin": true,
-      "version": "1.0.1"
+      "version": "1.0.2"
     }
   ]
 }

@@ -16,11 +16,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cv-superding/OpenLive/internal/config"
-	"github.com/cv-superding/OpenLive/internal/live"
-	"github.com/cv-superding/OpenLive/internal/plugins"
-	"github.com/cv-superding/OpenLive/internal/relay"
-	"github.com/cv-superding/OpenLive/internal/winvoice"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/live"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/relay"
+	"github.com/cv-superding/OpenLiveGo/internal/winvoice"
 )
 
 type Launcher struct {

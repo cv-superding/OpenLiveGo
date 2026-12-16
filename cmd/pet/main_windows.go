@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/cv-superding/OpenLive/internal/startup"
+	"github.com/cv-superding/OpenLiveGo/internal/startup"
 )
 
 func main() {

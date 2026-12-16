@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/cv-superding/OpenLive/internal/plugins"
-	"github.com/cv-superding/OpenLive/internal/relay"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/relay"
 )
 
 type relayService interface {

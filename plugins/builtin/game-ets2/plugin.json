@@ -1,7 +1,7 @@
 {
   "id": "game-ets2",
   "name": "欧洲卡车模拟 2",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "author": "cv-superding",
   "description": "只读 Funbit 本地 HTTP 遥测，按实际变化播报；外部 GPL-3.0 server 由用户自行选择安装，不随插件提供。",
@@ -15,8 +15,8 @@
     "description": "仅 GET /api/ets2/telemetry；仅接受 gameName=ETS2；不含遥测 server，不操作游戏。"
   },
   "tags": ["game", "ets2", "telemetry", "read-only"],
-  "repository": "https://github.com/cv-superding/OpenLive-plugin-market/tree/main/plugins/games/game-ets2",
-  "homepage": "https://github.com/cv-superding/OpenLive",
+  "repository": "https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/plugins/games/game-ets2",
+  "homepage": "https://github.com/cv-superding/OpenLiveGo",
   "readmeFile": "README.md",
   "icon": "icon.png"
 }

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 
-	launcherui "github.com/cv-superding/OpenLive/launcher_ui"
+	launcherui "github.com/cv-superding/OpenLiveGo/launcher_ui"
 )
 
 const launcherOrigin = "https://openlive.invalid/"

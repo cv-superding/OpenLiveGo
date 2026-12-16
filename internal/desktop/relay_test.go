@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/relay"
+	"github.com/cv-superding/OpenLiveGo/internal/relay"
 )
 
 func relayLauncher(t *testing.T) *Launcher {

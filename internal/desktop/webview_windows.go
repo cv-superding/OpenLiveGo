@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/cv-superding/OpenLive/internal/startup"
+	"github.com/cv-superding/OpenLiveGo/internal/startup"
 	"github.com/wailsapp/go-webview2/pkg/edge"
 )
 

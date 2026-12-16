@@ -33,7 +33,7 @@ func components(tag string) []int {
 // Only use the signed-in CLI for the fixed repository. No login prompts,
 // installation, token handling, user-specified targets or downloads.
 func githubRelease(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", "release", "view", "--repo", "github.com/cv-superding/OpenLive", "--json", "tagName", "--jq", ".tagName")
+	cmd := exec.CommandContext(ctx, "gh", "release", "view", "--repo", "github.com/cv-superding/OpenLiveGo", "--json", "tagName", "--jq", ".tagName")
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_NO_EXTENSION_UPDATE_NOTIFIER=1")
 	cmd.WaitDelay = time.Second
 	raw, err := cmd.Output()

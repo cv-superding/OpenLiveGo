@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cv-superding/OpenLive/internal/config"
-	"github.com/cv-superding/OpenLive/internal/obs"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/obs"
 )
 
 const (

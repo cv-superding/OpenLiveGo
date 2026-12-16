@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 )
 
 func layoutTestRoot(t *testing.T) (string, *config.Config) {

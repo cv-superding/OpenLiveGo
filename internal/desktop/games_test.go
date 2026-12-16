@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
 const gameTestPath = "dafeiyu-vtuber/runtime/go-games.json"

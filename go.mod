@@ -1,4 +1,4 @@
-module github.com/cv-superding/OpenLive
+module github.com/cv-superding/OpenLiveGo
 
 go 1.25.0
 

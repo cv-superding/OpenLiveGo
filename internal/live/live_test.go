@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 )
 
 type fixture struct {

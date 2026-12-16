@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/config"
-	"github.com/cv-superding/OpenLive/internal/desktop"
-	"github.com/cv-superding/OpenLive/internal/live"
-	"github.com/cv-superding/OpenLive/internal/startup"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/desktop"
+	"github.com/cv-superding/OpenLiveGo/internal/live"
+	"github.com/cv-superding/OpenLiveGo/internal/startup"
 )
 
 type options struct {

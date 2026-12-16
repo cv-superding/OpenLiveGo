@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/platform"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/platform"
 )
 
 type Event = platform.Event

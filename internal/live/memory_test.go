@@ -1,7 +1,7 @@
 package live
 
 import (
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 	"net/http/httptest"
 	"os"
 	"path/filepath"

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/obs"
+	"github.com/cv-superding/OpenLiveGo/internal/obs"
 )
 
 //go:embed ui/*

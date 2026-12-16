@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
 func pluginRoot(t *testing.T) string {

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 )
 
 func TestPriorityAndBudgets(t *testing.T) {

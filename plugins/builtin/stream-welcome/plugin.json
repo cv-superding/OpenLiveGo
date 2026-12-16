@@ -1,7 +1,7 @@
 {
   "id": "stream-welcome",
   "name": "开播轻问候",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "author": "DaFeiYu-Live contributors",
   "description": "开播 30 秒后短暂欢迎新观众，每场至多一次，失败限频重试，过期不补播。",
@@ -9,8 +9,8 @@
   "entry": "plugin.py",
   "permissions": ["speak"],
   "tags": ["直播", "问候", "低频"],
-  "homepage": "https://github.com/cv-superding/OpenLive",
-  "repository": "https://github.com/cv-superding/OpenLive-plugin-market/tree/main/plugins/general/stream-welcome",
+  "homepage": "https://github.com/cv-superding/OpenLiveGo",
+  "repository": "https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/plugins/general/stream-welcome",
   "license": "MIT",
   "readmeFile": "README.md",
   "icon": "icon.png"

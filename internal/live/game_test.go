@@ -3,7 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"github.com/cv-superding/OpenLive/internal/game"
+	"github.com/cv-superding/OpenLiveGo/internal/game"
 	"net/http"
 	"strings"
 	"testing"

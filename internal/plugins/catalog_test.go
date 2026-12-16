@@ -139,7 +139,7 @@ func TestInvalidPluginIsIsolated(t *testing.T) {
 		{"stream-welcome/plugin.json", `"python"`, `"game"`},
 		{"stream-welcome/plugin.json", `"apiVersion": 1`, `"apiVersion": "1"`},
 		{"stream-welcome/plugin.json", `"speak"`, `"speak","memory"`},
-		{"stream-welcome/plugin.json", `"1.0.2"`, `"01.0.2"`},
+		{"stream-welcome/plugin.json", `"1.0.3"`, `"01.0.3"`},
 		{"stream-welcome/plugin.json", `{`, `{"id":"duplicated",`},
 		{"persona-deepsea/plugin.json", "persona.md", "../persona.md"},
 		{"persona-deepsea/persona.md", "", " \n"},

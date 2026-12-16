@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 )
 
 func (s *Server) runtimeConfig(w http.ResponseWriter, r *http.Request) {

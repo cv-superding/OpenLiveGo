@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/live"
+	"github.com/cv-superding/OpenLiveGo/internal/live"
 )
 
 func testLauncher(t *testing.T) (*Launcher, string) {

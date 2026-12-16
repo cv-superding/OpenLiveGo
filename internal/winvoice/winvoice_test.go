@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/speech"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 )
 
 func TestCanceledBeforeSynthesis(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
 const (

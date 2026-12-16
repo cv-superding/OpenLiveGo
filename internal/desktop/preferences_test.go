@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/config"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 )
 
 func prefProject(t *testing.T) (root, dir string) {
@@ -280,9 +280,9 @@ func TestPreferencesCanUpdateQuotedPoolAndKeepInlineComment(t *testing.T) {
 	root, dir := prefProject(t)
 	prefPut(t, dir, "config.yaml", "{}")
 	prefPut(t, dir, ".env", "\ufeffexport DEEPSEEK_ENDPOINTS = '"+prefPool+"' # original\r\n")
-	prefCall(t, root, "save_env_form", true, map[string]string{"llmModel":"new-model"})
+	prefCall(t, root, "save_env_form", true, map[string]string{"llmModel": "new-model"})
 	c, err := config.Load(root, "", 0)
-	if err != nil || !json.Valid([]byte(c.Env["DEEPSEEK_ENDPOINTS"])) || !strings.Contains(c.Env["DEEPSEEK_ENDPOINTS"], "new-model") || !strings.HasSuffix(prefBytes(t,dir,".env"), " # original\r\n") {
+	if err != nil || !json.Valid([]byte(c.Env["DEEPSEEK_ENDPOINTS"])) || !strings.Contains(c.Env["DEEPSEEK_ENDPOINTS"], "new-model") || !strings.HasSuffix(prefBytes(t, dir, ".env"), " # original\r\n") {
 		t.Fatal("pool and comment must both survive the edit")
 	}
 }

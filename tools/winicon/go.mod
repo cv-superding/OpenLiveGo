@@ -1,4 +1,4 @@
-module github.com/cv-superding/OpenLive/tools/winicon
+module github.com/cv-superding/OpenLiveGo/tools/winicon
 
 go 1.25.0
 

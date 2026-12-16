@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/game"
-	"github.com/cv-superding/OpenLive/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/game"
+	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
 func (s *Server) pluginOffer(sources []string) func(string, int, time.Duration) bool {

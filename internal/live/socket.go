@@ -9,7 +9,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/cv-superding/OpenLive/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
 )
 
 type peer struct {

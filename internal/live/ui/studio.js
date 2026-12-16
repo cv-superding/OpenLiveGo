@@ -125,7 +125,7 @@ async function loadChecks() {
 }
 $('check-refresh').onclick = loadChecks;
 $('check-release').onclick = async () => {
-  if (checkingRelease || !confirm('使用本机已登录的 GitHub CLI 查询 cv-superding/OpenLive 最新正式发布？')) return;
+  if (checkingRelease || !confirm('使用本机已登录的 GitHub CLI 查询 cv-superding/OpenLiveGo 最新正式发布？')) return;
   checkingRelease = true;
   $('check-release').disabled = true;
   label($('release-result'), '正在查询…');

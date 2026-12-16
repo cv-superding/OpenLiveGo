@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cv-superding/OpenLive/internal/speech"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 )
 
 // Synthesize returns an in-memory WAV without playing it. maxSeconds must be

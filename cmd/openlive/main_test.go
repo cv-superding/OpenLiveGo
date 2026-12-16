@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cv-superding/OpenLive/internal/live"
+	"github.com/cv-superding/OpenLiveGo/internal/live"
 )
 
 func TestDefaultToOfflineAndExplicitPaidMode(t *testing.T) {

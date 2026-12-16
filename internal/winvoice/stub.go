@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cv-superding/OpenLive/internal/speech"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 )
 
 func synthesize(context.Context, string, float64) (speech.Audio, error) {

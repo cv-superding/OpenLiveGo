@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/cv-superding/OpenLive/internal/speech"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
 )

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/game"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/game"
 )
 
 type gameSession struct {

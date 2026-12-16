@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
-	"github.com/cv-superding/OpenLive/internal/speech"
-	"github.com/cv-superding/OpenLive/internal/winvoice"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
+	"github.com/cv-superding/OpenLiveGo/internal/winvoice"
 )
 
 type clip struct {

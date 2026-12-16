@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cv-superding/OpenLive/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
 )
 
 // A gate belongs to a single request. Only the elected player can release it.
