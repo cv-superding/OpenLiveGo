@@ -17,7 +17,7 @@ if (REPO / 'host').is_dir():
     default_host = REPO
     PLUGINS = REPO.parent / 'plugins' / 'builtin'
 else:
-    default_host = REPO.parent / 'dafeiyu-live' / 'dafeiyu-vtuber'
+    default_host = REPO.parent / 'OpenLiveGo' / 'dafeiyu-vtuber'
     PLUGINS = REPO / 'plugins' / 'games'
 HOST = Path(os.environ.get('DAFEIYU_HOST_ROOT', str(default_host))).resolve()
 

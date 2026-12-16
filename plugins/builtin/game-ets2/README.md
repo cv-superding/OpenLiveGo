@@ -49,7 +49,7 @@ python -B -m pytest -q -p no:cacheprovider dafeiyu-vtuber/tests/tests_game_ets2_
 python -B -m pytest -q -p no:cacheprovider tests/tests_game_ets2_ats.py
 ```
 
-市场测试需要同级 `dafeiyu-live/dafeiyu-vtuber` 提供主项目运行时，或用 `DAFEIYU_HOST_ROOT` 指向含 `host/` 的目录；插件运行时本就由主项目提供 `host` 与 `aiohttp`。
+市场测试需要同级 `OpenLiveGo/dafeiyu-vtuber` 提供主项目运行时，或用 `DAFEIYU_HOST_ROOT` 指向含 `host/` 的目录；插件运行时本就由主项目提供 `host` 与 `aiohttp`。
 
 ## 本轮集成边界
 

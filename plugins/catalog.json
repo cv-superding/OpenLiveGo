@@ -14,12 +14,12 @@
     {
       "id": "game-ats",
       "builtin": true,
-      "version": "1.0.3"
+      "version": "1.0.5"
     },
     {
       "id": "game-ets2",
       "builtin": true,
-      "version": "1.0.3"
+      "version": "1.0.5"
     },
     {
       "id": "game-minecraft",

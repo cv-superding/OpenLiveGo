@@ -1,7 +1,7 @@
 {
   "id": "game-ats",
   "name": "美国卡车模拟",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "apiVersion": 1,
   "author": "cv-superding",
   "description": "只读 Funbit 本地 HTTP 遥测，按实际变化播报；外部 GPL-3.0 server 由用户自行选择安装，不随插件提供。",
