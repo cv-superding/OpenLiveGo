@@ -1,4 +1,6 @@
-# OpenLive · Go 版
+# OpenLiveGo · 直播助手使用说明
+
+[主项目](https://github.com/cv-superding/OpenLiveGo) · [插件市场（需权限）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [LiveGo 本机中转](../plugins/go/livego/README.md)
 
 Windows：双击 `build\openlive.exe` 或 `OpenLive-Go.bat`，在独立窗口打开原版启动器，默认显示「环境」。窗口使用 Microsoft Edge WebView2 运行时，原有 `launcher_ui` 随 EXE 打包。打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
 
@@ -108,14 +110,14 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 
 ```powershell
 python -I tools/test_export_go_source.py -v
-python -I tools/export_go_source.py build/OpenLive-Go-source.zip
+python -I tools/export_go_source.py build/OpenLiveGo-source.zip
 ```
 
 工具只从当前 `HEAD` 读取清单中的源码和许可，忽略暂存区及工作区的修改。新增文件需要在 `tools/export_go_source.py` 中检查并更新清单。输出路径已存在时会中止，请换用新文件名。命令会打印提交号和 ZIP 的 SHA256。使用相同提交、导出脚本、Python、Pillow、WebP 和压缩库版本复验时，两次导出应逐字节相同。
 
-ZIP 内的 `OpenLive-Go/` 使用新的本机配置和「泡泡鱼」示例形象。它保留 Go 版的 18 个桌面插件和相关版权声明，八个 `plugin.py` 仅含兼容目录校验用的注释。包内没有原 Python 宿主、第三方采集器、原形象素材、LiveGo 程序、Git 历史或本机运行数据。原工作目录的图标、立绘和设置不会被替换。
+ZIP 内的 `OpenLiveGo/` 使用新的本机配置和「泡泡鱼」示例形象。它保留 Go 版的 18 个桌面插件和相关版权声明，八个 `plugin.py` 仅含兼容目录校验用的注释。包内没有原 Python 宿主、第三方采集器、原形象素材、LiveGo 程序、Git 历史或本机运行数据。原工作目录的图标、立绘和设置不会被替换。
 
-分发前请复核归档内的文件和授权说明，尤其是已提交源码中新增的配置或素材。在新目录解压，进入 `OpenLive-Go` 运行 `Build-Go.bat`，再设置 `$env:OPENLIVE_TEST_BUILD='1'` 运行下方 Go 测试以检查两个 EXE 的图标。导出工具仅写本地文件，不会上传内容或更改仓库可见性。
+分发前请复核归档内的文件和授权说明，尤其是已提交源码中新增的配置或素材。在新目录解压，进入 `OpenLiveGo` 运行 `Build-Go.bat`，再设置 `$env:OPENLIVE_TEST_BUILD='1'` 运行下方 Go 测试以检查两个 EXE 的图标。导出工具仅写本地文件，不会上传内容或更改仓库可见性。
 
 ## 开发自检
 

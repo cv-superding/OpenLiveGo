@@ -1,4 +1,6 @@
-# DaFeiYu-Live 主播程序
+# OpenLiveGo · DaFeiYu-Live 旧版 Python 主播程序
+
+本文介绍 Python 宿主。使用 Go 桌面版请先阅读[主项目首页](../README.md)和 [Go 版使用说明](../docs/GO.md)。
 
 DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、驱动 OBS 形象和画面。具体游戏由游戏插件提供——核心仓库不内置游戏读取逻辑。
 
@@ -51,7 +53,7 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 
 安装并启用后重启主播程序，启动器侧边栏会出现「游戏」页；在里面选择当前游戏、查看插件状态、填写数据地址。
 
-官方插件源码/市场仓库：[OpenLive-plugin-market](https://github.com/cv-superding/OpenLive-plugin-market)（目前 Private）。
+官方插件源码/市场仓库：[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market)（目前 Private）。
 
 ## 快速开始
 

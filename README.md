@@ -1,16 +1,40 @@
-# DaFeiYu-Live · OpenLive
+# OpenLiveGo · 大肥鱼直播助手
 
-OpenLive 自有代码和文档采用 [MIT 许可证](LICENSE)。第三方代码和形象素材另有条款，特别是 Python 抖音组件及两套非商用形象，见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
+<img src="assets/chibi/chibi_base.png" width="144" align="right" alt="大肥鱼桌宠">
 
-> **Go 版（独立入口）**：Windows 双击 `build\openlive.exe` 或 `OpenLive-Go.bat` 打开原版桌面启动器，默认显示「环境」，不会自动打开浏览器。点「本地预览」进入离线控制台。桌宠单独双击 `build\openlive-pet.exe` 或 `Pet-Go.bat`。桌面启动器需要 WebView2 运行时，源码首次构建需要 Go 1.25+。见 [Go 版使用说明](docs/GO.md) 和 [迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。下文仍是原版 Python 功能说明，两版不要求同时启动。
+在 Windows 上彩排中文 AI 虚拟主播。发送一条模拟弹幕，就能检查回复、语音、口型和字幕。准备好画面后，可以导出 OBS 场景，或接入自己的弹幕和游戏数据源。
 
-Windows x64 的 Go 桌面版另有可选的 [LiveGo 本机中转插件](plugins/go/livego/README.md)。在「插件市场」安装并启用后，前往「OBS 预设」下载组件并手动启动。它可接收 OBS 的 RTMP 推流，供本机用 HTTP-FLV 或 HLS 检查画面和声音。
+[Go 版使用说明](docs/GO.md) · [LiveGo 本机中转](plugins/go/livego/README.md) · [插件市场（需权限）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [Python 版指南](#preparation) · [授权范围](#licenses)
 
-一个可扩展的中文 AI 虚拟主播助手：接收弹幕、生成台词、合成语音，并把形象、字幕等叠层交给 OBS。游戏解说、直播互动、人设、启动器主题和启动预设按插件组合；桌面宠物也能独立使用。
+## 在 Windows 上完成第一次离线彩排
 
-<img src="assets/chibi/chibi_base.png" width="180" align="right" alt="大肥鱼静态形象">
+从源码构建需要 [Go 1.25+](https://go.dev/dl/) 和 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。首次构建需要下载 Go 依赖或已有模块缓存。已有配套 EXE 和资源目录时，可以直接从第 2 步开始。
 
-**先跑本地预览，再接模型和语音，最后接直播平台与游戏。** 只聊天不要求安装游戏；读取游戏状态也不等于自动游玩。
+1. 克隆仓库，或将完整源码解压到可写目录。在项目根目录双击 `Build-Go.bat`，生成启动器和桌宠。运行 Go 版无需 Python。
+2. 双击 `build\openlive.exe` 或 `OpenLive-Go.bat`。独立启动器默认打开「环境」页。点击 **本地预览**，进入控制台。
+3. 点击 **打开形象预览**，等待播放器就绪。在「测试互动」里输入「晚上好」，点击「发弹幕」。预览页会显示弹幕和回复字幕，并由本机语音朗读预设台词。
+4. 结束时点击「停止主播」或关闭启动器。想单独运行桌宠，打开 `build\openlive-pet.exe` 或 `Pet-Go.bat`。
+
+离线彩排无需房间号或 API Key，不会登录直播平台或推流。请保留 `dafeiyu-vtuber/`、`assets/` 和 `plugins/` 等配套目录。需要调试网页控制室时，可在 PowerShell 中运行 `.\build\openlive.exe -offline -tts tone -open -port 8766`，用测试音检查播放，按 `Ctrl+C` 停止。
+
+## 接入直播和插件
+
+| 想做什么 | Go 版操作 |
+|---|---|
+| 试用插件 | 桌面「插件市场」提供 **18 个内置项**。先安装，再启用。网页控制室可管理其中的 17 个，涵盖互动、游戏、人设、主题和启动预设。 |
+| 接入 OBS | 在「OBS 预设」保存并导出 `dafeiyu-vtuber/runtime/OpenLive.json`。在 OBS 中备份现有场景后手动导入，检查画布、采集窗口和声音。为避免两个播放器争用音频，使用 OBS 播放时请关闭浏览器形象预览。 |
+| 查看编码后的画面 | Windows x64 桌面版可启用 [LiveGo 本机中转](plugins/go/livego/README.md)，再到「OBS 预设」下载组件并启动。OBS 推到本机 RTMP 后，可用 HTTP-FLV 或 HLS 播放。中转只监听 `127.0.0.1`。 |
+| 试用游戏解说 | 启用 ETS2、ATS 或 Minecraft 插件，在「游戏」里选择 `demo` 或填写本机 HTTP JSON 地址。游戏数据只读。 |
+| 接收弹幕 | 通过 `-stdin` 输入 JSON 行，或使用 `-platform` 和 `-bridge` 连接已获授权的本机事件源。仅保存房间号不会建立连接。 |
+| 使用在线模型 | 在「设置」中配置模型，再按 [Go 版说明](docs/GO.md) 显式使用 `-dry-run`。**在线彩排可能产生 API 费用。** 请勿提交 `.env`、`launcher_settings.json` 或个人数据。 |
+
+Go 版使用随主程序提供的插件，不执行市场 ZIP 中的 Python 脚本。要加载[独立插件市场](https://github.com/cv-superding/OpenLiveGo-plugin-market)的本地目录，请使用下方的 Python 版。切换版本前先停止正在运行的主播，两版共用本机启动器设置。
+
+自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。[Go 版使用说明](docs/GO.md)也介绍了如何导出只含 Go 版和「泡泡鱼」示例素材的源码包。
+
+## Python 版使用指南
+
+以下第 1 至 13 节适用于原版 DaFeiYu-Live。使用 Go 版时请参阅 [Go 版使用说明](docs/GO.md)和[迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。
 
 > 图示口径：第 4、5、6、8、9、10 节的截图是在隔离、无密钥演示目录中对真实桌面启动器的实际操作；第 7 节的「界面预览」图是同一套 HTML/CSS/JS 在隔离 fixture 数据下的浏览器渲染，**不是真实窗口，也不是直播或推流验证**。示例字段、候选插件与界面状态不代表接口、直播间或游戏连接成功；游戏、OBS 与主播端到端链路未实测。市场实操图拍摄于本次图标更新之前，新图标见第 8 节总览；操作步骤见下文。请以自己机器的实际返回和画面为准。
 
@@ -282,7 +306,7 @@ start.bat --install-only
 
 ### 8.2 私有市场不必改成公开仓库
 
-[OpenLive-plugin-market](https://github.com/cv-superding/OpenLive-plugin-market) 可以保持私有。先取得有访问权限的 checkout 或维护者提供的本地构建产物，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
+[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market) 可以保持私有。先取得有访问权限的 checkout 或维护者提供的本地构建产物，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
 
 - 本地 catalog 按 `package` 的相对路径查找 ZIP，并校验 `sha256`；仅有 `plugins/` 源码目录还不够。
 - 目录中没有对应 ZIP 时先解决制品缺失，不用手工复制到 installed 绕过校验；源码新增也不等于 ZIP 已发布。
@@ -450,4 +474,4 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 
 复制代码时请保留原作者、版权与许可原文。商业直播或重新打包 EXE 前，还要核对所用形象、图标及其他素材的授权。详见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
 
-进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/OpenLive-plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
+进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。

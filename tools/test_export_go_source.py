@@ -75,7 +75,7 @@ class CandidateTest(unittest.TestCase):
         cls.first = Path(tmp.name) / 'first.zip'
         exporter.export(ROOT, cls.first)
         with ZipFile(cls.first) as archive:
-            cls.files = {n.removeprefix('OpenLive-Go/'): archive.read(n) for n in archive.namelist()}
+            cls.files = {n.removeprefix('OpenLiveGo/'): archive.read(n) for n in archive.namelist()}
 
     def test_repeatable_and_no_overwrite(self):
         second = self.first.with_name('second.zip')
@@ -90,7 +90,7 @@ class CandidateTest(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             names = archive.namelist()
             self.assertEqual(len(names), len(set(names)))
-            self.assertTrue(all(n.startswith('OpenLive-Go/') for n in names))
+            self.assertTrue(all(n.startswith('OpenLiveGo/') for n in names))
         for name in self.files:
             path = PurePosixPath(name)
             self.assertNotIn(path.suffix, {'.exe', '.syso', '.webm', '.zip', '.gz'})
@@ -105,6 +105,12 @@ class CandidateTest(unittest.TestCase):
             for url in re.findall(r'\]\(([^)]+)\)', self.files[name].decode()):
                 if not url.startswith('https://'):
                     self.assertIn(url, self.files)
+
+    def test_project_links_match_go_modules(self):
+        module = b'github.com/cv-superding/OpenLiveGo'
+        self.assertEqual(self.files['go.mod'].splitlines()[0], b'module ' + module)
+        self.assertEqual(self.files['tools/winicon/go.mod'].splitlines()[0], b'module ' + module + b'/tools/winicon')
+        self.assertIn(b'](https://' + module + b')', self.files['README.md'])
 
     def test_icon_order_matches_windows_resource_group(self):
         ico = self.files['app-icon.ico']

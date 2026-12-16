@@ -235,7 +235,7 @@ def add_art(files):
 </svg>
 '''
     files[AVATAR + SAMPLE + 'pack.json'] = json_bytes({
-        'name': '泡泡鱼 · OpenLive', 'commercialUse': True, 'credit': 'OpenLive contributors (MIT)',
+        'name': '泡泡鱼 · OpenLiveGo', 'commercialUse': True, 'credit': 'OpenLive contributors (MIT)',
         'canvas': {'width': 512, 'height': 512, 'charHeight': 406, 'anchorX': 256, 'anchorY': 447},
         'layers': {'base': 'base.png', 'eyes': {'open': 'eyes-open.png', 'closed': 'eyes-closed.png'},
                    'mouth': {state: f'mouth-{state}.png' for state in ('closed', 'half', 'open')}},
@@ -254,10 +254,16 @@ def add_art(files):
     files[AVATAR + 'avatar.js'] = script
 
 
-README = r'''# OpenLive · Go 版
+README = r'''# OpenLiveGo · 大肥鱼直播助手
 
-用独立的 Windows 启动器彩排虚拟主播、接入本机弹幕和游戏数据，或为 OBS 导出场景。
-本源码包使用分层示例形象「泡泡鱼」，支持眨眼和语音口型。无需 Python。
+<img src="assets/chibi/chibi_base.png" width="144" align="right" alt="泡泡鱼桌宠">
+
+用独立的 Windows 启动器彩排中文 AI 虚拟主播，接入本机弹幕和游戏数据，或为 OBS 导出场景。
+离线彩排无需模型密钥或直播间号。发送一条测试弹幕，就能看到「泡泡鱼」眨眼、随语音变换口型，并在画面上显示回复字幕。
+
+[项目主页](https://github.com/cv-superding/OpenLiveGo) · [LiveGo 本机中转](plugins/go/livego/README.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+本包只提供 Go 版，构建和运行均无需 Python。
 
 ## 在 Windows 上启动
 
@@ -291,7 +297,7 @@ node --test internal/desktop/launcher.test.mjs internal/live/uitest/subtitle.tes
 自有代码、文档和新绘示例素材采用 [MIT 许可证](LICENSE)。请保留[第三方版权声明](THIRD_PARTY_NOTICES.md)。
 '''
 
-NOTICES = '''# OpenLive Go 源码包的授权范围
+NOTICES = '''# OpenLiveGo 源码包的授权范围
 
 本包的自有代码、文档、泡泡鱼图层、桌宠、图标和启动器示例图按根目录 [MIT 许可证](LICENSE) 提供。分发时请保留适用的版权和许可原文。
 
@@ -342,7 +348,7 @@ overlay:
         for path, data in sorted(files.items()):
             if path.endswith('.bat'):
                 data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-            entry = ZipInfo('OpenLive-Go/' + path)
+            entry = ZipInfo('OpenLiveGo/' + path)
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
@@ -355,7 +361,7 @@ overlay:
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', nargs='?', type=Path, default=root / 'build/OpenLive-Go-source.zip')
+    parser.add_argument('output', nargs='?', type=Path, default=root / 'build/OpenLiveGo-source.zip')
     args = parser.parse_args()
     try:
         revision, digest = export(root, args.output)
