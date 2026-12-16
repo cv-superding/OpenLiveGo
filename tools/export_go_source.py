@@ -268,13 +268,13 @@ README = r'''# OpenLiveGo · 大肥鱼直播助手
 ## 在 Windows 上启动
 
 1. 解压完整目录，安装 Go 1.25 或更高版本。首次构建需要能获取 Go 依赖或已有模块缓存。启动器需要 Microsoft Edge WebView2 运行时。
-2. 双击 `Build-Go.bat`，再打开 `build\openlive.exe`。点击「本地预览」启动离线主播，打开形象预览后可在控制台发送测试弹幕。关闭窗口会停止它启动的服务。
-3. 双击 `build\openlive-pet.exe` 可单独打开桌宠。请保留 EXE 外的形象、配置和插件目录。
+2. 双击 `Build-Go.bat`，再打开 `build\OpenLiveGo.exe`。点击「本地预览」启动离线主播，打开形象预览后可在控制台发送测试弹幕。关闭窗口会停止它启动的服务。
+3. 双击 `build\OpenLiveGo-pet.exe` 可单独打开桌宠。请保留 EXE 外的形象、配置和插件目录。
 
 使用 PowerShell 可以单独测试网页控制室和本地音频。按 Ctrl+C 停止服务。
 
 ```powershell
-.\build\openlive.exe -offline -tts tone -open -port 8766
+.\build\OpenLiveGo.exe -offline -tts tone -open -port 8766
 ```
 
 ## 直播和插件

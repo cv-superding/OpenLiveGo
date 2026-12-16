@@ -73,6 +73,7 @@ func run(src *image.RGBA, size int) error {
 	a := &pet{src: src, size: size, dpi: 96}
 	a.motion.play(breath)
 	name, _ := syscall.UTF16PtrFromString("OpenLivePet")
+	title, _ := syscall.UTF16PtrFromString("OpenLiveGo 桌宠")
 	// Use the EXE's shared application icon. A bare go run may have no resources.
 	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 1)
 	wc := windowClass{instance: instance, proc: syscall.NewCallback(a.wndProc), name: name, cursor: cursor, icon: icon}
@@ -86,7 +87,7 @@ func run(src *image.RGBA, size int) error {
 		return apiError(systemParametersInfo, err)
 	}
 	const exStyle = 0x80000 | 0x80 | 0x08 // WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
-	a.hwnd, _, err = createWindow.Call(exStyle, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)),
+	a.hwnd, _, err = createWindow.Call(exStyle, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(title)),
 		0x80000000 /* WS_POPUP */, uintptr(work.left), uintptr(work.top), 1, 1, 0, 0, instance, 0)
 	if a.hwnd == 0 {
 		return apiError(createWindow, err)

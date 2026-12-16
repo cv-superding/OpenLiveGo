@@ -67,7 +67,7 @@ button:disabled { cursor: default; }
 #statusText { line-height: 1.45; overflow-wrap: anywhere; }
 
 .panel, #panel-env, #panel-games { padding-inline: var(--gutter); }
-.panel { --panel-pad-top: 18px; }
+.panel { --panel-pad-top: 18px; padding-top: var(--panel-pad-top); }
 #panel-env { padding-top: var(--panel-pad-top); }
 .page-head, #panel-env > .page-head { margin: 0 0 20px; align-items: center; }
 .page-head h1, #gameWorkspaceHead h1 { font-size: 24px; line-height: 1.4; font-weight: 700; letter-spacing: -.4px; }

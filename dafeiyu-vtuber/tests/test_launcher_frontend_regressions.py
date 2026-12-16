@@ -122,7 +122,9 @@ function parse(text, parent) {
 function fixture() {
   const doc = new Element('document', null); doc.doc = doc; doc.focusCalls = []; doc.scrollCalls = []; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
   parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
-  const logs = []; const confirmations = []; const win = { innerHeight: 640, innerWidth: 1095, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; } };
+  const logs = []; const confirmations = []; const win = { innerHeight: 640, innerWidth: 1095, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; },
+    getComputedStyle: () => ({paddingLeft: '12px', paddingRight: '12px', paddingTop: '12px', paddingBottom: '12px', borderTopWidth: '1px', borderBottomWidth: '1px'}),
+  };
   const sandbox = { document: doc, window: win, console, atob, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
   const ctx = vm.createContext(sandbox); vm.runInContext(source, ctx, { filename: 'app.js' });
   const run = s => vm.runInContext(s, ctx);

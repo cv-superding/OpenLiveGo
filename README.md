@@ -11,11 +11,11 @@
 从源码构建需要 [Go 1.25+](https://go.dev/dl/) 和 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。首次构建需要下载 Go 依赖或已有模块缓存。已有配套 EXE 和资源目录时，可以直接从第 2 步开始。
 
 1. 克隆仓库，或将完整源码解压到可写目录。在项目根目录双击 `Build-Go.bat`，生成启动器和桌宠。运行 Go 版无需 Python。
-2. 双击 `build\openlive.exe` 或 `OpenLive-Go.bat`。独立启动器默认打开「环境」页。点击 **本地预览**，进入控制台。
+2. 双击 `build\OpenLiveGo.exe` 或 `OpenLive-Go.bat`。独立启动器默认打开「环境」页。点击 **本地预览**，进入控制台。
 3. 点击 **打开形象预览**，等待播放器就绪。在「测试互动」里输入「晚上好」，点击「发弹幕」。预览页会显示弹幕和回复字幕，并由本机语音朗读预设台词。
-4. 结束时点击「停止主播」或关闭启动器。想单独运行桌宠，打开 `build\openlive-pet.exe` 或 `Pet-Go.bat`。
+4. 结束时点击「停止主播」或关闭启动器。想单独运行桌宠，打开 `build\OpenLiveGo-pet.exe` 或 `Pet-Go.bat`。
 
-离线彩排无需房间号或 API Key，不会登录直播平台或推流。请保留 `dafeiyu-vtuber/`、`assets/` 和 `plugins/` 等配套目录。需要调试网页控制室时，可在 PowerShell 中运行 `.\build\openlive.exe -offline -tts tone -open -port 8766`，用测试音检查播放，按 `Ctrl+C` 停止。
+离线彩排无需房间号或 API Key，不会登录直播平台或推流。请保留 `dafeiyu-vtuber/`、`assets/` 和 `plugins/` 等配套目录。需要调试网页控制室时，可在 PowerShell 中运行 `.\build\OpenLiveGo.exe -offline -tts tone -open -port 8766`，用测试音检查播放，按 `Ctrl+C` 停止。
 
 ## 接入直播和插件
 

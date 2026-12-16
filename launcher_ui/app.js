@@ -3931,9 +3931,12 @@ function renderObsPreview() {
   if (tip) tip.hidden = false;
   const obs = readObsForm();
   const { width, height } = obs.canvas;
-  const padding = 20;   // .obs-preview 左右/上下各 10px，别让画布被裁掉
-  const maxWidth = Math.max(240, stageWidth - padding);
-  const maxHeight = Math.max(240, Math.min(500, window.innerHeight * 0.52) - padding);
+  const style = window.getComputedStyle(stage);
+  const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const maxWidth = Math.max(1, stageWidth - horizontal);
+  const maxHeight = Math.max(1, Math.min(500, window.innerHeight * 0.52) - vertical);
   const scale = Math.min(maxWidth / width, maxHeight / height);
   const nextWidth = `${Math.round(width * scale)}px`;
   const nextHeight = `${Math.round(height * scale)}px`;
@@ -3941,7 +3944,7 @@ function renderObsPreview() {
   if (canvasEl.style.width !== nextWidth) canvasEl.style.width = nextWidth;
   if (canvasEl.style.height !== nextHeight) canvasEl.style.height = nextHeight;
   canvasEl.style.aspectRatio = `${width} / ${height}`;
-  stage.style.height = `${Math.round(height * scale) + padding}px`;
+  stage.style.height = `${Math.ceil(height * scale + vertical + border)}px`;
   const dims = $('obsPreviewDims');
   if (dims) dims.textContent = `${width}×${height}`;
   document.querySelectorAll('#obsPreviewCanvas [data-part]').forEach((node) => {

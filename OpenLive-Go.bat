@@ -1,12 +1,12 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
-if not exist "build\openlive.exe" call Build-Go.bat || goto failed
+if not exist "build\OpenLiveGo.exe" call Build-Go.bat || goto failed
 if not "%~1"=="" goto custom
-start "" "build\openlive.exe"
+start "" "build\OpenLiveGo.exe"
 goto done
 :custom
-"build\openlive.exe" %*
+"build\OpenLiveGo.exe" %*
 :done
 if errorlevel 1 goto failed
 popd

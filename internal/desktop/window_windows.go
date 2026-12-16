@@ -75,6 +75,7 @@ func Run(app *Launcher) error {
 	}
 	w := &window{view: edge.NewChromium(), requests: make(chan request, 64), replies: make(chan string, 64)}
 	name, _ := windows.UTF16PtrFromString("OpenLive")
+	title, _ := windows.UTF16PtrFromString("OpenLiveGo")
 	instance, _, _ := kernel32.NewProc("GetModuleHandleW").Call(0)
 	icon, _, _ := user32.NewProc("LoadIconW").Call(instance, 1)
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
@@ -95,7 +96,7 @@ func Run(app *Launcher) error {
 	x := min(width*94/100, 1180*int32(dpi)/96)
 	y := min(height*94/100, 820*int32(dpi)/96)
 	const style = 0x00cf0000 | 0x02000000 // WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN
-	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), style,
+	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(title)), style,
 		uintptr(work.left+(width-x)/2), uintptr(work.top+(height-y)/2), uintptr(x), uintptr(y), 0, 0, instance, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("创建启动器窗口失败：%w", err)

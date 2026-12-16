@@ -205,6 +205,38 @@ test('relay failures stay actionable and never imply a broadcast', () => {
   assert.equal(run(`pluginTypeName('relay')`), '本机中转');
 });
 
+function obsPreview(width) {
+  const app = desktop();
+  const stage = app.control('obsPreview');
+  const canvas = app.control('obsPreviewCanvas');
+  Object.assign(stage, {clientWidth: width, offsetParent: {}, style: {}, closest() { return null; }});
+  canvas.style = {};
+  app.window.innerHeight = 1000;
+  app.window.getComputedStyle = () => ({paddingLeft: '12px', paddingRight: '12px',
+    paddingTop: '12px', paddingBottom: '12px', borderTopWidth: '1px', borderBottomWidth: '1px'});
+  app.run('document.querySelectorAll = () => []; obsPreviewReady = true;');
+  app.run('readObsForm = () => ({canvas: {width: 1920, height: 1080}}); renderObsPreview();');
+  return {...app, stage, canvas};
+}
+
+test('OBS preview reserves its real padding, including on narrow windows', () => {
+  for (const width of [200, 300, 900]) {
+    const {stage, canvas} = obsPreview(width);
+    assert.ok(parseFloat(canvas.style.width) + 24 <= width, 'canvas must fit inside preview padding');
+    assert.ok(parseFloat(stage.style.height) >= parseFloat(canvas.style.height) + 26,
+      'preview height must include both padding and borders');
+  }
+});
+
+test('a resize while the OBS panel is hidden preserves its last preview size', () => {
+  const {stage, canvas, run} = obsPreview(900);
+  const before = {...canvas.style};
+  stage.offsetParent = null;
+  stage.clientWidth = 0;
+  run('renderObsPreview();');
+  assert.deepEqual(canvas.style, before);
+});
+
 test('a failed host start stays visible on the desktop overview', async () => {
   const {run, control} = desktop();
   run(`api = {start_host: async () => ({ok: false, message: '端口已占用'})};

@@ -39,6 +39,9 @@ func asset(uri string) ([]byte, string) {
 		return nil, ""
 	}
 	if name == "index.html" {
+		data = bytes.Replace(data, []byte(`<title>OpenLive</title>`), []byte(`<title>OpenLiveGo</title>`), 1)
+		data = bytes.Replace(data, []byte(`<strong>OpenLive</strong>`), []byte(`<strong>OpenLiveGo</strong>`), 1)
+		data = bytes.Replace(data, []byte(`<span class="titlebar-root">OpenLive</span>`), []byte(`<span class="titlebar-root">OpenLiveGo</span>`), 1)
 		data = bytes.Replace(data, []byte(`</head>`), []byte(`<link rel="stylesheet" href="desktop.css"></head>`), 1)
 		data = bytes.Replace(data, []byte(`<script src="app.js">`), []byte(`<script src="bridge.js"></script><script src="app.js">`), 1)
 	}

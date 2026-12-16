@@ -2,30 +2,30 @@
 
 [主项目](https://github.com/cv-superding/OpenLiveGo) · [插件市场（MIT）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [LiveGo 本机中转](../plugins/go/livego/README.md)
 
-Windows：双击 `build\openlive.exe` 或 `OpenLive-Go.bat`，在独立窗口打开原版启动器，默认显示「环境」。窗口使用 Microsoft Edge WebView2 运行时，原有 `launcher_ui` 随 EXE 打包。打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
+Windows：双击 `build\OpenLiveGo.exe` 或 `OpenLive-Go.bat`，在独立窗口打开原版启动器，默认显示「环境」。窗口使用 Microsoft Edge WebView2 运行时，原有 `launcher_ui` 随 EXE 打包。打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
 
 1. 点「本地预览」启动离线主播并进入「控制台」。无需模型密钥或房间号，使用本机 SAPI 和固定台词，不登录、不推流、不调用模型。端口被占用时，在「环境 → 网络与端口」更改并保存后重试。
 2. 要看画面、听声音，点「打开形象预览」才会打开浏览器，也可在 OBS 中加载形象页。形象就位后，用「测试互动」发送模拟弹幕。「开始彩排」只开始本地场次。
-3. 「停止主播程序」保留启动器窗口；关闭窗口会停止它启动的主播并释放端口。仅关闭形象预览不会停止主播。双击 `build\openlive-pet.exe` 或 `Pet-Go.bat` 单独运行桌宠，右键菜单可退出。
+3. 「停止主播程序」保留启动器窗口；关闭窗口会停止它启动的主播并释放端口。仅关闭形象预览不会停止主播。双击 `build\OpenLiveGo-pet.exe` 或 `Pet-Go.bat` 单独运行桌宠，右键菜单可退出。
 
 两个 EXE 会先在自身目录、再在 `build` 的上一级查找对应资源，最后尝试当前工作目录。显式 `-root` 优先，包括 `-root .`。请保留完整项目：主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，桌宠需要 `assets/chibi/chibi_base.png`，不能只复制 EXE 到空目录。
 
-已有 EXE 时无需 Python 或 Go。仅有源码时安装 Go 1.25+，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码或图标后先关闭两个程序，运行 `Build-Go.bat` 重建**。脚本使用本机 Go 工具链，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源。全新检出时直接执行 `go build` 会跳过图标生成。
+Go 版程序名称为 `OpenLiveGo.exe` 和 `OpenLiveGo-pet.exe`，旧名称的 EXE 不会随源码更新自动替换；请先关闭旧窗口，再运行新程序。`OpenLive-Go.bat` 和 `Pet-Go.bat` 仍作为兼容启动入口。已有 EXE 时无需 Python 或 Go。仅有源码时安装 Go 1.25+，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码或图标后先关闭两个程序，运行 `Build-Go.bat` 重建**。脚本使用本机 Go 工具链，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源。全新检出时直接执行 `go build` 会跳过图标生成。
 
 ## 常用命令（项目根目录，PowerShell）
 
 ```powershell
 .\Build-Go.bat
 .\OpenLive-Go.bat -offline -open -port 8766    # 测试音，绕开已有端口
-.\build\openlive.exe -offline -tts windows -open
-.\build\openlive-pet.exe -size 288
+.\build\OpenLiveGo.exe -offline -tts windows -open
+.\build\OpenLiveGo-pet.exe -size 288
 ```
 
 带参数调用 `OpenLive-Go.bat` 时，使用 `-desktop` 保留桌面窗口，例如 `.\OpenLive-Go.bat -desktop -root . -tts tone`。不带 `-desktop` 的命令行参数启动独立服务，`-open` 显式打开网页版，按 `Ctrl+C` 停止命令行服务。网页版控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
 
 先读取 `dafeiyu-vtuber/config.yaml`，再依次应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局，最后应用 `-port`。Go 和 Python 启动器共用项目根目录的 `launcher_settings.json`。首次运行使用默认设置，保存路径、网络或布局时会自动创建这个本机文件。Git 会忽略它，换电脑前请单独备份。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
 
-**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\openlive.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。原 .env 选择 edge 时，Windows 彩排改用 SAPI，并非 Edge 云端服务。
+**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\OpenLiveGo.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。原 .env 选择 edge 时，Windows 彩排改用 SAPI，并非 Edge 云端服务。
 
 ## OBS 和输入
 
@@ -55,8 +55,8 @@ LiveGo 不依赖 AI 主播进程，也不会自动修改 OBS、开始推流或�
 Go 版接收**已经标准化的本机事件**，不是输入房间号直接登录。先启动你有权使用的采集器，确认它能提供下面的 JSON，再把示例端口、路径换成实际值。`-platform` 和 `-bridge` 必须一起指定，单个连接只对应一个来源。
 
 ```powershell
-.\build\openlive.exe -offline -open -platform bilibili -bridge ws://127.0.0.1:19001/events
-.\build\openlive.exe -offline -open -platform douyin -bridge ws://127.0.0.1:19002/events
+.\build\OpenLiveGo.exe -offline -open -platform bilibili -bridge ws://127.0.0.1:19001/events
+.\build\OpenLiveGo.exe -offline -open -platform douyin -bridge ws://127.0.0.1:19002/events
 ```
 
 - 上述命令任选一条。使用回环 IP 和显式端口，不带账号、查询参数或令牌。每个 WebSocket 文本帧一条 JSON，最大 64 KiB；空闲时建议每 30 秒发送 `{"kind":"heartbeat"}`。90 秒未收到消息会重新连接，重试间隔最长 30 秒。“已连接”指的是采集器，不表示直播间或 OBS 已就绪。
@@ -71,7 +71,7 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 游戏示例无需游戏本体，`ets2` 可换为 `ats` 或 `minecraft`：
 
 ```powershell
-.\build\openlive.exe -offline -game ets2 -game-url demo -open
+.\build\OpenLiveGo.exe -offline -game ets2 -game-url demo -open
 ```
 
 实际接入时把 `demo` 换成可读的本机 HTTP JSON 完整地址，如 `http://127.0.0.1:25555/api/ets2/telemetry`（以本机桥接服务为准）。只读 GET，不自动安装 Mod、不控制游戏。卡车读取 `game.connected`、`game.gameName`（ETS2 或 ATS）、`truck.speed` 及可选暂停、燃油提醒；Minecraft 读取 `players.online/max` 或 `response.players.online/max`，不直连游戏端口。示例标记为“示例”，不计为真实在线。数据格式可对照 `plugins/builtin/game-*/fixtures/`。

@@ -20,8 +20,8 @@ func putMarker(t *testing.T, root, marker string) {
 
 func TestProjectRootForBothExecutables(t *testing.T) {
 	for _, test := range []struct{ exe, marker string }{
-		{"openlive.exe", "dafeiyu-vtuber/config.yaml"},
-		{"openlive-pet.exe", "assets/chibi/chibi_base.png"},
+		{"OpenLiveGo.exe", "dafeiyu-vtuber/config.yaml"},
+		{"OpenLiveGo-pet.exe", "assets/chibi/chibi_base.png"},
 	} {
 		t.Run(test.exe, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "大肥鱼 测试")

@@ -33,7 +33,7 @@ func TestBuiltIcons(t *testing.T) {
 	if len(ico) < 6+16*count {
 		t.Fatal("incomplete app-icon.ico directory")
 	}
-	for _, name := range []string{"openlive.exe", "openlive-pet.exe"} {
+	for _, name := range []string{"OpenLiveGo.exe", "OpenLiveGo-pet.exe"} {
 		t.Run(name, func(t *testing.T) {
 			module, err := windows.LoadLibraryEx(filepath.Join(root, "build", name), 0, windows.LOAD_LIBRARY_AS_DATAFILE)
 			if err != nil {
