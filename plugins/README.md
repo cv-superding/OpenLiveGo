@@ -2,9 +2,9 @@
 
 插件由桌面启动器管理。内置插件源码位于 `plugins/builtin/`，由 `plugins/catalog.json` 索引；用户安装副本位于运行目录的 `plugins/installed/`，启用状态位于 `plugins/state.json`。后两者是本机运行数据，不手工维护、不入源码 catalog。
 
-## 本地私有市场安装
+## 本地与公开市场安装
 
-取得私有市场 checkout 或本地构建产物后，在启动器「插件市场」高级区域选择 `catalog.json` 所在目录。启动器按 `package` 相对路径取得 ZIP 并校验 `sha256`，再执行安装，无需公开仓库或手工复制源码到 `plugins/installed/`。源码目录与发布 catalog/ZIP 分开维护；缺少对应包时，维护者可显式构建到新的临时目录，再选择该目录联调，不能仅凭源码目录声称新包已发布。
+克隆 [OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market) 或取得本地构建产物后，在启动器「插件市场」高级区域选择 `catalog.json` 所在目录。启动器按 `package` 相对路径取得 ZIP 并校验 `sha256`，再执行安装，不要手工复制源码到 `plugins/installed/`。源码目录与发布 catalog/ZIP 分开维护；缺少对应包时，维护者可显式构建到新的临时目录，再选择该目录联调，不能仅凭源码目录声称新包已发布。
 
 catalog 只是候选清单；条目存在不代表已安装、已启用或已被主播加载。请通过启动器或市场 API 执行启用/停用、卸载和回滚，不以手工覆盖安装目录代替这些操作。启动器数据包（`theme` / `startup`）由启动器直接读取，不进入主播 PluginManager，不安装 Python/pip 依赖，也不要求主播重启。
 

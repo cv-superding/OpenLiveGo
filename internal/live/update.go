@@ -61,7 +61,7 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 	tag, err := s.releaseTag(ctx)
 	latest := components(tag)
 	if err != nil || latest == nil {
-		reject(w, 502, "没有取得有效发布版本。请检查 gh 登录、私有仓库访问权限和网络。")
+		reject(w, 502, "没有取得有效发布版本。请检查 gh 登录、仓库访问权限和网络。")
 		return
 	}
 	respond(w, 200, object{"ok": true, "baseTag": baseTag, "latest": tag, "newer": slices.Compare(latest, components(baseTag)) > 0})

@@ -1,7 +1,7 @@
 {
   "id": "persona-tsundere",
   "name": "傲娇加强包",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "apiVersion": 1,
   "author": "大肥鱼官方",
   "description": "让她的嘴硬和吐槽更明显一点，但正事仍然靠谱。",
@@ -13,6 +13,7 @@
   ],
   "homepage": "https://github.com/cv-superding/OpenLiveGo",
   "repository": "https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/plugins/personas/persona-tsundere",
-  "readmeFile": "README.md",
-  "icon": "icon.png"
+  "readmeFile": "README.md",
+  "icon": "icon.png",
+  "license": "MIT"
 }

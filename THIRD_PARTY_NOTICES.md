@@ -21,6 +21,6 @@
 
 ## 插件、依赖和外部程序
 
-- 内置插件按各自 `LICENSE`、清单和来源说明处理（例如 [theme-default](plugins/builtin/theme-default/LICENSE)）。无独立许可的旧包不得据其他插件的授权推断第三方内容的使用权。Funbit 遥测服务与 mcstatus 参考库未随客户端插件打包。
+- 内置的 17 个插件包均在清单声明 `license: MIT` 并随包提供 `LICENSE`，例如 [theme-default](plugins/builtin/theme-default/LICENSE)。其中互动与数据包保留 `DaFeiYu-Live contributors` 的版权声明，游戏适配器、报时、打卡和两个人设包由 `cv-superding and OpenLiveGo contributors` 声明；外部 Funbit 遥测服务与 mcstatus 参考库未随客户端插件打包，仍按各自许可处理。
 - 可选 [LiveGo 0.0.20](https://github.com/gwuhaolin/livego/releases/tag/0.0.20) 是独立程序，© 2017 吴浩麟 · [MIT](https://github.com/gwuhaolin/livego/blob/07f9f327d8a841a20fb82089a08a7fcc75fa2e32/LICENSE)。中转适配器不改变上游授权。分发上游程序时保留随包的 LICENSE，并核对其依赖许可。
 - [Go 模块](go.mod)、[图标工具](tools/winicon/go.mod)、Python 依赖及 WebView2、OBS 等运行环境各有许可。发布二进制或捆绑环境时需按实际版本随附所需声明、许可和适用的源码，不要将依赖视为根 MIT 的一部分。外部平台、模型和语音服务另受各自条款约束。

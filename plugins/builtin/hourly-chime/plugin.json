@@ -1,19 +1,22 @@
 {
   "id": "hourly-chime",
   "name": "整点报时",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "apiVersion": 1,
   "author": "大肥鱼官方",
   "description": "每到整点让大肥鱼报一次时间，顺口提醒大家喝水或活动一下。",
   "type": "python",
   "entry": "plugin.py",
-  "permissions": ["speak"],
+  "permissions": [
+    "speak"
+  ],
   "tags": [
     "直播",
     "互动"
   ],
   "homepage": "https://github.com/cv-superding/OpenLiveGo",
   "repository": "https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/plugins/general/hourly-chime",
-  "readmeFile": "README.md",
-  "icon": "icon.png"
+  "readmeFile": "README.md",
+  "icon": "icon.png",
+  "license": "MIT"
 }

@@ -14,7 +14,7 @@
 
 已核对成熟上游 [py-mine/mcstatus](https://github.com/py-mine/mcstatus)、[官方 JavaServer API](https://mcstatus.readthedocs.io/en/stable/api/basic/) 及其 [Apache License 2.0 原文](https://github.com/py-mine/mcstatus/blob/main/LICENSE)。`JavaServer.status()` 提供状态与延迟；`query()` 需要服务端开启 Query。
 
-本轮主项目 requirements 和测试解释器均未提供 mcstatus，因此按约定使用 **Python 标准库独立实现 SLP/basic Query**，没有新增依赖、没有隐式 pip 安装、没有复制或打包 mcstatus 源码。Apache-2.0 是上游库的许可证，不是对本插件的另行许可证声明；将来若改为分发上游代码，应附其许可证并保留相关版权/NOTICE。
+本轮主项目 requirements 和测试解释器均未提供 mcstatus，因此按约定使用 **Python 标准库独立实现 SLP/basic Query**，没有新增依赖、没有隐式 pip 安装、没有复制或打包 mcstatus 源码。Apache-2.0 是上游 mcstatus 库的许可证；本插件自身代码和文档采用 MIT 许可证（见包内 LICENSE）。若将来改为分发上游代码，应另附其许可证并保留相关版权/NOTICE。
 
 协议资料：[SLP](https://minecraft.wiki/w/Java_Edition_protocol/Server_List_Ping)、[Query](https://minecraft.wiki/w/Query)。mcstatus 文档核对版本为 15.0.1；本插件不依赖该版本。
 

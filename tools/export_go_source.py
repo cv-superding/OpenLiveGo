@@ -78,11 +78,10 @@ def source_paths():
     for plugin in (*LICENSED_PLUGINS, *GO_DESCRIPTIONS):
         base = f'plugins/builtin/{plugin}/'
         paths.add(base + 'plugin.json')
-        if plugin in LICENSED_PLUGINS:
-            paths.add(base + 'LICENSE')
-            kind = plugin.split('-')[0]
-            if kind in ('theme', 'startup'):
-                paths.add(base + kind + '.json')
+        paths.add(base + 'LICENSE')
+        kind = plugin.split('-')[0]
+        if plugin in LICENSED_PLUGINS and kind in ('theme', 'startup'):
+            paths.add(base + kind + '.json')
     return paths
 
 
@@ -129,6 +128,7 @@ def add_plugins(files, icon):
         if plugin in GO_DESCRIPTIONS:
             manifest = {k: manifest[k] for k in ('id', 'name', 'version', 'apiVersion', 'author', 'type')}
             manifest['description'] = GO_DESCRIPTIONS[plugin]
+            manifest['license'] = 'MIT'
             if kind == 'python':
                 manifest['permissions'] = ['speak']
             elif kind == 'persona':
@@ -281,7 +281,7 @@ README = r'''# OpenLiveGo · 大肥鱼直播助手
 
 - 「OBS 预设」可导出场景 JSON。备份现有场景后，在 OBS 中手动导入并检查声音、游戏窗口和画布。真实推流由你在 OBS 中启动。
 - Windows x64 桌面版可在插件市场安装并启用 [LiveGo 本机中转](plugins/go/livego/README.md)，再进入「OBS 预设」单独下载和启动中转。
-- 其余 17 个内置插件也可在网页控制室管理。八个 `plugin.py` 只保留目录兼容所需的注释。互动和游戏逻辑由 Go 实现。游戏可用 `demo` 或带端口的本机 HTTP JSON 地址。
+- 其余 17 个内置插件也可在网页控制室管理，独立插件市场仓库采用 MIT 许可证。八个 `plugin.py` 只保留目录兼容所需的注释。互动和游戏逻辑由 Go 实现。游戏可用 `demo` 或带端口的本机 HTTP JSON 地址。
 - 输入房间号不会直接登录平台。可用 `-stdin` 输入 JSON 行，或通过 `-platform` 和 `-bridge` 连接本机的标准化事件源。用 `-help` 查看参数。
 - 桌面预览无需模型密钥。在线模型彩排需显式使用 `-dry-run`，可能产生费用。请勿提交 `.env`、`launcher_settings.json`、本机数据和个人素材。
 
@@ -303,7 +303,7 @@ NOTICES = '''# OpenLiveGo 源码包的授权范围
 
 - 大肥鱼主播及叠层代码沿用 [FAYER-0610 的 MIT 许可](dafeiyu-vtuber/LICENSE)。其许可原文提及的两套非商用形象和 Python 依赖均未收录。
 - 保留上游语音适配来源的 MIT 声明，包括 [Open-LLM-VTuber](dafeiyu-vtuber/third_party/Open-LLM-VTuber/LICENSE) 和 [sts2-coach](dafeiyu-vtuber/third_party/sts2-coach/LICENSE)。
-- `plugins/builtin/` 中带有独立 `LICENSE` 的插件保留 DaFeiYu-Live contributors 的版权声明。其余兼容清单保留原标识和作者字段，说明、人设示例和游戏数据为本包新编。未收录原 Python 插件、抖音采集组件或第三方游戏服务。
+- 17 个内置插件清单均声明 MIT 并附独立 `LICENSE`。互动包和数据包保留 DaFeiYu-Live contributors 的版权声明；游戏适配器、报时、打卡和两个人设包由 cv-superding and OpenLiveGo contributors 声明。说明、人设示例和游戏数据为本包新编；未收录原 Python 插件、抖音采集组件或第三方游戏服务。
 - [LiveGo 0.0.20](https://github.com/gwuhaolin/livego/releases/tag/0.0.20) © 2017 吴浩麟，采用独立 MIT 许可。包内只提供 OpenLive 适配器。上游程序和许可随可选下载的官方压缩包提供。
 - Go 依赖见 [主模块](go.mod) 和 [图标工具](tools/winicon/go.mod)。本包不附带这些依赖的源码、Windows、WebView2、OBS 或编译产物。重分发二进制时请核对实际链接或附带组件的许可及声明要求。
 '''

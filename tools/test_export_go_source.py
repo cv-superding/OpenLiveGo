@@ -176,7 +176,12 @@ class CandidateTest(unittest.TestCase):
             if manifest['id'] == 'game-minecraft':
                 self.assertNotIn(b'minecraft_status.py', self.files[name])
         self.assertEqual(sum(n.endswith('.py') for n in self.files), 8)
-        self.assertEqual(sum(n.endswith('/LICENSE') and n.startswith('plugins/') for n in self.files), 10)
+        self.assertEqual(sum(n.endswith('/LICENSE') and n.startswith('plugins/') for n in self.files), 17)
+        for name in plugins:
+            manifest = json.loads(self.files[name])
+            self.assertEqual(manifest.get('license'), 'MIT', name)
+            if name.startswith('plugins/builtin/'):
+                self.assertIn(str(PurePosixPath(name).with_name('LICENSE')), self.files, name)
 
 
 if __name__ == '__main__':

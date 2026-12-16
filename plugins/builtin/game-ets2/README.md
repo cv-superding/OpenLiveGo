@@ -7,7 +7,7 @@
 - 外部服务为 [Funbit/ets2-telemetry-server](https://github.com/Funbit/ets2-telemetry-server)。
 - [官方 LICENSE](https://github.com/Funbit/ets2-telemetry-server/blob/master/LICENSE) 为 **GNU GPL v3（GitHub SPDX: GPL-3.0）**。
 - 外部 server 及其 DLL 的源码、二进制、上游测试 JSON 均不随本插件分发。本插件仅独立实现 HTTP 客户端，不复制 server 代码，不自动下载、安装、启动 server 或游戏 Mod。
-- 用户需要实时遥测时，自行选择和配置外部服务；离线 fixture/demo 不需要它。外部 GPL 许可与本插件客户端是不同的许可边界，本插件清单未擅自宣称新的开源许可证。
+- 用户需要实时遥测时，自行选择和配置外部服务；离线 fixture/demo 不需要它。外部 GPL 许可与本插件客户端是不同的许可边界；本插件客户端代码和文档采用 MIT 许可证（见包内 LICENSE），不包含外部服务端代码或二进制。
 
 ## 已核实的 API（2026-12-01 网络核实）
 

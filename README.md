@@ -4,7 +4,7 @@
 
 在 Windows 上彩排中文 AI 虚拟主播。发送一条模拟弹幕，就能检查回复、语音、口型和字幕。准备好画面后，可以导出 OBS 场景，或接入自己的弹幕和游戏数据源。
 
-[Go 版使用说明](docs/GO.md) · [LiveGo 本机中转](plugins/go/livego/README.md) · [插件市场（需权限）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [Python 版指南](#preparation) · [授权范围](#licenses)
+[Go 版使用说明](docs/GO.md) · [LiveGo 本机中转](plugins/go/livego/README.md) · [插件市场（MIT）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [Python 版指南](#preparation) · [授权范围](#licenses)
 
 ## 在 Windows 上完成第一次离线彩排
 
@@ -49,7 +49,7 @@ Go 版使用随主程序提供的插件，不执行市场 ZIP 中的 Python 脚�
 - [5. 模型、语音、直播间与人格](#settings)
 - [6. OBS：先保存生成，再打开](#obs)
 - [7. 运行模式与控制台](#runtime)
-- [8. 17 个插件与私有市场](#plugins)
+- [8. 17 个插件与插件市场](#plugins)
 - [9. 4 个主题、3 个启动预设](#launcher-data)
 - [10. 三款游戏的接入与排错](#games)
 - [11. 更新与备份](#updates)
@@ -274,7 +274,7 @@ start.bat --install-only
 本次已在真实 pywebview / WebView2 窗口里检查环境页的常规与最大化布局，并验证最大化后 JS 仍可响应；但没有构建新 EXE，也没有在直播平台、OBS、模型、语音或媒体服务上验收。实际界面以你从对应分支源码启动的窗口为准。
 
 <a id="plugins"></a>
-## 8. 17 个插件与私有市场
+## 8. 17 个插件与插件市场
 
 ![插件市场：17 个内置插件、类型筛选与安装状态](docs/images/04-plugin-market.png)
 
@@ -304,14 +304,14 @@ start.bat --install-only
 
 三个直播互动包仅声明 `speak`：欢迎包响应开播事件，弹幕里程碑按有效消息计数而非人数，休息提醒从开播事件计时。它们复用宿主调度、TTL、去重和节流；成功入队不等于实际已播放。
 
-### 8.2 私有市场不必改成公开仓库
+### 8.2 公开插件市场
 
-[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market) 可以保持私有。先取得有访问权限的 checkout 或维护者提供的本地构建产物，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
+[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market) 已按 MIT 开源。可直接克隆该仓库或下载完整市场制品目录，再在「插件市场」点 **「选择本地市场」**，选择包含 `catalog.json` 的目录。
 
 - 本地 catalog 按 `package` 的相对路径查找 ZIP，并校验 `sha256`；仅有 `plugins/` 源码目录还不够。
 - 目录中没有对应 ZIP 时先解决制品缺失，不用手工复制到 installed 绕过校验；源码新增也不等于 ZIP 已发布。
 - 本地源内容改变后点「重新读取本地源」；「刷新列表」用于重新取列表，来源提示应与预期一致。
-- 「高级：远程插件源与本地目录」提供「加载插件源」「恢复内置源」「打开插件目录」；不要把私有 GitHub 网页地址当成可直接读取的公开 catalog。
+- 「高级：远程插件源与本地目录」提供「加载插件源」「恢复内置源」「打开插件目录」；公开仓库的静态 catalog 地址可用于远程源，但仍需核对来源、版本和哈希。
 
 维护者要试构建时按市场 README 显式输出到**新的空目录**，再选择那个目录；不覆盖仓库旧 `dist/`、同版本 ZIP 或用户安装状态。
 
@@ -469,7 +469,7 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 | `whale-maid`、`dsh-whale` 形象 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | 署名、非商业性使用、相同方式共享；不在 MIT 范围内 |
 | Funbit 外部服务 | [GNU GPL v3](https://github.com/Funbit/ets2-telemetry-server/blob/master/LICENSE) | 插件是客户端，不捆绑/安装其服务端或遥测 DLL |
 | Minecraft 参考库 mcstatus | [Apache-2.0](https://github.com/py-mine/mcstatus/blob/main/LICENSE) | 当前适配器为标准库独立实现，不隐式安装/分发该库 |
-| 新直播/主题/启动包 | 各包内 `LICENSE`，例如 [主题包 MIT](plugins/builtin/theme-default/LICENSE) | 不能据此推导其他旧包或外部服务许可 |
+| 17 个插件包 | 各包内 `LICENSE` 与清单 `license`，例如 [主题包 MIT](plugins/builtin/theme-default/LICENSE) | 全部插件包已声明 MIT；外部服务与第三方素材仍按各自许可 |
 | 形象、桌宠、视频、音乐 | 见对应资源包与 [桌宠说明](PET-README.md) | 素材单独核对，界面标注仅限非商用的不能当作商用授权 |
 
 复制代码时请保留原作者、版权与许可原文。商业直播或重新打包 EXE 前，还要核对所用形象、图标及其他素材的授权。详见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。

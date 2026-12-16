@@ -53,7 +53,7 @@ DaFeiYu-Live 的中文 AI 虚拟主播核心：自己解说、自己回弹幕、
 
 安装并启用后重启主播程序，启动器侧边栏会出现「游戏」页；在里面选择当前游戏、查看插件状态、填写数据地址。
 
-官方插件源码/市场仓库：[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market)（目前 Private）。
+官方插件源码/市场仓库：[OpenLiveGo-plugin-market](https://github.com/cv-superding/OpenLiveGo-plugin-market)（MIT）。
 
 ## 快速开始
 
