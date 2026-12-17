@@ -12,6 +12,13 @@ func init() {
 		if e.Kind == "init" && failInit == "yes" {
 			return nil, errors.New("init failed")
 		}
+		if e.Kind == "init" && failInit == "log" {
+			var ok bool
+			if err := plugin.Call("log", map[string]string{"text": "init capability used"}, &ok); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"logged": ok}, nil
+		}
 		if e.Kind == "danmaku" && e.Text == "!loop" {
 			for {
 			}

@@ -53,7 +53,12 @@ func installDynamic(t *testing.T, root, id string, wasm []byte) {
 
 func dynamicArchive(t *testing.T, id, version string, wasm []byte) ([]byte, plugins.PackageRef) {
 	t.Helper()
-	manifest := map[string]any{"id": id, "name": id, "type": "wasm", "version": version, "apiVersion": 1, "goRuntime": map[string]any{"engine": "wasi", "abi": 1, "api": 1, "entry": "main.wasm", "role": "interaction", "events": []string{"init", "danmaku"}, "capabilities": []string{"speak"}}}
+	return dynamicArchiveCaps(t, id, version, wasm, []string{"speak"})
+}
+
+func dynamicArchiveCaps(t *testing.T, id, version string, wasm []byte, caps []string) ([]byte, plugins.PackageRef) {
+	t.Helper()
+	manifest := map[string]any{"id": id, "name": id, "type": "wasm", "version": version, "apiVersion": 1, "goRuntime": map[string]any{"engine": "wasi", "abi": 1, "api": 1, "entry": "main.wasm", "role": "interaction", "events": []string{"init", "danmaku"}, "capabilities": caps}}
 	raw, _ := json.Marshal(manifest)
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
@@ -173,6 +178,26 @@ func TestDynamicFailedInitializationRestoresLoadedVersion(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("healthy predecessor was not restored", f.app.PluginRuntimeSnapshot())
+}
+
+func TestDynamicInitCanUseDeclaredCapability(t *testing.T) {
+	root := sandbox(t)
+	data, ref := dynamicArchiveCaps(t, "init-capability", "1.0.0", dynamicGuestFlags(t, "-X main.failInit=log"), []string{"speak", "log"})
+	m, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.InstallPackage(data, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Authorize(ref.ID, ref.SHA256, []string{"speak", "log"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Action(ref.ID, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	f := launchTest(t, root, Options{})
+	waitPlugin(t, f.app, "init-capability", "loaded")
 }
 
 func TestDynamicRuntimeFaultDoesNotBlockHostOrOtherPlugin(t *testing.T) {

@@ -289,7 +289,8 @@ func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginE
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	denied := errors.New("plugin capability denied")
-	if ctx.Err() != nil || !s.actorCurrent(a) || a.status != "loaded" || e.epoch != s.pluginEpoch {
+	initializing := e.event.Kind == "init" && a.status == "loading"
+	if ctx.Err() != nil || !s.actorCurrent(a) || a.status != "loaded" && !initializing || e.epoch != s.pluginEpoch {
 		return nil, denied
 	}
 	required := map[string]string{"offer": "speak", "status": "status", "config": "config", "kv.get": "kv", "kv.set": "kv", "log": "log", "game.state": "game", "http.get": "http"}[method]
