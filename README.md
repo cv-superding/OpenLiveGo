@@ -21,16 +21,16 @@
 
 | 想做什么 | Go 版操作 |
 |---|---|
-| 试用插件 | 桌面「插件市场」提供 **18 个内置项**。先安装，再启用。网页控制室可管理其中的 17 个，涵盖互动、游戏、人设、主题和启动预设。 |
+| 试用插件 | 桌面「插件市场」提供 **18 个内置项**，也可导入 ZIP 或读取 HTTPS/本地市场；网页控制室可管理 17 个内置项和导入的包。先安装，WASM 需授权，再启用；启用不等于已加载。 |
 | 接入 OBS | 在「OBS 预设」保存并导出 `dafeiyu-vtuber/runtime/OpenLive.json`。在 OBS 中备份现有场景后手动导入，检查画布、采集窗口和声音。为避免两个播放器争用音频，使用 OBS 播放时请关闭浏览器形象预览。 |
 | 查看编码后的画面 | Windows x64 桌面版可启用 [LiveGo 本机中转](plugins/go/livego/README.md)，再到「OBS 预设」下载组件并启动。OBS 推到本机 RTMP 后，可用 HTTP-FLV 或 HLS 播放。中转只监听 `127.0.0.1`。 |
 | 试用游戏解说 | 启用 ETS2、ATS 或 Minecraft 插件，在「游戏」里选择 `demo` 或填写本机 HTTP JSON 地址。游戏数据只读。 |
 | 接收弹幕 | 通过 `-stdin` 输入 JSON 行，或使用 `-platform` 和 `-bridge` 连接已获授权的本机事件源。仅保存房间号不会建立连接。 |
 | 使用在线模型 | 在「设置」中配置模型，再按 [Go 版说明](docs/GO.md) 显式使用 `-dry-run`。**在线彩排可能产生 API 费用。** 请勿提交 `.env`、`launcher_settings.json` 或个人数据。 |
 
-Go 版使用随主程序提供的插件，不执行市场 ZIP 中的 Python 脚本。要加载[独立插件市场](https://github.com/cv-superding/OpenLiveGo-plugin-market)的本地目录，请使用下方的 Python 版。切换版本前先停止正在运行的主播，两版共用本机启动器设置。
+Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动预设直接读取包内数据，互动和游戏以 WASM 在宿主内嵌的 WASI 运行时执行，不需要重新编译 `OpenLiveGo.exe`。不执行市场 ZIP 中的 Python 脚本，也不加载 DLL/EXE。要使用 Python 插件请切回下方的 Python 版；切换前先停止正在运行的主播，两版共用本机启动器设置。
 
-**制作插件**：[从零制作与发布](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [给 Go 宿主新增能力](docs/GO_PLUGINS.md)。当前新增 Go 插件需源码集成并重新构建，不是投放一个脚本或 EXE 即可动态加载。
+**制作插件**：[制作指南](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [Go 动态插件说明](docs/GO_PLUGINS.md)。WASM 作者需要 Go 1.25+，普通用户不需要 Go 或 Python。
 
 自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。[Go 版使用说明](docs/GO.md)也介绍了如何导出只含 Go 版和「泡泡鱼」示例素材的源码包。
 

@@ -17,21 +17,27 @@ GO_FILES = {
     'cmd/pet': 'main_other main_windows motion pet_test render win32_windows win32_windows_test',
     'internal/brain': 'brain brain_test safety',
     'internal/config': 'config config_test desktop_layout desktop_layout_test settings settings_test',
-    'internal/desktop': 'assets assets_test avatar avatar_test extensions extensions_test games games_test '
+    'internal/desktop': 'assets assets_test avatar avatar_test dynamic_game_test extensions extensions_test games games_test '
                         'launcher launcher_test layout layout_test persona persona_test preferences preferences_test '
-                        'relay relay_test webview_windows window_other window_windows',
+                        'plugin_market plugin_market_test relay relay_test webview_windows window_other window_windows',
     'internal/game': 'game game_test',
-    'internal/live': 'context_test game game_test http live_test media_test memory memory_test narrate '
-                     'narrate_test plugins plugins_test queue queue_test server settings settings_test socket '
-                     'source_test update worker',
+    'internal/live': 'context_test dynamic_plugins dynamic_plugins_test game game_test http live_test media_test '
+                     'memory memory_test narrate narrate_test plugin_control plugin_games plugin_games_test '
+                     'plugins plugins_test queue queue_test runtime_status_test server settings settings_test '
+                     'socket source_test update worker',
     'internal/media': 'agnes download files generate generate_test media media_test poll_test',
     'internal/memory': 'disk disk_test store store_test',
     'internal/music': 'library library_test match overlay overlay_test player player_test requests',
     'internal/obs': 'collection collection_test',
     'internal/platform': 'bridge bridge_test',
-    'internal/plugins': 'catalog catalog_test data hooks hooks_test manager manager_test state',
+    'internal/plugins': 'archive_test capabilities capabilities_test catalog catalog_test control control_test '
+                        'data dynamic_test game_registry_test health health_test hooks hooks_test '
+                        'lock_unix lock_windows manager manager_test market market_persistence_test '
+                        'market_runtime_test market_test metadata package state validation_test wasm_validation_test',
+    'internal/pluginruntime': 'abi runtime_test',
     'internal/relay': 'child_other child_windows package relay relay_test',
     'internal/speech': 'elevenlabs mp3 speech speech_test visemes visemes_test',
+    'sdk/plugin': 'abi_native abi_wasm plugin',
     'internal/startup': 'error_other error_windows icon_windows_test root root_test',
     'internal/winvoice': 'sapi_windows sapi_windows_test stub winvoice winvoice_test',
 }
@@ -65,6 +71,8 @@ def source_paths():
         internal/live/ui/studio.css internal/live/ui/studio.js
         dafeiyu-vtuber/LICENSE dafeiyu-vtuber/third_party/Open-LLM-VTuber/LICENSE
         dafeiyu-vtuber/third_party/sts2-coach/LICENSE plugins/go/livego/plugin.json plugins/go/livego/README.md
+        licenses/wazero-LICENSE docs/GO_PLUGINS.md
+        internal/pluginruntime/testdata/guest/main.go internal/live/testdata/plugin/main.go
     '''.split())
     for directory, names in GO_FILES.items():
         paths.update(f'{directory}/{name}.go' for name in names.split())
