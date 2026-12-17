@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
@@ -25,6 +26,27 @@ const (
 // Go's reader takes a complete JSON endpoint. It neither appends the Funbit
 // path nor speaks Minecraft's native protocol on the old default game port.
 func extensionGamePlugin(row map[string]any) map[string]any {
+	if row["builtin"] != true {
+		dynamic, _ := row["game"].(map[string]any)
+		kind, _ := dynamic["kind"].(string)
+		name, _ := dynamic["name"].(string)
+		if name == "" {
+			name = fmt.Sprint(row["name"])
+		}
+		description, _ := dynamic["description"].(string)
+		if description == "" {
+			description = "WASM 游戏插件只读本机 JSON 或 demo，不启动游戏或服务。"
+		}
+		capabilities, _ := dynamic["capabilities"].([]any)
+		if capabilities == nil {
+			capabilities = []any{}
+		}
+		return map[string]any{
+			"kind": kind, "name": name, "pluginId": row["id"], "version": row["version"],
+			"enabled": row["enabled"], "compatible": row["error"] == nil, "capabilities": capabilities,
+			"description": description, "defaultBaseUrl": "demo", "dynamic": true,
+		}
+	}
 	kind := strings.TrimPrefix(row["id"].(string), "game-")
 	address := "http://127.0.0.1:25555/api/ets2/telemetry"
 	description := "只读本机 HTTP JSON 遥测完整地址，或填写 demo 使用离线样例。"
@@ -81,6 +103,48 @@ func validGameAddress(address string) bool {
 
 var launcherGameID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
+var dynamicGameKind = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
+
+func validGameKind(kind string) bool {
+	return kind == "ats" || kind == "ets2" || kind == "minecraft" || len(kind) <= 80 && dynamicGameKind.MatchString(kind)
+}
+
+func runtimeRole(row map[string]any) string {
+	switch runtime := row["goRuntime"].(type) {
+	case plugins.RuntimeSpec:
+		return runtime.Role
+	case map[string]any:
+		role, _ := runtime["role"].(string)
+		return role
+	}
+	return ""
+}
+
+func installedGameKinds(manager *plugins.Manager) map[string]bool {
+	out := map[string]bool{"ats": true, "ets2": true, "minecraft": true}
+	if manager == nil {
+		return out
+	}
+	for _, row := range manager.List() {
+		if row["installed"] != true || row["error"] != nil {
+			continue
+		}
+		if row["type"] == "game" {
+			if kind := strings.TrimPrefix(row["id"].(string), "game-"); validGameKind(kind) {
+				out[kind] = true
+			}
+		}
+		if runtimeRole(row) == "game" {
+			if game, ok := row["game"].(map[string]any); ok {
+				if kind, ok := game["kind"].(string); ok && validGameKind(kind) {
+					out[kind] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 // Read one object from the already syntax-checked document. A normal Unmarshal
 // silently overwrites duplicate keys, which could change the active game or
 // turn a disabled source back on. Ignore cached UI metadata, not type errors.
@@ -107,7 +171,7 @@ func decodeGameFields(data []byte, fields map[string]any) bool {
 
 // The UI submits the whole cached response, including non-authoritative
 // gameKinds. Only active and the six editable fields may enter the Go record.
-func decodeLauncherGames(data []byte) (launcherGames, error) {
+func decodeLauncherGames(data []byte, allowed map[string]bool) (launcherGames, error) {
 	var active *string
 	var games []json.RawMessage
 	var out launcherGames
@@ -130,8 +194,8 @@ func decodeLauncherGames(data []byte) (launcherGames, error) {
 			return out, errors.New("游戏 ID 无效或重复")
 		}
 		seen[item.ID] = true
-		if item.Kind != "ats" && item.Kind != "ets2" && item.Kind != "minecraft" {
-			return out, errors.New("请选择内置游戏适配器：ats、ets2 或 minecraft")
+		if !validGameKind(item.Kind) || allowed != nil && !allowed[item.Kind] {
+			return out, errors.New("游戏适配器类型无效或未安装")
 		}
 		item.BaseURL = strings.TrimSpace(item.BaseURL)
 		if !validGameAddress(item.BaseURL) {
@@ -163,7 +227,7 @@ func readLauncherGames(r *os.Root) (launcherGames, []byte, error) {
 	if err != nil {
 		return launcherGames{}, nil, err
 	}
-	config, err := decodeLauncherGames(raw)
+	config, err := decodeLauncherGames(raw, nil)
 	return config, raw, err
 }
 
@@ -208,7 +272,7 @@ func extensionGames(root string, manager *plugins.Manager, running bool, method 
 	}
 	result := map[string]any{"ok": true}
 	if method == "save_games" {
-		config, err = decodeLauncherGames(args[0])
+		config, err = decodeLauncherGames(args[0], installedGameKinds(manager))
 		if err != nil {
 			return extensionError(err.Error())
 		}
@@ -220,12 +284,20 @@ func extensionGames(root string, manager *plugins.Manager, running bool, method 
 	kinds := map[string]string{}
 	pluginsByKind := map[string]map[string]any{}
 	for _, row := range manager.List() {
-		if row["type"] != "game" || row["installed"] != true || row["error"] != nil {
+		if row["installed"] != true || row["error"] != nil {
+			continue
+		}
+		isGame := row["type"] == "game" || runtimeRole(row) == "game"
+		if !isGame {
 			continue
 		}
 		plugin := extensionGamePlugin(row)
-		kind := plugin["kind"].(string)
-		kinds[kind], pluginsByKind[kind] = plugin["name"].(string), plugin
+		kind, _ := plugin["kind"].(string)
+		name, _ := plugin["name"].(string)
+		if kind == "" {
+			continue
+		}
+		kinds[kind], pluginsByKind[kind] = name, plugin
 	}
 	result["active"], result["games"] = config.Active, config.Games
 	result["kinds"], result["gameKinds"] = kinds, pluginsByKind
@@ -258,8 +330,14 @@ func selectedGame(root string, manager *plugins.Manager) (kind, address string) 
 		return "", ""
 	}
 	item, ok := config.current()
-	if !ok || !item.Enabled || !manager.Enabled("game-"+item.Kind) {
+	if !ok || !item.Enabled {
 		return "", ""
 	}
-	return item.Kind, item.BaseURL
+	if manager.Enabled("game-" + item.Kind) {
+		return item.Kind, item.BaseURL
+	}
+	if provider, ok := manager.GameProvider(item.Kind); ok && manager.Enabled(provider) {
+		return item.Kind, item.BaseURL
+	}
+	return "", ""
 }

@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -12,17 +13,20 @@ import (
 
 	"github.com/cv-superding/OpenLiveGo/internal/brain"
 	"github.com/cv-superding/OpenLiveGo/internal/platform"
+	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
 )
 
 type Event = platform.Event
 
 type job struct {
-	gate           *gate
-	topic          brain.Topic
-	viewer         string // Source-qualified UID for rate limits; not sent to the model.
-	sources        []string
-	priority       int
-	expires, ready time.Time
+	pluginID         string
+	pluginGeneration uint64
+	gate             *gate
+	topic            brain.Topic
+	viewer           string // Source-qualified UID for rate limits; not sent to the model.
+	sources          []string
+	priority         int
+	expires, ready   time.Time
 }
 type request struct {
 	when time.Time
@@ -157,6 +161,9 @@ func (s *Server) Ingest(ev Event) error {
 		s.history = s.history[1:]
 	}
 	s.broadcast("danmaku", object{"item": item})
+	if s.since != nil && ev.Kind == "danmaku" {
+		s.emitPluginEvent(plugin.Event{Kind: "danmaku", ID: ev.ID, Text: ev.Text}, []string{ev.ID})
+	}
 	s.note("danmaku", ev.Name+"："+ev.Text, object{"name": ev.Name, "danmaku_kind": ev.Kind, "danmaku_id": ev.ID})
 	if ev.Kind == "danmaku" {
 		s.addAdvice(ev, now)
@@ -230,6 +237,8 @@ func (s *Server) remove(ids []string) {
 	}
 	if len(visible) > 0 {
 		s.broadcast("danmaku_delete", object{"ids": visible})
+		raw, _ := json.Marshal(ids)
+		s.emitPluginEvent(plugin.Event{Kind: "delete", Data: raw}, nil)
 	}
 }
 

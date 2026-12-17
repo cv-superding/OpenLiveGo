@@ -53,31 +53,43 @@ func (m *Manager) End() {
 }
 
 func (m *Manager) Tick(now time.Time, offer offerFunc) {
+	if offer != nil {
+		m.TickOwned(now, func(_ string, text string, priority int, ttl time.Duration) bool { return offer(text, priority, ttl) })
+	}
+}
+
+func (m *Manager) TickOwned(now time.Time, submit func(string, string, int, time.Duration) bool) {
+	if submit == nil {
+		return
+	}
+	owned := func(id string) offerFunc {
+		return func(text string, priority int, ttl time.Duration) bool { return submit(id, text, priority, ttl) }
+	}
 	h := &m.hooks
-	if !h.active || offer == nil || now.Before(h.started) {
+	if !h.active || now.Before(h.started) {
 		return
 	}
 	age := now.Sub(h.started)
 	if m.Enabled("hourly-chime") && now.Minute() == 0 {
 		if hour := now.Format("2006-01-02-15"); hour != h.hour {
 			h.hour = hour
-			offer(fmt.Sprintf("现在是%d点整，大家记得喝口水，放松一下。", now.Hour()), 60, 90*time.Second)
+			owned("hourly-chime")(fmt.Sprintf("现在是%d点整，大家记得喝口水，放松一下。", now.Hour()), 60, 90*time.Second)
 		}
 	}
 	if m.Enabled("stream-welcome") && !h.welcomed && age >= 30*time.Second {
-		h.welcomed = h.welcome.try(now, 3*time.Minute-age, 45*time.Second, 5*time.Minute, offer, 65,
+		h.welcomed = h.welcome.try(now, 3*time.Minute-age, 45*time.Second, 5*time.Minute, owned("stream-welcome"), 65,
 			"欢迎刚进直播间的朋友，找个舒服的位置，一起聊聊吧！")
 	}
 	const interval = 45 * time.Minute
 	if slot := age / interval; m.Enabled("break-reminder") && slot > h.breakSlot {
-		if h.rest.try(now, 3*time.Minute-age%interval, time.Minute, 30*time.Minute, offer, 70,
+		if h.rest.try(now, 3*time.Minute-age%interval, time.Minute, 30*time.Minute, owned("break-reminder"), 70,
 			"咱们聊了好一会儿了，喝口水，看看远处，活动一下吧。") {
 			h.breakSlot = slot
 		}
 	}
 	if c := &h.chat; m.Enabled("chat-milestones") && c.pending != 0 {
 		remaining := c.expires.Sub(now)
-		if remaining <= 0 || h.milestone.try(now, remaining, time.Minute, 5*time.Minute, offer, 75,
+		if remaining <= 0 || h.milestone.try(now, remaining, time.Minute, 5*time.Minute, owned("chat-milestones"), 75,
 			fmt.Sprintf("这场直播已经收到%d条弹幕啦，谢谢大家陪我聊天！", c.pending)) {
 			c.pending = 0
 		}

@@ -196,6 +196,18 @@ func TestMilestones(t *testing.T) {
 	o.check(t, "75/10s 1000条")
 }
 
+func TestTimedOffersHavePluginOwners(t *testing.T) {
+	m := liveManager(t, "stream-welcome")
+	var owners []string
+	m.TickOwned(start.Add(time.Minute), func(id, text string, priority int, ttl time.Duration) bool {
+		owners = append(owners, id)
+		return true
+	})
+	if len(owners) != 1 || owners[0] != "stream-welcome" {
+		t.Fatal(owners)
+	}
+}
+
 func TestMilestonesDiscardedOnDisableAndEnd(t *testing.T) {
 	m := liveManager(t, "chat-milestones")
 	var o offers

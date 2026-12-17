@@ -248,7 +248,7 @@ function renderPlugins(data) {
   themeColors(data.theme?.tokens);
   const preset = data.preset;
   label($('preset-info'), preset ? `-preset 启动：${preset.openPreview ? '打开独立预览' : '仅运行服务'}${preset.openObs ? '，提示手动启动 OBS' : ''}。计费仍需命令行明确开启。` : '');
-  const groups = { python: '直播互动', game: '只读游戏', persona: '在线人设', theme: '控制室主题', startup: '启动预设' };
+  const groups = { wasm: 'WASM 沙箱', python: '直播互动', game: '只读游戏', persona: '在线人设', theme: '控制室主题', startup: '启动预设', unknown: '缺失或损坏' };
   const entries = [];
   for (const [kind, title] of Object.entries(groups)) {
     const items = data.items.filter(item => item.type === kind);
@@ -257,13 +257,13 @@ function renderPlugins(data) {
       const row = document.createElement('div');
       row.className = 'tool-row';
       const name = element('strong', item.name);
-      name.append(element('small', item.error || `v${item.version} · ${item.enabled ? '已启用' : item.installed ? '已安装' : '未安装'}`));
+      name.append(element('small', item.error || `v${item.version} · ${item.enabled ? '已启用' : item.installed ? '已安装' : '未安装'} · ${item.runtimeStatus || '未加载'}${item.loadedVersion ? ' v' + item.loadedVersion : ''}`));
       row.append(name);
       function add(action, title) {
         const button = element('button', title);
         button.type = 'button';
         button.ariaLabel = `${title} ${item.name}`;
-        button.onclick = () => loadPlugins({ id: item.id, action });
+        button.onclick = () => pluginWebAction(item, action);
         row.append(button);
       }
       if (kind === 'game' && item.enabled && !data.gameLocked) {
@@ -273,19 +273,69 @@ function renderPlugins(data) {
       if (item.installed) {
         if (item.enabled) add('disable', '停用');
         else if (!item.error) add('enable', '启用');
+        if (item.updateAvailable) add('update', '更新');
+        if (item.rollbackAvailable) add('rollback', '回滚');
+        if (item.enabled && item.goRuntime) add('reload', '热重载');
+        if (Object.keys(item.configSchema || {}).length) add('config', '设置');
         add('remove', '移除');
-      } else if (!item.error) add('install', '安装');
+      } else if (!item.error && item.compatible !== false) add('install', '安装');
+      if (item.goRuntime?.role === 'game' && item.enabled) add('game-source', '游戏数据源');
+      const details = document.createElement('details');
+      details.append(element('summary', '来源、权限与说明'));
+      details.append(element('p', `${item.source || 'builtin'} · ${item.signatureStatus || '未签名'}\nSHA256: ${item.sha256 || '随主程序提供'}\n能力: ${(item.permissions || []).join('、') || '无'}`));
+      details.append(element('pre', item.readme || item.runtimeError || '安装前检查来源和摘要；安装不代表启用。'));
+      row.append(details);
       entries.push(row);
     }
   }
   $('plugins').replaceChildren(...(entries.length ? entries : [element('p', '未找到内置插件，请检查 plugins/builtin 目录。')]));
 }
 
+async function pluginWebAction(item, action) {
+  if (['install','update','remove','rollback'].includes(action) && !window.confirm(`${action}「${item.name}」？\n来源: ${item.source || 'builtin'}\n摘要: ${item.sha256 || '随程序提供'}\n安装不会启用；未签名来源需自行信任。`)) return;
+  if (action === 'enable' && item.needsAuthorization) {
+    if (!window.confirm(`授权「${item.name}」？\nSHA256: ${item.sha256}\n能力: ${(item.permissions || []).join('、') || '无'}\n取消会保持停用。`)) return;
+    try { await api('/api/plugins/control', {action:'authorize',id:item.id,sha256:item.sha256,grants:item.permissions || []}); }
+    catch (error) { message(error.message, true); return; }
+  }
+  if (action === 'config') {
+    const config = {...item.config};
+    for (const [key, rule] of Object.entries(item.configSchema || {})) {
+      const value = window.prompt(`${rule.label || key} (${rule.type})`, String(config[key] ?? rule.default ?? ''));
+      if (value === null) return;
+      if (rule.type === 'boolean' && !['true','false'].includes(value)) { message('布尔值须为 true/false', true); return; }
+      config[key] = rule.type === 'integer' ? Number(value) : rule.type === 'boolean' ? value === 'true' : value;
+    }
+    return loadPlugins({id:item.id, action, config});
+  }
+  if (action === 'game-source') {
+    const endpoint = window.prompt('本机 HTTP JSON 完整地址，或 demo；不会自动连接游戏/启动服务', 'demo');
+    if (endpoint === null) return;
+    return loadPlugins({id:item.id,action,endpoint});
+  }
+  return loadPlugins({id:item.id,action});
+}
+
+$('plugin-source-form').onsubmit = event => { event.preventDefault(); loadPlugins({action:'browse',source:event.target.elements.source.value.trim()}); };
+$('plugin-refresh').onclick = () => loadPlugins();
+$('plugin-source-clear').onclick = () => loadPlugins({action:'clear-source'});
+$('plugin-upload').onchange = async event => {
+  const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
+  if (file.size > 24 * 1024 * 1024) return message('ZIP 超过 24 MiB', true);
+  try {
+    const archive = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
+    const check = await api('/api/plugins/control',{action:'inspect-upload',archive});
+    if (!window.confirm(`安装「${check.manifest.name}」v${check.ref.version}？\n来源: 本地上传（未签名）\nSHA256: ${check.ref.sha256}\n能力: ${check.manifest.goRuntime?.capabilities?.join('、') || '数据包'}\n安装不会启用。`)) return;
+    await loadPlugins({action:'import',archive,ref:check.ref});
+  } catch(error) { message(error.message,true); }
+};
+
 async function loadPlugins(action) {
   const version = ++pluginVersion;
   $('plugins').inert = true;
   try {
-    const data = await api(action ? '/api/plugins/action' : '/api/plugins', action);
+    const legacy = action && ['demo', 'stop-demo'].includes(action.action);
+    const data = await api(action ? legacy ? '/api/plugins/action' : '/api/plugins/control' : '/api/plugins', action);
     if (version !== pluginVersion) return;
     renderPlugins(data);
     if (action && activePane === 'extensions') message('已更新，未更改 Python 版插件');

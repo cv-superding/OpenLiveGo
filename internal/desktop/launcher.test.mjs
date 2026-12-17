@@ -237,6 +237,20 @@ test('a resize while the OBS panel is hidden preserves its last preview size', (
   assert.deepEqual(canvas.style, before);
 });
 
+test('dynamic plugin permission cancellation never enables a guest', async () => {
+  const {run} = desktop();
+  run(`api = {plugin_control: async () => { throw new Error('unexpected call'); }, set_plugin_enabled: async () => { throw new Error('unexpected enable'); }};
+    window.confirm = () => false;`);
+  assert.equal(await run(`authorizeGoPlugin({id:'new', name:'New', sha256:'abc', permissions:['speak']})`), false);
+});
+
+test('WASM loading and host-adapter states are visible separately from enablement', () => {
+  const {run} = desktop();
+  assert.equal(run(`pluginTypeName('wasm')`), 'WASM 沙箱');
+  assert.equal(run(`pluginRuntime({installed:true,runtimeStatus:'loading'})[0]`), '正在加载');
+  assert.equal(run(`pluginRuntime({installed:true,runtimeStatus:'host'})[0]`), '宿主适配器可用');
+});
+
 test('a failed host start stays visible on the desktop overview', async () => {
   const {run, control} = desktop();
   run(`api = {start_host: async () => ({ok: false, message: '端口已占用'})};

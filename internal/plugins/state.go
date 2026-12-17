@@ -1,12 +1,15 @@
 package plugins
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"os"
-	"strconv"
+	"path/filepath"
 )
 
 const (
@@ -43,7 +46,7 @@ func (m *Manager) loadState(r *os.Root) error {
 	if err != nil || !ok || schema != json.Number("1") && schema != json.Number("2") {
 		return invalid
 	}
-	if schema == json.Number("1") && len(v) != 2 || schema == json.Number("2") && len(v) != 4 {
+	if schema == json.Number("1") && len(v) != 2 || schema == json.Number("2") && (len(v) < 4 || len(v) > 5) {
 		return invalid
 	}
 	active := map[string]bool{}
@@ -62,6 +65,10 @@ func (m *Manager) loadState(r *os.Root) error {
 		var state struct {
 			Revision uint64                   `json:"revision"`
 			Packages map[string]PackageRecord `json:"packages"`
+			Market   *struct {
+				Source string                                  `json:"source"`
+				Keys   map[string]map[string]ed25519.PublicKey `json:"keys"`
+			} `json:"market"`
 		}
 		if json.Unmarshal([]byte(snapshot), &state) != nil || state.Packages == nil {
 			return invalid
@@ -73,6 +80,36 @@ func (m *Manager) loadState(r *os.Root) error {
 			if rec.Previous != nil && (rec.Previous.ID != id || rec.Previous.Source != rec.Current.Source || !digest.MatchString(rec.Previous.SHA256) || !version.MatchString(rec.Previous.Version)) {
 				return invalid
 			}
+		}
+		for key := range v {
+			if key != "schema" && key != "installed" && key != "revision" && key != "packages" && key != "market" {
+				return invalid
+			}
+		}
+		if len(state.Packages) > 128 {
+			return invalid
+		}
+		if state.Market != nil {
+			market := state.Market
+			if len(market.Source) > 2048 || len(market.Keys) > 32 {
+				return invalid
+			}
+			if market.Source != "" && !filepath.IsAbs(market.Source) {
+				if _, e := remoteURL(market.Source); e != nil {
+					return invalid
+				}
+			}
+			for source, keys := range market.Keys {
+				if len(source) > 2048 || len(keys) > 16 {
+					return invalid
+				}
+				for id, key := range keys {
+					if !validID(id) || len(key) != ed25519.PublicKeySize {
+						return invalid
+					}
+				}
+			}
+			m.source, m.trusted = market.Source, market.Keys
 		}
 		m.packages, m.revision = state.Packages, state.Revision
 	}
@@ -115,12 +152,18 @@ func (m *Manager) commit(next map[string]bool, packages map[string]PackageRecord
 		return errors.New("Go 插件记录不可读或已更改，请重新加载")
 	}
 	doc := object{"schema": 1, "installed": next}
-	if len(packages) > 0 || m.revision > 0 {
-		doc = object{"schema": 2, "revision": m.revision + 1, "installed": next, "packages": packages}
+	if len(packages) > 0 || m.revision > 0 || m.source != "" || len(m.trusted) > 0 {
+		doc = object{"schema": 2, "revision": m.revision + 1, "installed": next, "packages": packages, "market": object{"source": m.source, "keys": m.trusted}}
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return err
+	}
+	if len(data) > 1<<20 || len(next) > 256 || len(packages) > 128 {
+		return errors.New("插件状态数量或大小超过限额")
+	}
+	if _, err := parseDocument(data, 12); err != nil {
+		return errors.New("插件状态数据层级无效")
 	}
 	tmp := statePath + "." + rand.Text() + ".tmp"
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -148,7 +191,10 @@ func (m *Manager) commit(next map[string]bool, packages map[string]PackageRecord
 	return nil
 }
 
-func (m *Manager) Revision() string { return strconv.FormatUint(m.revision, 10) + ":" + m.snapshot }
+func (m *Manager) Revision() string {
+	sum := sha256.Sum256([]byte(m.snapshot))
+	return hex.EncodeToString(sum[:])
+}
 
 // Refresh detects external commits without losing legacy in-memory cooldowns.
 func (m *Manager) Refresh() (bool, error) {
@@ -166,7 +212,9 @@ func (m *Manager) Refresh() (bool, error) {
 		return false, err
 	}
 	next.hooks = m.hooks
-	next.candidates, next.trusted = m.candidates, m.trusted
+	if next.source == m.source {
+		next.candidates = m.candidates
+	}
 	*m = *next
 	return true, nil
 }

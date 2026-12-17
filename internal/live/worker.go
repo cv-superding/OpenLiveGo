@@ -43,10 +43,6 @@ func (s *Server) run() {
 		now := time.Now()
 		s.mu.Lock()
 		s.music.Tick()
-		if s.plugins != nil && s.since != nil && !now.Before(s.nextPluginTick) {
-			s.nextPluginTick = now.Add(30 * time.Second)
-			s.plugins.Tick(now, s.pluginOffer(nil))
-		}
 		s.prune(now)
 		if play := s.pending; play != nil && !now.Before(play.deadline) {
 			s.finish("timeout")
@@ -145,6 +141,7 @@ func (s *Server) play(j *job, line brain.Line, audio speech.Audio) {
 	s.cacheBytes += len(audio.Data)
 	s.prune(now)
 	play := &playback{
+		pluginID: j.pluginID, pluginGeneration: j.pluginGeneration,
 		id: token, owner: s.player, text: line.Text, emotion: line.Emotion,
 		topic: j.topic, sources: append([]string{}, j.sources...), gate: j.gate,
 		deadline: now.Add(seconds(timeout)),

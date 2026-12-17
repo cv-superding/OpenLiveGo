@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +28,8 @@ func (s *Server) pluginChat(now time.Time, ev Event) bool {
 	}
 	offered := false
 	s.plugins.Chat(now, ev.ID, ev.UID, ev.Name, ev.Text, func(text string, priority int, ttl time.Duration) bool {
-		offered = s.pluginOffer([]string{ev.ID})(text, priority, ttl)
+  if !s.brain.Safe(text) || ttl<=0 {return false}
+		offered = s.enqueue(job{pluginID: "keyword-checkin", topic: brain.Topic{Kind: "plugin", Text: text}, sources: []string{ev.ID}, priority: priority, expires: now.Add(ttl)})
 		return offered
 	})
 	return offered
@@ -74,10 +74,9 @@ func (s *Server) pluginAction(id, action string) error {
 		s.applyGame(game.State{})
 	}
 	if action == "disable" || action == "remove" {
-		if id == "keyword-checkin" {
-			s.cancelJobs(func(j job) bool { return j.topic.Kind == "plugin" && len(j.sources) > 0 }, "stale")
-		}
+		s.cancelPlugin(id, 0)
 	}
+	s.reconcilePlugins()
 	return nil
 }
 
@@ -102,8 +101,7 @@ func (s *Server) pluginsHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		err = s.pluginAction(req.ID, req.Action)
 	}
-	items := slices.DeleteFunc(s.plugins.List(), func(row object) bool { return row["id"] == plugins.LiveGoID })
-	data := object{"ok": true, "items": items, "theme": s.plugins.Theme(), "preset": s.plugins.Preset(), "demo": s.demoPlugin, "gameLocked": s.game.reader != nil}
+	data := s.pluginSnapshot()
 	s.mu.Unlock()
 	if err != nil {
 		reject(w, 400, err.Error())

@@ -229,6 +229,9 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 	if data := preferencesCall(l.root, method, args); data != nil {
 		return data
 	}
+	if data := l.pluginMarketCall(ctx, method, args); data != nil {
+		return data
+	}
 	if data := extensionCall(l.root, l.plugins, l.host != nil, method, args); data != nil {
 		if data["ok"] == true && data["pluginId"] == plugins.LiveGoID && !l.plugins.Enabled(plugins.LiveGoID) {
 			l.relay.stop()

@@ -34,17 +34,64 @@ type Options struct {
 }
 
 type Instance struct {
-	mu      sync.Mutex
-	r       wazero.Runtime
-	mod     api.Module
-	call    CallFunc
-	timeout time.Duration
-	running bool
-	calls   int
-	closed  bool
+	mu          sync.Mutex
+	r           wazero.Runtime
+	mod         api.Module
+	call        CallFunc
+	defaultCall CallFunc
+	timeout     time.Duration
+	running     bool
+	calls       int
+	closed      bool
 }
 
 var compileSlots = make(chan struct{}, 2)
+
+// Validate compiles and checks the ABI without instantiating a module or running
+// its start section, Go init functions, reactor initializer or event handler.
+func Validate(ctx context.Context, wasm []byte) error {
+	if len(wasm) < 8 || len(wasm) > MaxModuleBytes {
+		return errors.New("WASM 插件大小无效")
+	}
+	select {
+	case compileSlots <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-compileSlots }()
+	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(DefaultMemoryMiB*16))
+	defer r.Close(context.Background())
+	compiled, err := r.CompileModule(ctx, wasm)
+	if err != nil {
+		return errors.New("WASM 模块验证失败")
+	}
+	defer compiled.Close(ctx)
+	return validateCompiled(compiled)
+}
+
+func validateCompiled(compiled wazero.CompiledModule) error {
+	for name, sig := range map[string]struct{ in, out []api.ValueType }{
+		"openlive_abi_version": {nil, []api.ValueType{api.ValueTypeI32}},
+		"openlive_alloc":       {[]api.ValueType{api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}},
+		"openlive_event":       {[]api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}},
+		"_initialize":          {nil, nil},
+	} {
+		def := compiled.ExportedFunctions()[name]
+		if def == nil || !slices.Equal(def.ParamTypes(), sig.in) || !slices.Equal(def.ResultTypes(), sig.out) {
+			return errors.New("WASM 插件 ABI 导出无效: " + name)
+		}
+	}
+	if compiled.ExportedMemories()["memory"] == nil || len(compiled.ImportedMemories()) > 0 {
+		return errors.New("WASM 内存导出或导入无效")
+	}
+	for _, fn := range compiled.ImportedFunctions() {
+		module, name, _ := fn.Import()
+		if module != "wasi_snapshot_preview1" && (module != "openlive_v1" || name != "call") {
+			return errors.New("WASM 请求未开放的宿主模块")
+		}
+	}
+	return nil
+}
 
 func Open(ctx context.Context, wasm []byte, opts Options) (_ *Instance, err error) {
 	if len(wasm) < 8 || len(wasm) > MaxModuleBytes {
@@ -56,7 +103,7 @@ func Open(ctx context.Context, wasm []byte, opts Options) (_ *Instance, err erro
 	if opts.MemoryMiB == 0 || opts.MemoryMiB > 128 {
 		opts.MemoryMiB = DefaultMemoryMiB
 	}
-	i := &Instance{call: opts.Call, timeout: opts.Timeout}
+	i := &Instance{call: opts.Call, defaultCall: opts.Call, timeout: opts.Timeout}
 	i.r = wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(opts.MemoryMiB*16).WithCloseOnContextDone(true))
 	defer func() {
@@ -82,15 +129,8 @@ func Open(ctx context.Context, wasm []byte, opts Options) (_ *Instance, err erro
 		return nil, fmt.Errorf("compile WASM: %w", err)
 	}
 	defer compiled.Close(ctx)
-	for name, sig := range map[string]struct{ in, out []api.ValueType }{
-		"openlive_abi_version": {nil, []api.ValueType{api.ValueTypeI32}},
-		"openlive_alloc":       {[]api.ValueType{api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}},
-		"openlive_event":       {[]api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}},
-	} {
-		def := compiled.ExportedFunctions()[name]
-		if def == nil || !slices.Equal(def.ParamTypes(), sig.in) || !slices.Equal(def.ResultTypes(), sig.out) {
-			return nil, errors.New("WASM 插件 ABI 导出无效: " + name)
-		}
+	if err := validateCompiled(compiled); err != nil {
+		return nil, err
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -110,11 +150,19 @@ func Open(ctx context.Context, wasm []byte, opts Options) (_ *Instance, err erro
 // Event serializes a bounded message, copying output before any further guest
 // execution. The SDK owns and reuses its buffers; host memory is never exposed.
 func (i *Instance) Event(ctx context.Context, payload json.RawMessage) (json.RawMessage, error) {
+	return i.EventWithCall(ctx, payload, i.defaultCall)
+}
+
+// EventWithCall scopes host capabilities to the event's activation and sources.
+func (i *Instance) EventWithCall(ctx context.Context, payload json.RawMessage, call CallFunc) (json.RawMessage, error) {
 	if len(payload) == 0 || len(payload) > MaxMessageBytes || !json.Valid(payload) {
 		return nil, errors.New("插件事件 JSON 无效或超长")
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	previous := i.call
+	i.call = call
+	defer func() { i.call = previous }()
 	if i.closed || i.mod.IsClosed() {
 		return nil, errors.New("插件实例已关闭")
 	}

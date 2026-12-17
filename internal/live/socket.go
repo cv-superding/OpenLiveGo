@@ -10,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
 )
 
 type peer struct {
@@ -23,6 +24,8 @@ type peer struct {
 }
 
 type playback struct {
+	pluginID                 string
+	pluginGeneration         uint64
 	gate                     *gate
 	topic                    brain.Topic
 	id, owner, text, emotion string
@@ -224,6 +227,8 @@ func (s *Server) finish(reason string) {
 		}
 		s.note("speech", play.text, object{"emotion": play.emotion, "speech_id": play.id, "source_ids": play.sources})
 		s.broadcast("speech_receipt", object{"speech_id": play.id, "topic_kind": play.topic.Kind, "source_ids": play.sources, "text": play.text})
+		meta, _ := json.Marshal(object{"kind": play.topic.Kind})
+		s.emitPluginEvent(plugin.Event{Kind: "speech", ID: play.id, Text: play.text, Data: meta}, play.sources)
 	} else {
 		s.broadcast("speech_cancel", object{"id": play.id, "reason": reason})
 		if p != nil && reason != "deleted" && reason != "session" && reason != "stale" {

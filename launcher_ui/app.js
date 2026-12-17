@@ -4577,7 +4577,7 @@ function pluginRuntime(item) {
   if (!item.installed) return ['未安装', ''];
   const runtime = { loaded: ['已加载', 'ok'], failed: ['加载失败', 'bad'], disabled: ['未加载（已停用）', ''],
     pending: ['待重启生效', 'warn'], stopped: ['主播程序未运行', ''], unknown: ['加载状态未知', ''],
-    launcher: ['启动器可用', 'ok'] };
+    launcher: ['启动器可用', 'ok'], loading: ['正在加载', 'warn'], host: ['宿主适配器可用', 'ok'], limited: ['达到运行限额', 'warn'] };
   return runtime[item.runtimeStatus] || runtime.unknown;
 }
 
@@ -4650,7 +4650,7 @@ function endPluginOperation() {
 }
 
 function pluginTypeName(type) {
-  return { python: '运行时', persona: '人设', game: '游戏', theme: '主题', startup: '启动预设', relay: '本机中转' }[type] || type;
+  return { python: '运行时', wasm: 'WASM 沙箱', persona: '人设', game: '游戏', theme: '主题', startup: '启动预设', relay: '本机中转' }[type] || type;
 }
 
 function pluginSourceName(item) {
@@ -4816,6 +4816,12 @@ function openPluginDetail(item) {
   pluginFact(facts, '配置', item.installed ? (item.enabled ? '已启用（不代表已加载）' : '已停用') : '未安装');
   pluginFact(facts, '运行状态', pluginRuntime(item)[0]);
   pluginFact(facts, '运行错误', item.runtimeError);
+  if (goDesktop) {
+    pluginFact(facts, '实际加载版本', item.loadedVersion);
+    pluginFact(facts, '包 SHA256', item.sha256);
+    pluginFact(facts, '权限', (item.permissions || []).join('、') || '无');
+    pluginFact(facts, '来源签名', item.signatureStatus || (item.builtin ? '随主程序提供' : '未签名'));
+  }
   pluginFact(facts, '市场版本兼容性', item.compatible === false ? (item.compatibilityReason || `apiVersion ${item.apiVersion || '未知'} 不兼容`) : '未发现兼容性限制');
   if (item.installed) {
     pluginFact(facts, '安装版本兼容性', item.installedCompatible === false ? (item.installedCompatibilityReason || `apiVersion ${item.installedApiVersion || '未知'} 不兼容`) : '未发现兼容性限制');
@@ -4863,7 +4869,8 @@ function openPluginDetail(item) {
   if (item.game && item.game.kind) addLink('插件市场', 'https://github.com/cv-superding/OpenLiveGo-plugin-market');
 
   const readme = $('pdReadme');
-  readme.innerHTML = item.readme
+  if (goDesktop) { readme.textContent = item.readme || '这个插件没有 README。'; readme.style.whiteSpace = 'pre-wrap'; }
+  else readme.innerHTML = item.readme
     ? markdown(item.readme)
     : '<p class="note">这个插件没有 README；如果有 GitHub 链接，可以打开仓库查看。</p>';
   for (const anchor of readme.querySelectorAll('a[data-ext]')) {
@@ -4896,6 +4903,11 @@ function openPluginDetail(item) {
     addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
     if (item.updateAvailable) addAction('更新', 'update', true);
     if (item.rollbackAvailable) addAction('回滚', 'rollback');
+    if (goDesktop && item.goRuntime) {
+      if (item.enabled) addAction('热重载', 'reload');
+      if (item.enabled && item.goRuntime.role === 'game') addAction('游戏数据源', 'game-source');
+      if (Object.keys(item.configSchema || {}).length) addAction('插件设置', 'config');
+    }
     const installedType = item.installedType || item.type;
     if (installedType === 'theme') addAction('应用主题', 'apply', true);
     if (installedType === 'startup') addAction(goDesktop ? '查看预设' : '预览并执行', 'startup', true);
@@ -5075,6 +5087,11 @@ function renderPlugins() {
       if (goDesktop && installedType === 'relay' && item.enabled) addAction('管理中转', 'relay', 'primary');
       addAction(item.enabled ? '停用' : '启用', item.enabled ? 'disable' : 'enable');
       if (item.rollbackAvailable) addAction('回滚', 'rollback');
+    if (goDesktop && item.goRuntime) {
+      if (item.enabled) addAction('热重载', 'reload');
+      if (item.enabled && item.goRuntime.role === 'game') addAction('游戏数据源', 'game-source');
+      if (Object.keys(item.configSchema || {}).length) addAction('插件设置', 'config');
+    }
     }
     addAction('详情', 'detail', 'quiet');
     // 操作反馈放在按钮行右侧的固定槽位里：槽位常驻、只占一行，
@@ -5197,6 +5214,45 @@ function showStartupActionFeedback(item, plan, result) {
   if (feedback.tone === 'bad' && typeof result?.detail === 'string') appendHostDetail(result.detail);
 }
 
+async function authorizeGoPlugin(item) {
+  const permissions = item.permissions || [];
+  if (!window.confirm(`授权「${item.name || item.id}」？\n来源：${item.source || '本地上传'}\nSHA256：${item.sha256}\n能力：${permissions.join('、') || '无'}\n\n仅向此包开放上述能力；不同摘要或新增能力需重新检查。取消将保持停用。`)) return false;
+  const result = await api.plugin_control({action:'authorize', id:item.id, sha256:item.sha256, grants:permissions});
+  if (!result?.ok) setPluginFeedback(result?.message || '授权未完成', 'bad', item.id);
+  return result?.ok === true;
+}
+
+async function configureGoPlugin(item) {
+  const values = {...item.config};
+  for (const [key, rule] of Object.entries(item.configSchema || {})) {
+    const value = window.prompt(`${rule.label || key}${rule.description ? '\n' + rule.description : ''}\n类型：${rule.type}${rule.enum ? '，选项：' + rule.enum.join('、') : ''}`, String(values[key] ?? rule.default ?? ''));
+    if (value === null) return {ok:true,cancelled:true,message:'已取消设置，未保存'};
+    if (rule.type === 'boolean' && !['true','false'].includes(value)) return {ok:false,message:'布尔值必须为 true 或 false'};
+    values[key] = rule.type === 'integer' ? Number(value) : rule.type === 'boolean' ? value === 'true' : value;
+  }
+  return api.plugin_control({action:'config',id:item.id,config:values});
+}
+
+function bindGoPluginMarket() {
+  const option = document.createElement('option'); option.value = 'wasm'; option.textContent = 'WASM 沙箱'; $('pluginType').append(option);
+  const input = document.createElement('input'); input.type = 'file'; input.accept = '.zip'; input.hidden = true;
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-ghost'; button.textContent = '导入 ZIP';
+  button.onclick = () => { if (!pluginBusy) input.click(); };
+  input.onchange = async () => {
+    const file = input.files?.[0]; input.value = ''; if (!file) return;
+    if (file.size > 24 * 1024 * 1024) return setPluginFeedback('插件 ZIP 不能超过 24 MiB', 'bad');
+    await runPluginSourceOperation('导入插件', async () => {
+      const archive = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
+      const check = await api.plugin_control({action:'inspect-upload',archive});
+      if (!check?.ok) return check;
+      if (!window.confirm(`安装「${check.manifest.name}」v${check.ref.version}？\nSHA256：${check.ref.sha256}\n来源：本地上传（未签名）\n能力：${check.manifest.goRuntime?.capabilities?.join('、') || '数据包'}\n安装不会启用或运行。`)) return {cancelled:true};
+      return api.plugin_control({action:'import',archive,ref:check.ref});
+    });
+  };
+  $('btnChoosePluginSource').parentElement.append(button, input);
+  $('pluginSource').placeholder = 'HTTPS catalog-go.json 地址';
+}
+
 async function runPluginAction(item, action) {
   if (!api || !item || pluginActionBlocked(item, action)) return;
   if (goDesktop && action === 'relay' && item.id === 'livego' && item.enabled) {
@@ -5207,10 +5263,12 @@ async function runPluginAction(item, action) {
   }
   if (action === 'install' || action === 'update') {
     if (!item.builtin) {
-      const source = item.download || '远程地址';
-      if (!window.confirm(`「${item.name}」来自：${source}\n插件会以本机权限运行，确定安装？`)) return;
+      const source = item.source || item.download || '未确认来源';
+      const boundary = goDesktop ? 'WASM 只获得已授权能力；摘要不代表作者身份认证。安装不会启用。' : '插件会以本机权限运行。';
+      if (!window.confirm(`「${item.name}」来自：${source}\n${boundary}\n确定安装？`)) return;
     }
   }
+  if (goDesktop && action === 'enable' && item.needsAuthorization && !await authorizeGoPlugin(item)) return;
   if (action === 'uninstall' && !window.confirm(`卸载「${item.name}」？`)) return;
   if (action === 'rollback' && !window.confirm(`把「${item.name}」回滚到上一个备份版本？`)) return;
 
@@ -5223,6 +5281,13 @@ async function runPluginAction(item, action) {
     else if (action === 'rollback') result = await api.rollback_plugin(item.id);
     else if (action === 'deps') result = await api.setup_plugin_environment(item.id);
     else if (action === 'uninstall') result = await api.uninstall_plugin(item.id);
+    else if (action === 'reload') result = await api.reload_plugin(item.id);
+    else if (action === 'config') result = await configureGoPlugin(item);
+    else if (action === 'game-source') {
+      const endpoint = window.prompt('本机 HTTP JSON 完整地址，或 demo；不会自动启动游戏和服务', 'demo');
+      if (endpoint === null) return;
+      result = await api.plugin_control({action:'game-source',id:item.id,endpoint});
+    }
     else if (action === 'apply') {
       themeLoadSeq += 1;
       result = await api.set_launcher_theme(item.id);
@@ -5383,6 +5448,7 @@ function bindDesktop() {
   };
   bindDesktopPrep();
   bindDesktopRelay();
+  bindGoPluginMarket();
   text('.titlebar-root', '大肥鱼直播助手');
   text('.env-head h1', '运行环境');
   text('#envTabGuide > span', '概览');

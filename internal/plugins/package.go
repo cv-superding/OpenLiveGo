@@ -3,6 +3,7 @@ package plugins
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -36,13 +37,23 @@ type PackageRef struct {
 	Source  string `json:"source"`
 }
 
+type Activation struct {
+	ApprovedSHA256 string   `json:"approvedSHA256,omitempty"`
+	Grants         []string `json:"grants,omitempty"`
+	Config         object   `json:"config,omitempty"`
+}
+
 type PackageRecord struct {
-	Current        PackageRef  `json:"current"`
-	Previous       *PackageRef `json:"previous,omitempty"`
-	Grants         []string    `json:"grants,omitempty"`
-	ApprovedSHA256 string      `json:"approvedSHA256,omitempty"`
-	Config         object      `json:"config,omitempty"`
-	KV             object      `json:"kv,omitempty"`
+	HealthySHA256      string      `json:"healthySHA256,omitempty"`
+	FailedSHA256       string      `json:"failedSHA256,omitempty"`
+	FailedVersion      string      `json:"failedVersion,omitempty"`
+	PreviousActivation *Activation `json:"previousActivation,omitempty"`
+	Current            PackageRef  `json:"current"`
+	Previous           *PackageRef `json:"previous,omitempty"`
+	Grants             []string    `json:"grants,omitempty"`
+	ApprovedSHA256     string      `json:"approvedSHA256,omitempty"`
+	Config             object      `json:"config,omitempty"`
+	KV                 object      `json:"kv,omitempty"`
 }
 
 type RuntimeSpec struct {
@@ -359,6 +370,14 @@ func (m *Manager) InstallPackage(data []byte, ref PackageRef) error {
 	if err != nil {
 		return err
 	}
+	if err := m.gameKindConflict(ref.ID, pkg); err != nil {
+		return err
+	}
+	if runtime := pkg.Manifest.GoRuntime; runtime != nil {
+		if err := pluginruntime.Validate(context.Background(), pkg.Files[runtime.Entry]); err != nil {
+			return err
+		}
+	}
 	old, exists := m.packages[ref.ID]
 	if exists && old.Current.Source != ref.Source {
 		return errors.New("同名插件来源冲突")
@@ -393,10 +412,18 @@ func (m *Manager) InstallPackage(data []byte, ref PackageRef) error {
 		return err
 	}
 	nextPackages := maps.Clone(m.packages)
-	rec := PackageRecord{Current: ref, Config: old.Config, KV: old.KV, Grants: old.Grants}
+	rec := PackageRecord{Current: ref, Config: old.Config, KV: old.KV, Grants: old.Grants, HealthySHA256: old.HealthySHA256, FailedSHA256: old.FailedSHA256, FailedVersion: old.FailedVersion}
 	if exists {
 		previous := old.Current
 		rec.Previous = &previous
+		rec.PreviousActivation = &Activation{ApprovedSHA256: old.ApprovedSHA256, Grants: slices.Clone(old.Grants), Config: cloneObject(old.Config)}
+	}
+	if pkg.Manifest.GoRuntime != nil {
+		config, err := validateConfig(pkg.Manifest.ConfigSchema, rec.Config)
+		if err != nil {
+			return errors.New("新版本配置不兼容，请先调整插件配置")
+		}
+		rec.Config = config
 	}
 	next := maps.Clone(m.installed)
 	if !exists {
@@ -433,16 +460,28 @@ func (m *Manager) Rollback(id string) error {
 	if err != nil {
 		return err
 	}
+	if err := m.gameKindConflict(id, pkg); err != nil {
+		return err
+	}
 	previous := rec.Current
+	activation := &Activation{ApprovedSHA256: rec.ApprovedSHA256, Grants: slices.Clone(rec.Grants), Config: cloneObject(rec.Config)}
 	rec.Current, rec.Previous = *rec.Previous, &previous
 	next := maps.Clone(m.installed)
-	if pkg.Manifest.GoRuntime != nil {
-		if rec.ApprovedSHA256 == previous.SHA256 && granted(rec.Grants, pkg.Manifest.GoRuntime.Capabilities) {
-			rec.ApprovedSHA256 = rec.Current.SHA256
-		} else {
+	if old := rec.PreviousActivation; old != nil {
+		rec.ApprovedSHA256, rec.Grants, rec.Config = old.ApprovedSHA256, slices.Clone(old.Grants), cloneObject(old.Config)
+	} else {
+		rec.ApprovedSHA256, rec.Grants = "", nil
+	}
+	rec.PreviousActivation = activation
+	if runtime := pkg.Manifest.GoRuntime; runtime != nil {
+		if rec.ApprovedSHA256 != rec.Current.SHA256 || !granted(rec.Grants, runtime.Capabilities) {
 			next[id] = false
-			rec.Grants, rec.ApprovedSHA256 = nil, ""
 		}
+		config, err := validateConfig(pkg.Manifest.ConfigSchema, rec.Config)
+		if err != nil {
+			return errors.New("回滚版本配置不兼容")
+		}
+		rec.Config = config
 	}
 	packages := maps.Clone(m.packages)
 	packages[id] = rec

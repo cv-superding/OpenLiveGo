@@ -1,6 +1,8 @@
 package live
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -9,16 +11,18 @@ import (
 
 	"github.com/cv-superding/OpenLiveGo/internal/brain"
 	"github.com/cv-superding/OpenLiveGo/internal/game"
+	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
 )
 
 type gameSession struct {
-	reader     *game.Reader
-	state      game.State
-	advice     []advice
-	version    int
-	nextAdvice time.Time
-	lines      []time.Time
-	current    *gate
+	provider, endpoint string
+	reader             *game.Reader
+	state              game.State
+	advice             []advice
+	version            int
+	nextAdvice         time.Time
+	lines              []time.Time
+	current            *gate
 }
 type advice struct {
 	id, name, text string
@@ -29,6 +33,15 @@ func (g *gameSession) online() bool { return g.state.Character != "" && !g.state
 func (s *Server) prepareGame(opt Options) error {
 	if opt.Game == "" && opt.GameURL == "" {
 		return nil
+	}
+	if s.plugins != nil {
+		if id, ok := s.plugins.GameProvider(opt.Game); ok && s.plugins.IsDynamic(id) {
+			if opt.GameURL != "demo" && !validPluginEndpoint(opt.GameURL) {
+				return errors.New("游戏端点必须由用户配置为回环 HTTP 或 demo")
+			}
+			s.game.provider, s.game.endpoint = id, opt.GameURL
+			return nil
+		}
 	}
 	r, err := game.New(filepath.Dir(s.cfg.Dir), opt.Game, opt.GameURL)
 	if err != nil {
@@ -75,7 +88,14 @@ func (s *Server) applyGame(state game.State) {
 		g.clearAdvice()
 	}
 	if state.Character != "" && state.Line != "" && s.brain.Safe(state.Line) {
-		s.enqueue(job{topic: brain.Topic{Kind: "game", Text: state.Line}, priority: 45, expires: time.Now().Add(time.Duration(s.cfg.Game.TTL) * time.Second)})
+		generation := uint64(0)
+		if a := s.runtimePlugins[s.game.provider]; a != nil {
+			generation = a.generation
+		}
+		s.enqueue(job{pluginID: s.game.provider, pluginGeneration: generation, topic: brain.Topic{Kind: "game", Text: state.Line}, priority: 45, expires: time.Now().Add(time.Duration(s.cfg.Game.TTL) * time.Second)})
+	}
+	if raw, err := json.Marshal(state); err == nil && s.brain.Safe(state.Character+state.Location+state.Line) {
+		s.emitPluginEvent(plugin.Event{Kind: "game", Data: raw}, nil)
 	}
 	s.broadcast("status", s.status())
 }

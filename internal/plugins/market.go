@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -161,6 +162,12 @@ func (m *Manager) Browse(ctx context.Context, source string) ([]Candidate, error
 		c.base = source
 		candidates[c.ID] = c
 	}
+	oldSource := m.source
+	m.source = source
+	if err := m.commit(m.installed, m.packages); err != nil {
+		m.source = oldSource
+		return nil, err
+	}
 	m.candidates = candidates
 	rows := make([]Candidate, 0, len(candidates))
 	for _, c := range index.Plugins {
@@ -169,6 +176,21 @@ func (m *Manager) Browse(ctx context.Context, source string) ([]Candidate, error
 		}
 	}
 	return rows, nil
+}
+
+func sameRuntime(a, b *RuntimeSpec) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	canonical := func(v *RuntimeSpec) string {
+		copy := *v
+		copy.Events, copy.Capabilities = slices.Clone(copy.Events), slices.Clone(copy.Capabilities)
+		slices.Sort(copy.Events)
+		slices.Sort(copy.Capabilities)
+		raw, _ := json.Marshal(copy)
+		return string(raw)
+	}
+	return canonical(a) == canonical(b)
 }
 
 func (m *Manager) InstallCandidate(ctx context.Context, id string) error {
@@ -203,8 +225,8 @@ func (m *Manager) InstallCandidate(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if pkg.Manifest.Type != c.Type {
-		return errors.New("索引与包的类型不一致")
+	if pkg.Manifest.Type != c.Type || !sameRuntime(pkg.Manifest.GoRuntime, c.GoRuntime) {
+		return errors.New("索引与包的类型或运行时不一致")
 	}
 	return m.InstallPackage(data, c.PackageRef)
 }
@@ -215,13 +237,27 @@ func (m *Manager) TrustKey(source, keyID, encoded string) error {
 	if err != nil || len(b) != ed25519.PublicKeySize || !validID(keyID) {
 		return errors.New("Ed25519 信任公钥无效")
 	}
-	if m.trusted == nil {
-		m.trusted = map[string]map[string]ed25519.PublicKey{}
+	if len(source) > 2048 || len(m.trusted) >= 32 {
+		return errors.New("信任来源超过限额")
 	}
+	if !filepath.IsAbs(source) {
+		if _, err := remoteURL(source); err != nil {
+			return err
+		}
+	}
+	previous := m.trusted
+	m.trusted = cloneTrust(previous)
 	if m.trusted[source] == nil {
 		m.trusted[source] = map[string]ed25519.PublicKey{}
 	}
+	if len(m.trusted[source]) >= 16 {
+		return errors.New("来源公钥过多")
+	}
 	m.trusted[source][keyID] = b
+	if err := m.commit(m.installed, m.packages); err != nil {
+		m.trusted = previous
+		return err
+	}
 	return nil
 }
 

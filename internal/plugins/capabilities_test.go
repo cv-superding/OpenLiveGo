@@ -14,7 +14,7 @@ func TestRuntimeGrantsBoundToPackage(t *testing.T) {
 	z := zip.NewWriter(&b)
 	for name, data := range map[string][]byte{
 		"plugin.json": []byte(`{"id":"new-wasm","name":"WASM test","type":"wasm","version":"1.0.0","apiVersion":1,"goRuntime":{"engine":"wasi","abi":1,"api":1,"role":"interaction","entry":"main.wasm","events":["danmaku"],"capabilities":["speak","kv","config"]},"configSchema":{"greeting":{"type":"string","default":"hello"}}}`),
-		"main.wasm":   {0, 97, 115, 109, 1, 0, 0, 0}, "README.md": []byte("test"), "LICENSE": []byte("MIT"),
+		"main.wasm":   realWASM(t), "README.md": []byte("test"), "LICENSE": []byte("MIT"),
 	} {
 		w, _ := z.Create(name)
 		w.Write(data)

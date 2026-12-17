@@ -287,7 +287,11 @@ func pickFolder(owner uintptr, kind string) string {
 	}
 	defer windows.CoUninitialize()
 	shell := windows.NewLazySystemDLL("shell32.dll")
-	title, _ := windows.UTF16PtrFromString("选择 " + map[string]string{"obs": "OBS Studio", "companion": "抖音直播伴侣"}[kind] + " 安装目录")
+	label := "选择 " + map[string]string{"obs": "OBS Studio", "companion": "抖音直播伴侣"}[kind] + " 安装目录"
+	if kind == "plugins" {
+		label = "选择含 catalog-go.json 的插件市场目录"
+	}
+	title, _ := windows.UTF16PtrFromString(label)
 	var display, path [windows.MAX_PATH]uint16
 	info := struct {
 		owner, root     uintptr

@@ -18,6 +18,7 @@ type Manager struct {
 	hooks      hooks
 	packages   map[string]PackageRecord
 	revision   uint64
+	source     string
 	candidates map[string]Candidate
 	trusted    map[string]map[string]ed25519.PublicKey
 }
@@ -67,6 +68,9 @@ func (m *Manager) List() []map[string]any {
 		_, installed := m.installed[id]
 		item := object{"id": id, "name": p.name, "type": p.kind, "version": p.version,
 			"installed": installed, "enabled": m.Enabled(id)}
+		for key, value := range m.Metadata(id) {
+			item[key] = value
+		}
 		if p.err != nil {
 			item["error"] = p.err.Error()
 		}
@@ -126,6 +130,11 @@ func (m *Manager) Action(id, action string) error {
 		return err
 	}
 	m.installed = next
+	if action == "remove" {
+		if _, builtin := builtins[id]; !builtin {
+			delete(m.catalog, id)
+		}
+	}
 	if id == "chat-milestones" && !next[id] {
 		m.hooks.chat = milestones{}
 	}

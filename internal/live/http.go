@@ -57,6 +57,7 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("POST /api/update-check", s.updateCheck)
 	m.HandleFunc("GET /api/plugins", s.pluginsHTTP)
 	m.HandleFunc("POST /api/plugins/action", s.pluginsHTTP)
+ m.HandleFunc("POST /api/plugins/control", s.pluginControlHTTP)
 	m.HandleFunc("POST /api/narrate", s.narrate)
 	m.HandleFunc("POST /api/memory/clear", s.clearMemory)
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {

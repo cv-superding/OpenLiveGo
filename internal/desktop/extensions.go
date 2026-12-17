@@ -183,17 +183,17 @@ func extensionCatalog(root string, m *plugins.Manager, running bool) map[string]
 	if err == nil {
 		defer r.Close()
 	}
-	items := m.List()
+	items := m.MarketRows()
 	for _, row := range items {
 		installed := row["installed"] == true
 		reason, _ := row["error"].(string)
 		launcher := launcherPlugin(row["type"])
-		row["apiVersion"], row["tags"], row["permissions"], row["requirements"] = 1, []string{}, []string{}, []string{}
-		if reason == "" {
+		row["tags"] = []string{}
+		if reason == "" && row["builtin"] == true {
 			extensionDetails(r, row)
-			if row["type"] == "game" {
-				row["game"] = extensionGamePlugin(row)
-			}
+		}
+		if reason == "" && row["type"] == "game" {
+			row["game"] = extensionGamePlugin(row)
 		}
 		if installed {
 			manifest := maps.Clone(row)
@@ -204,10 +204,13 @@ func extensionCatalog(root string, m *plugins.Manager, running bool) map[string]
 			row["installedGame"] = row["game"]
 			row["installedError"], row["installedCompatibilityReason"] = reason, reason
 		}
-		row["source"], row["builtin"] = "builtin", true
-		row["compatible"], row["compatibilityReason"] = reason == "", reason
+		if row["compatible"] == nil {
+			row["compatible"] = reason == ""
+		}
+		if reason != "" {
+			row["compatibilityReason"] = reason
+		}
 		row["installedCompatible"], row["installedBroken"] = installed && reason == "", installed && reason != ""
-		row["updateAvailable"], row["rollbackAvailable"] = false, false
 		row["consumer"] = "host"
 		if launcher {
 			row["consumer"] = "launcher"
@@ -227,8 +230,11 @@ func extensionCatalog(root string, m *plugins.Manager, running bool) map[string]
 			row["runtimeStatus"] = "unknown"
 		}
 	}
-	return map[string]any{"ok": true, "items": items, "sourceKind": "builtin", "localSource": "", "remoteSource": "",
-		"hostRunning": running, "runtimeKnown": false, "restartRequired": false}
+	result := map[string]any{"ok": true, "items": items, "hostRunning": running, "runtimeKnown": false, "restartRequired": false}
+	for key, value := range marketSourceFields(m.Source()) {
+		result[key] = value
+	}
+	return result
 }
 
 func launcherPlugin(kind any) bool {

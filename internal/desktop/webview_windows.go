@@ -123,7 +123,7 @@ func (w *window) resource(req *edge.ICoreWebView2WebResourceRequest, args *edge.
 }
 
 func (w *window) receive(text string, _ *edge.ICoreWebView2, event *edge.ICoreWebView2WebMessageReceivedEventArgs) {
-	if w.closed || len(text) > 2<<20 {
+	if w.closed || len(text) > 33<<20 {
 		return
 	}
 	if source, err := event.GetSource(); err != nil || source != launcherPage {
@@ -131,6 +131,10 @@ func (w *window) receive(text string, _ *edge.ICoreWebView2, event *edge.ICoreWe
 	}
 	var req request
 	if json.Unmarshal([]byte(text), &req) != nil || req.ID == 0 {
+		return
+	}
+	if len(text) > 2<<20 && req.Method != "plugin_control" {
+		w.reply(req.response(failure("请求超过限额")))
 		return
 	}
 	switch {

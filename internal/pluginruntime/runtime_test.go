@@ -74,6 +74,15 @@ func TestGuestTimeoutClosesOnlyThatInstance(t *testing.T) {
 	}
 }
 
+func TestCompileValidationNeverExecutesGuest(t *testing.T) {
+	if err := Validate(context.Background(), []byte{0, 97, 115, 109, 1, 0, 0, 0}); err == nil {
+		t.Fatal("module without ABI accepted")
+	}
+	if err := Validate(context.Background(), buildGuest(t)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRejectInvalidModuleAndInput(t *testing.T) {
 	if _, err := Open(context.Background(), []byte("not wasm"), Options{}); err == nil {
 		t.Fatal("invalid WASM accepted")

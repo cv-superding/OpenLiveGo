@@ -24,6 +24,7 @@ import (
 	"github.com/cv-superding/OpenLiveGo/internal/music"
 	"github.com/cv-superding/OpenLiveGo/internal/platform"
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
 )
 
 type object = map[string]any
@@ -53,25 +54,27 @@ type Server struct {
 
 	// Serialize in-memory state and outbound event order. Network requests, socket
 	// writes and synthesis run without the lock. Only the worker calls brain.Reply.
-	mu                sync.Mutex
-	source, bridge    string
-	game              gameSession
-	memory            *memory.Store
-	plugins           *plugins.Manager
-	nextPluginTick    time.Time
-	demoPlugin        string
-	peers             map[string]*peer
-	sequence          uint64
-	player            string
-	pending           *playback
-	history, activity []object
-	dialogue          []brain.Turn // Only confirmed playback from the current session.
-	since             *time.Time
-	music             *music.Player
-	queue             scheduler
-	wake              chan struct{}
-	cache             []clip
-	cacheBytes        int
+	mu                          sync.Mutex
+	source, bridge              string
+	game                        gameSession
+	memory                      *memory.Store
+	plugins                     *plugins.Manager
+	runtimePlugins              map[string]*pluginActor
+	pluginSequence, pluginEpoch uint64
+	nextPluginTick              time.Time
+	demoPlugin                  string
+	peers                       map[string]*peer
+	sequence                    uint64
+	player                      string
+	pending                     *playback
+	history, activity           []object
+	dialogue                    []brain.Turn // Only confirmed playback from the current session.
+	since                       *time.Time
+	music                       *music.Player
+	queue                       scheduler
+	wake                        chan struct{}
+	cache                       []clip
+	cacheBytes                  int
 }
 
 func New(c *config.Config, opt Options) (*Server, error) {
@@ -176,6 +179,7 @@ func New(c *config.Config, opt Options) (*Server, error) {
 	if s.game.reader != nil {
 		s.wg.Go(s.monitorGame)
 	}
+	s.wg.Go(s.pluginLoop)
 	s.wg.Go(s.run)
 	return s, nil
 }
@@ -243,6 +247,7 @@ func (s *Server) stream(start bool) error {
 			s.plugins.End()
 		}
 	}
+	s.pluginEpoch++
 	s.dialogue = nil
 	s.cancelJobs(func(job) bool { return true }, "session")
 	if s.pending != nil {
@@ -257,6 +262,7 @@ func (s *Server) stream(start bool) error {
 		kind, text = "end", "本地彩排结束，向大家道别。"
 		s.queue.jobs = nil
 	}
+	s.emitPluginEvent(plugin.Event{Kind: kind, Now: now.UnixMilli()}, nil)
 	s.note("stream", text, nil)
 	s.enqueue(job{topic: brain.Topic{Kind: kind, Text: text}, priority: 1})
 	s.broadcast("status", s.status())
