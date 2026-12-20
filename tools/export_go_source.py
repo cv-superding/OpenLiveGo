@@ -313,7 +313,7 @@ NOTICES = '''# OpenLiveGo 源码包的授权范围
 - 保留上游语音适配来源的 MIT 声明，包括 [Open-LLM-VTuber](dafeiyu-vtuber/third_party/Open-LLM-VTuber/LICENSE) 和 [sts2-coach](dafeiyu-vtuber/third_party/sts2-coach/LICENSE)。
 - 17 个内置插件清单均声明 MIT 并附独立 `LICENSE`。互动包和数据包保留 DaFeiYu-Live contributors 的版权声明；游戏适配器、报时、打卡和两个人设包由 cv-superding and OpenLiveGo contributors 声明。说明、人设示例和游戏数据为本包新编；未收录原 Python 插件、抖音采集组件或第三方游戏服务。
 - [LiveGo 0.0.20](https://github.com/gwuhaolin/livego/releases/tag/0.0.20) © 2017 吴浩麟，采用独立 MIT 许可。包内只提供 OpenLive 适配器。上游程序和许可随可选下载的官方压缩包提供。
-- 内嵌 WASI 运行时 [wazero](https://github.com/tetratelabs/wazero) 采用 Apache-2.0 许可；完整许可文本随包附于 [licenses/wazero-LICENSE](licenses/wazero-LICENSE)。
+- 内嵌 WASI 运行时 wazero：Copyright 2020-2023 wazero authors，采用 Apache-2.0 许可；完整许可文本随包附于 [licenses/wazero-LICENSE](licenses/wazero-LICENSE)。
 - Go 依赖见 [主模块](go.mod) 和 [图标工具](tools/winicon/go.mod)。本包不附带这些依赖的源码、Windows、WebView2、OBS 或编译产物。重分发二进制时请核对实际链接或附带组件的许可及声明要求。
 '''
 

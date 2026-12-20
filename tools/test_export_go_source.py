@@ -110,6 +110,7 @@ class CandidateTest(unittest.TestCase):
                 if not url.startswith('https://'):
                     self.assertIn(url, self.files)
         self.assertIn(b'Apache-2.0', self.files['THIRD_PARTY_NOTICES.md'])
+        self.assertIn(b'Copyright 2020-2023 wazero authors', self.files['THIRD_PARTY_NOTICES.md'])
         self.assertIn(b'wazero-LICENSE', self.files['THIRD_PARTY_NOTICES.md'])
         guide = 'docs/GO_PLUGINS.md'
         for url in re.findall(r'\]\(([^)]+)\)', self.files[guide].decode()):
