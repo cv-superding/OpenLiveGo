@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -98,6 +99,9 @@ class CandidateTest(unittest.TestCase):
                                                 'dsh-whale', 'whale-maid', 'launcher_settings.json'}, name)
             self.assertFalse(name.startswith('dafeiyu-vtuber/memory/'), name)
         self.assertIn('Build-Go.bat', self.files)
+        self.assertIn('docs/GO.md', self.files)
+        self.assertIn('docs/GO_PLUGINS.md', self.files)
+        self.assertIn('plugins/README.md', self.files)
         self.assertIn(b'127.0.0.1', self.files['dafeiyu-vtuber/config.yaml'])
         for name in ('LICENSE', 'dafeiyu-vtuber/LICENSE', 'plugins/builtin/theme-dark/LICENSE'):
             self.assertEqual(self.files[name], subprocess.check_output(['git', 'show', f'HEAD:{name}'], cwd=ROOT))
@@ -105,6 +109,14 @@ class CandidateTest(unittest.TestCase):
             for url in re.findall(r'\]\(([^)]+)\)', self.files[name].decode()):
                 if not url.startswith('https://'):
                     self.assertIn(url, self.files)
+        self.assertIn(b'Apache-2.0', self.files['THIRD_PARTY_NOTICES.md'])
+        self.assertIn(b'wazero-LICENSE', self.files['THIRD_PARTY_NOTICES.md'])
+        guide = 'docs/GO_PLUGINS.md'
+        for url in re.findall(r'\]\(([^)]+)\)', self.files[guide].decode()):
+            if url.startswith(('https://', 'http://', 'mailto:')):
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(guide), url.split('#', 1)[0]))
+            self.assertTrue(target in self.files or any(path.startswith(target.rstrip('/') + '/') for path in self.files), url)
 
     def test_project_links_match_go_modules(self):
         module = b'github.com/cv-superding/OpenLiveGo'
