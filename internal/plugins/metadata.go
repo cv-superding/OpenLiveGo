@@ -92,10 +92,11 @@ func cloneTrust(input map[string]map[string]ed25519.PublicKey) map[string]map[st
 	return out
 }
 
+// CopyMarketFrom shares only the Browse cache. Source and trusted keys are
+// loaded from the persisted state and must not be replaced by an isolated
+// manager's stale view after a concurrent commit.
 func (m *Manager) CopyMarketFrom(other *Manager) {
 	m.candidates = maps.Clone(other.candidates)
-	m.trusted = cloneTrust(other.trusted)
-	m.source = other.source
 }
 
 func candidateCompatible(c Candidate) bool {

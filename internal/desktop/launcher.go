@@ -27,6 +27,7 @@ type Launcher struct {
 	root, custom string
 	port         int
 	options      live.Options
+	callMu       sync.Mutex
 	mu           sync.Mutex
 	closed       bool
 	host         *host
@@ -157,6 +158,10 @@ func arg(args []json.RawMessage, i int) string {
 }
 
 func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessage) map[string]any {
+	// Keep bridge requests serialized even when a slow plugin operation
+	// temporarily releases the state lock.
+	l.callMu.Lock()
+	defer l.callMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || ctx.Err() != nil {

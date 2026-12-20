@@ -70,7 +70,9 @@ func (s *Server) PluginControl(ctx context.Context, req plugins.ControlRequest) 
 			s.cancelPlugin(s.game.provider, 0)
 		}
 		s.game.provider, s.game.endpoint = req.ID, req.Endpoint
-		return object{"ok": true, "message": "游戏数据源已选择；开始彩排后读取，demo 不是在线游戏"}
+		snapshot := s.pluginSnapshot()
+		snapshot["message"], snapshot["pluginId"] = "游戏数据源已选择；开始彩排后读取，demo 不是在线游戏", req.ID
+		return snapshot
 	}
 	if req.ID == plugins.LiveGoID {
 		return object{"ok": false, "message": "请在桌面管理 LiveGo"}

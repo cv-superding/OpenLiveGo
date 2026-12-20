@@ -57,8 +57,15 @@ func dynamicArchive(t *testing.T, id, version string, wasm []byte) ([]byte, plug
 }
 
 func dynamicArchiveCaps(t *testing.T, id, version string, wasm []byte, caps []string) ([]byte, plugins.PackageRef) {
+	return dynamicArchiveRoleCaps(t, id, version, wasm, "interaction", caps)
+}
+
+func dynamicArchiveRoleCaps(t *testing.T, id, version string, wasm []byte, role string, caps []string) ([]byte, plugins.PackageRef) {
 	t.Helper()
-	manifest := map[string]any{"id": id, "name": id, "type": "wasm", "version": version, "apiVersion": 1, "goRuntime": map[string]any{"engine": "wasi", "abi": 1, "api": 1, "entry": "main.wasm", "role": "interaction", "events": []string{"init", "danmaku"}, "capabilities": caps}}
+	manifest := map[string]any{"id": id, "name": id, "type": "wasm", "version": version, "apiVersion": 1, "goRuntime": map[string]any{"engine": "wasi", "abi": 1, "api": 1, "entry": "main.wasm", "role": role, "events": []string{"init", "danmaku"}, "capabilities": caps}}
+	if role == "game" {
+		manifest["game"] = map[string]any{"kind": id, "name": id}
+	}
 	raw, _ := json.Marshal(manifest)
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
@@ -178,6 +185,81 @@ func TestDynamicFailedInitializationRestoresLoadedVersion(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("healthy predecessor was not restored", f.app.PluginRuntimeSnapshot())
+}
+
+func TestDynamicFailedInitializationReconcilesFreshActorOnReenable(t *testing.T) {
+	root := sandbox(t)
+	const id = "failed-no-predecessor"
+	data, ref := dynamicArchive(t, id, "1.0.0", dynamicGuestFlags(t, "-X main.failInit=yes"))
+	m, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.InstallPackage(data, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Authorize(id, ref.SHA256, []string{"speak"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Action(id, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	f := launchTest(t, root, Options{})
+	s := f.app
+	until := time.Now().Add(10 * time.Second)
+	var previousSequence uint64
+	for time.Now().Before(until) {
+		s.mu.Lock()
+		previousSequence = s.pluginSequence
+		_, actorPresent := s.runtimePlugins[id]
+		disabled := !s.plugins.Enabled(id)
+		s.mu.Unlock()
+		if disabled && actorPresent {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.mu.Lock()
+	disabled := !s.plugins.Enabled(id)
+	_, actorPresent := s.runtimePlugins[id]
+	s.mu.Unlock()
+	if !disabled {
+		t.Fatal("failed plugin was not disabled")
+	}
+	if !actorPresent {
+		t.Fatal("failed actor was not retained for runtime diagnostics")
+	}
+
+	result := f.plugin(id, "enable")
+	items, ok := result["items"].([]any)
+	if !ok {
+		t.Fatal(result)
+	}
+	var generation float64
+	for _, raw := range items {
+		row := raw.(object)
+		if row["id"] == id {
+			generation, ok = row["runtimeGeneration"].(float64)
+			break
+		}
+	}
+	if !ok || uint64(generation) <= previousSequence {
+		t.Fatalf("re-enable did not create a fresh actor: generation=%v previous=%d response=%v", generation, previousSequence, result)
+	}
+
+	until = time.Now().Add(10 * time.Second)
+	for time.Now().Before(until) {
+		s.mu.Lock()
+		disabled = !s.plugins.Enabled(id)
+		a := s.runtimePlugins[id]
+		freshFailed := a != nil && a.generation > previousSequence && a.status == "failed"
+		s.mu.Unlock()
+		if disabled && freshFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("re-enabled actor did not fail as a fresh actor")
 }
 
 func TestDynamicInitCanUseDeclaredCapability(t *testing.T) {

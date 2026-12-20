@@ -58,7 +58,7 @@ func (s *Server) reconcilePlugins() {
 	}
 	for id, a := range s.runtimePlugins {
 		d, ok := desired[id]
-		if !ok || a.key != descriptorKey(d) {
+		if !ok || a.key != descriptorKey(d) || a.status == "failed" {
 			delete(s.runtimePlugins, id)
 			a.cancel()
 			s.cancelPlugin(id, a.generation)

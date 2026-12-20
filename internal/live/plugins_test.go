@@ -69,6 +69,33 @@ func TestBuiltinsOnlySelectedPluginsApply(t *testing.T) {
 	}
 }
 
+func TestGameSourceControlReturnsPluginSnapshot(t *testing.T) {
+	root := sandbox(t)
+	const id = "game-source-control"
+	data, ref := dynamicArchiveRoleCaps(t, id, "1.0.0", dynamicGuest(t), "game", []string{"game"})
+	m, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.InstallPackage(data, ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Authorize(id, ref.SHA256, []string{"game"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Action(id, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	f := launchTest(t, root, Options{})
+	result := f.json("/api/plugins/control", `{"id":"`+id+`","action":"game-source","endpoint":"demo"}`)
+	if result["ok"] != true || result["pluginId"] != id || result["runtimeKnown"] != true {
+		t.Fatal(result)
+	}
+	if items, ok := result["items"].([]any); !ok || len(items) == 0 {
+		t.Fatal("game-source response omitted plugin snapshot", result)
+	}
+}
+
 func TestLiveGoDesktopOnly(t *testing.T) {
 	root := pluginRoot(t)
 	const dir = "plugins/go/livego"

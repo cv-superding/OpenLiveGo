@@ -3,11 +3,34 @@ package desktop
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"testing"
+	"time"
 )
+
+func TestLauncherSerializesBridgeCalls(t *testing.T) {
+	app, _ := testLauncher(t)
+	app.callMu.Lock()
+	result := make(chan map[string]any, 1)
+	go func() {
+		result <- app.Call(context.Background(), "check", nil)
+	}()
+	select {
+	case <-result:
+		app.callMu.Unlock()
+		t.Fatal("bridge request ran while another request held the call lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	app.callMu.Unlock()
+	select {
+	case <-result:
+	case <-time.After(time.Second):
+		t.Fatal("serialized bridge request did not complete")
+	}
+}
 
 func TestDesktopDynamicImportAndRuntimeSync(t *testing.T) {
 	app, _ := testLauncher(t)
