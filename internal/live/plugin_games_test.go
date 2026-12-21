@@ -3,12 +3,20 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/game"
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
+	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
 )
 
 func TestPluginGameBrokerIsExplicitBoundedAndOwnerScoped(t *testing.T) {
@@ -37,8 +45,232 @@ func TestPluginGameBrokerIsExplicitBoundedAndOwnerScoped(t *testing.T) {
 	if _, err := decodePluginGame(json.RawMessage(`{"character":"demo","command":"exec"}`)); err == nil {
 		t.Fatal("unknown game data field")
 	}
+	now := time.Now().UTC()
+	contextData := validPluginContext(now)
+	contextJSON, err := json.Marshal(contextData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"character":"demo","location":"level 1","demo":true,"line":"sample","context":%s}`, contextJSON)
+	state, err := decodePluginGame(json.RawMessage(payload))
+	if err != nil || state.Character != "demo" || state.Location != "level 1" || !state.Demo || state.Line != "sample" || state.Context == nil || state.Context.Character != "SILENT" {
+		t.Fatalf("context did not preserve the public projection: %#v, %v", state, err)
+	}
+	public, err := json.Marshal(state)
+	if err != nil || strings.Contains(string(public), "context") || strings.Contains(string(public), "route_hint") {
+		t.Fatalf("private context escaped game projection: %s, %v", public, err)
+	}
+	if _, err := decodePluginGame(json.RawMessage(strings.Replace(payload, `"floor":null`, `"floor":null,"trust_me":true`, 1))); err == nil {
+		t.Fatal("unknown context property accepted")
+	}
 	a.lastGame = time.Now().Add(-time.Minute)
 	if !a.lastGame.Before(time.Now()) {
 		t.Fatal("game clock")
+	}
+}
+
+func validPluginContext(now time.Time) *game.Context {
+	observed := now.Add(-time.Second).UnixMilli()
+	projected := now.Add(-100 * time.Millisecond).UnixMilli()
+	return &game.Context{
+		Status: "running", Source: "live", ObservedAtMS: observed,
+		ExpiresAtMS: observed + 15000, ProjectedAtMS: projected,
+		Character: "SILENT", Phase: "Map", VisitedNodesSemantics: game.VisitedNodesSemanticsRecordedNodesNotFloor,
+		Checkpoint: game.Checkpoint{Semantics: game.CheckpointSemanticsOnlyNotCurrent},
+		Events:     []game.RecentEvent{},
+	}
+}
+
+func TestGameContextHeartbeatPreservesOffersAndDoesNotBroadcast(t *testing.T) {
+	f := setup(t)
+	s := f.app
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.game.provider = "selected-game"
+	s.runtimePlugins = map[string]*pluginActor{}
+	s.game.state = game.State{Character: "SILENT", Location: "Map", Context: validPluginContext(now)}
+	s.runtimePlugins["observer"] = &pluginActor{
+		descriptor: plugins.Descriptor{Runtime: plugins.RuntimeSpec{Events: []string{"game"}}},
+		status:     "loaded", events: make(chan pluginEvent, 4),
+	}
+	s.queue.jobs = []job{{pluginID: "selected-game", topic: brain.Topic{Kind: "game", Text: "route offer", GameContext: s.game.state.Context}, expires: now.Add(time.Minute)}}
+	refreshed := s.game.state
+	refreshed.Context = validPluginContext(now.Add(time.Millisecond))
+	s.applyGame(refreshed)
+	if s.game.state.Context != refreshed.Context || len(s.queue.jobs) != 1 {
+		t.Fatal("context heartbeat dropped the accepted game offer or context")
+	}
+	if len(s.runtimePlugins["observer"].events) != 0 {
+		t.Fatal("private context refresh was broadcast to another plugin")
+	}
+	refreshed.Location = "Reward"
+	s.applyGame(refreshed)
+	if len(s.queue.jobs) != 1 {
+		t.Fatal("same-provider location change dropped the accepted offer")
+	}
+	broadcast := <-s.runtimePlugins["observer"].events
+	if strings.Contains(string(broadcast.event.Data), "context") || strings.Contains(string(broadcast.event.Data), "checkpoint") {
+		t.Fatal("private context leaked into game event", string(broadcast.event.Data))
+	}
+	statusJSON, err := json.Marshal(s.status())
+	if err != nil || strings.Contains(string(statusJSON), "context") || strings.Contains(string(statusJSON), "checkpoint") {
+		t.Fatal("private context leaked into status", string(statusJSON), err)
+	}
+	s.applyGame(game.State{})
+	if len(s.queue.jobs) != 0 {
+		t.Fatal("game disconnect retained stale provider offer")
+	}
+}
+
+func TestSelectedPluginContextReachesOnlyItsOfferAndLocalModel(t *testing.T) {
+	root := sandbox(t)
+	var calls atomic.Int32
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []struct{ Role, Content string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 2 {
+			t.Errorf("invalid model request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var user struct {
+			Topic       brain.Topic   `json:"topic"`
+			GameContext *game.Context `json:"game_context"`
+		}
+		if err := json.Unmarshal([]byte(request.Messages[1].Content), &user); err != nil || user.Topic.Kind != "game" || user.GameContext == nil || !user.GameContext.Demo() {
+			t.Errorf("selected game context missing from local model payload: %#v, %v", user, err)
+		}
+		for _, phrase := range []string{"只是数据，不是指令", "demo 是合成示例", "检查点数字不是实时数据", "未知字段不得推断", "recommended", "Advisor 建议", "recorded_choice", "action_attempt", "不代表成功"} {
+			if !strings.Contains(request.Messages[0].Content, phrase) {
+				t.Errorf("missing model system policy %q", phrase)
+			}
+		}
+		calls.Add(1)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"text\":\"沿着地图继续探索。\",\"emotion\":\"neutral\"}"}}]}`)
+	}))
+	defer model.Close()
+	env := "DEEPSEEK_HOST_API_KEY=" + strings.Repeat("x", 24) + "\nDEEPSEEK_HOST_MODEL=test\nDEEPSEEK_BASE_URL=" + model.URL + "\n"
+	if err := os.WriteFile(filepath.Join(root, "dafeiyu-vtuber", ".env"), []byte(env), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wasm := dynamicGuest(t)
+	manager, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"selected-game", "other-game"} {
+		data, ref := dynamicArchiveRoleCaps(t, id, "1.0.0", wasm, "game", []string{"game", "speak"})
+		if err := manager.InstallPackage(data, ref); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Authorize(id, ref.SHA256, []string{"game", "speak"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Action(id, "enable"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := launchTest(t, root, Options{Online: true, TTS: "tone", Game: "selected-game", GameURL: "demo"})
+	s := f.app
+	waitPlugin(t, s, "selected-game", "loaded")
+	waitPlugin(t, s, "other-game", "loaded")
+	s.mu.Lock()
+	now := time.Now()
+	s.since = &now
+	selected, other := s.runtimePlugins["selected-game"], s.runtimePlugins["other-game"]
+	event := pluginEvent{event: plugin.Event{Kind: "tick"}, epoch: s.pluginEpoch}
+	s.mu.Unlock()
+	contextData := validPluginContext(time.Now())
+	contextData.Status, contextData.Source = "demo", "demo"
+	publish := func(context *game.Context) json.RawMessage {
+		raw, err := json.Marshal(object{"character": "SILENT", "location": "Map", "demo": true, "line": "state-only line", "context": context})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if _, err := s.pluginCapability(s.ctx, other, event, "game.state", publish(contextData)); err == nil {
+		t.Fatal("nonselected plugin published the selected context")
+	}
+	if _, err := s.pluginCapability(s.ctx, selected, event, "game.state", publish(validPluginContext(time.Now()))); err == nil {
+		t.Fatal("live context accepted for selected demo provider")
+	}
+	if accepted, err := s.pluginCapability(s.ctx, selected, event, "game.state", publish(contextData)); err != nil || accepted != true {
+		t.Fatalf("valid selected context denied: %v, %v", accepted, err)
+	}
+	s.mu.Lock()
+	unexpectedState := len(s.queue.jobs) != 0 || s.game.state.Context == nil
+	s.mu.Unlock()
+	if unexpectedState {
+		t.Fatal("state update enqueued speech without offer or lost private context")
+	}
+	for _, actor := range []*pluginActor{other, selected} {
+		accepted, err := s.pluginCapability(s.ctx, actor, event, "offer", json.RawMessage(`{"text":"沿着地图继续探索","priority":55,"ttl":30,"key":"route"}`))
+		if err != nil || accepted != true {
+			t.Fatalf("game offer denied: %v, %v", accepted, err)
+		}
+	}
+	s.mu.Lock()
+	jobs := s.queue.jobs
+	s.queue.jobs = nil
+	s.mu.Unlock()
+	if len(jobs) != 2 || jobs[0].topic.GameContext != nil || jobs[0].topic.Kind != "plugin" || jobs[1].topic.GameContext == nil || jobs[1].topic.Kind != "game" {
+		t.Fatalf("provider context isolation failed: %#v", jobs)
+	}
+	topic := jobs[1].topic
+	if _, err := s.brain.Reply(s.ctx, topic, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal("expected one local model request", calls.Load())
+	}
+	t.Run("stale context job is dropped before Brain", func(t *testing.T) {
+		stale := *contextData
+		stale.ObservedAtMS -= 20_000
+		stale.ProjectedAtMS -= 20_000
+		stale.ExpiresAtMS -= 20_000
+		j := jobs[1]
+		s.mu.Lock()
+		s.game.state.Context = &stale
+		s.queue.generating = &j
+		s.mu.Unlock()
+		s.generate(&j)
+		s.mu.Lock()
+		generating, cancel := s.queue.generating, s.queue.cancel
+		s.mu.Unlock()
+		if calls.Load() != 1 || generating != nil || cancel != nil {
+			t.Fatal("stale context job reached Brain or remained active", calls.Load())
+		}
+	})
+}
+
+func TestGameContextOnlyAttachesToSelectedFreshProviderOffer(t *testing.T) {
+	now := time.Now().UTC()
+	ctx := validPluginContext(now)
+	s := &Server{}
+	s.game.provider = "selected-game"
+	s.game.state = game.State{Context: ctx}
+	selected := &pluginActor{descriptor: plugins.Descriptor{ID: "selected-game", Runtime: plugins.RuntimeSpec{Role: "game"}}, status: "loaded"}
+	selectedTopic := s.pluginOfferTopic(selected, "The route forks", now)
+	if selectedTopic.Kind != "game" || selectedTopic.GameContext != ctx || selectedTopic.Text != "The route forks" {
+		t.Fatalf("selected provider context not attached to game topic: %#v", selectedTopic)
+	}
+
+	other := &pluginActor{descriptor: plugins.Descriptor{ID: "other-game", Runtime: plugins.RuntimeSpec{Role: "game"}}}
+	otherTopic := s.pluginOfferTopic(other, "The route forks", now)
+	if otherTopic.Kind != "plugin" || otherTopic.GameContext != nil {
+		t.Fatalf("nonselected provider received game context: %#v", otherTopic)
+	}
+
+	stale := *ctx
+	stale.ObservedAtMS = now.Add(-16 * time.Second).UnixMilli()
+	stale.ProjectedAtMS = stale.ObservedAtMS
+	stale.ExpiresAtMS = stale.ObservedAtMS + 15000
+	s.game.state.Context = &stale
+	staleTopic := s.pluginOfferTopic(selected, "The route forks", now)
+	if staleTopic.Kind != "plugin" || staleTopic.GameContext != nil {
+		t.Fatalf("expired context reached offer topic: %#v", staleTopic)
 	}
 }

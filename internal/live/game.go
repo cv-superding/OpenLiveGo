@@ -74,20 +74,36 @@ func (s *Server) updateGame(state game.State) {
 
 func (s *Server) applyGame(state game.State) {
 	g := &s.game
-	if g.state == state || s.ctx.Err() != nil {
+	if s.ctx.Err() != nil {
+		return
+	}
+	publicUnchanged := state.Character == g.state.Character && state.Location == g.state.Location && state.Demo == g.state.Demo && state.Line == g.state.Line
+	if publicUnchanged {
+		g.state = state
+		if s.game.provider != "" {
+			s.cancelJobs(func(j job) bool { return j.topic.Kind == "game" && j.pluginID != "" && j.pluginID != s.game.provider }, "stale")
+			if p := s.pending; p != nil && p.topic.Kind == "game" && p.pluginID != "" && p.pluginID != s.game.provider {
+				s.finish("stale")
+			}
+		}
 		return
 	}
 	changed := state.Character != g.state.Character || state.Demo != g.state.Demo
 	g.state = state
-	// A changing speed invalidates automatic commentary, not a caller's explicit narration.
-	s.cancelJobs(func(j job) bool { return j.topic.Kind == "game" && (changed || j.gate == nil) }, "stale")
-	if p := s.pending; p != nil && p.topic.Kind == "game" && (changed || p.gate == nil) {
+	// Context refreshes for a dynamic provider must not cancel an accepted offer.
+	s.cancelJobs(func(j job) bool {
+		if j.topic.Kind != "game" {
+			return false
+		}
+		return changed || j.pluginID != "" && j.pluginID != s.game.provider || j.pluginID == "" && j.gate == nil
+	}, "stale")
+	if p := s.pending; p != nil && p.topic.Kind == "game" && (changed || p.pluginID == "" && p.gate == nil) {
 		s.finish("stale")
 	}
 	if changed {
 		g.clearAdvice()
 	}
-	if state.Character != "" && state.Line != "" && s.brain.Safe(state.Line) {
+	if (s.game.provider == "" || state.Context == nil) && state.Character != "" && state.Line != "" && s.brain.Safe(state.Line) {
 		generation := uint64(0)
 		if a := s.runtimePlugins[s.game.provider]; a != nil {
 			generation = a.generation

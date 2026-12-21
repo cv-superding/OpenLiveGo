@@ -57,15 +57,24 @@ func fetchPluginJSON(ctx context.Context, address string) (json.RawMessage, erro
 
 func decodePluginGame(raw json.RawMessage) (game.State, error) {
 	var p struct {
-		Character string `json:"character"`
-		Location  string `json:"location"`
-		Demo      bool   `json:"demo"`
-		Line      string `json:"line"`
+		Character string          `json:"character"`
+		Location  string          `json:"location"`
+		Demo      bool            `json:"demo"`
+		Line      string          `json:"line"`
+		Context   json.RawMessage `json:"context"`
 	}
 	if decodePluginPayload(raw, &p) != nil || len(p.Character) > 100 || len(p.Location) > 200 || len(p.Line) > 500 {
 		return game.State{}, errors.New("game projection invalid")
 	}
-	return game.State{Character: p.Character, Location: p.Location, Demo: p.Demo, Line: p.Line}, nil
+	var context *game.Context
+	if len(p.Context) != 0 {
+		var err error
+		context, err = game.ParseContext(p.Context, time.Now())
+		if err != nil {
+			return game.State{}, errors.New("game context invalid")
+		}
+	}
+	return game.State{Character: p.Character, Location: p.Location, Demo: p.Demo, Line: p.Line, Context: context}, nil
 }
 
 // Called without the host lock during I/O. Only a user-configured endpoint can

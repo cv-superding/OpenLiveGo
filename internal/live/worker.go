@@ -78,6 +78,20 @@ func (s *Server) generate(j *job) {
 	if s.plugins != nil {
 		j.topic.Persona = s.plugins.Persona()
 	}
+	if j.topic.GameContext != nil {
+		provider := s.runtimePlugins[j.pluginID]
+		current := s.game.state.Context
+		if j.pluginID == "" || j.pluginID != s.game.provider || provider == nil || provider.status != "loaded" || provider.generation != j.pluginGeneration || !s.actorCurrent(provider) || provider.descriptor.Runtime.Role != "game" || current == nil || current.Validate(time.Now()) != nil || current.Demo() != s.game.state.Demo {
+			s.queue.generating = nil
+			s.queue.cancel = nil
+			if j.gate != nil {
+				j.gate.resolve("stale")
+			}
+			s.mu.Unlock()
+			return
+		}
+		j.topic.GameContext = current
+	}
 	history := slices.Clone(s.dialogue)
 	s.mu.Unlock()
 	line, err := s.brain.Reply(ctx, j.topic, history)

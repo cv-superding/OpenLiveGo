@@ -17,10 +17,11 @@ import (
 )
 
 type State struct {
-	Character string `json:"character"`
-	Location  string `json:"location"`
-	Demo      bool   `json:"demo"`
-	Line      string `json:"-"`
+	Character string   `json:"character"`
+	Location  string   `json:"location"`
+	Demo      bool     `json:"demo"`
+	Line      string   `json:"-"`
+	Context   *Context `json:"-"`
 }
 
 type Reader struct {

@@ -285,6 +285,19 @@ func decodePluginPayload(raw []byte, out any) error {
 	return d.Decode(out)
 }
 
+func (s *Server) pluginOfferTopic(a *pluginActor, text string, now time.Time) brain.Topic {
+	topic := brain.Topic{Kind: "plugin", Text: text}
+	if a == nil || a.status != "loaded" || a.descriptor.Runtime.Role != "game" || s.game.provider != a.descriptor.ID || s.game.state.Context == nil {
+		return topic
+	}
+	context := s.game.state.Context
+	if context.Validate(now) == nil && context.Demo() == s.game.state.Demo {
+		topic.Kind = "game"
+		topic.GameContext = context
+	}
+	return topic
+}
+
 func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginEvent, method string, raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -323,7 +336,7 @@ func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginE
 		if offer.Key != "" && s.queue.duplicate(fmt.Sprintf("wasm:%s:%d:%s", a.descriptor.ID, a.generation, offer.Key), now, time.Duration(offer.TTL)*time.Second) {
 			return false, nil
 		}
-		accepted := s.enqueue(job{pluginID: a.descriptor.ID, pluginGeneration: a.generation, topic: brain.Topic{Kind: "plugin", Text: offer.Text}, sources: e.sources, priority: offer.Priority, expires: now.Add(time.Duration(offer.TTL) * time.Second)})
+		accepted := s.enqueue(job{pluginID: a.descriptor.ID, pluginGeneration: a.generation, topic: s.pluginOfferTopic(a, offer.Text, now), sources: e.sources, priority: offer.Priority, expires: now.Add(time.Duration(offer.TTL) * time.Second)})
 		if accepted {
 			a.offers = append(a.offers, now)
 		}
@@ -333,12 +346,15 @@ func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginE
 			return nil, denied
 		}
 		state, err := decodePluginGame(raw)
-		if err != nil || !s.brain.Safe(state.Character+state.Location+state.Line) {
+		if err != nil || !s.brain.Safe(state.Character+state.Location+state.Line) || state.Context != nil && !s.brain.Safe(state.Context.SafeText()) {
 			return nil, denied
 		}
 		if s.game.endpoint == "demo" {
 			state.Demo = true
 		} else if a.lastFetch.IsZero() || now.Sub(a.lastFetch) > 5*time.Second {
+			return nil, denied
+		}
+		if state.Context != nil && state.Context.Demo() != state.Demo {
 			return nil, denied
 		}
 		a.lastGame = now

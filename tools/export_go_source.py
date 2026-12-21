@@ -20,7 +20,7 @@ GO_FILES = {
     'internal/desktop': 'assets assets_test avatar avatar_test dynamic_game_test extensions extensions_test games games_test '
                         'launcher launcher_test layout layout_test persona persona_test preferences preferences_test '
                         'plugin_market plugin_market_test relay relay_test webview_windows window_other window_windows',
-    'internal/game': 'game game_test',
+    'internal/game': 'context context_test game game_test',
     'internal/live': 'context_test dynamic_plugins dynamic_plugins_test game game_test http live_test media_test '
                      'memory memory_test narrate narrate_test plugin_control plugin_games plugin_games_test '
                      'plugins plugins_test queue queue_test runtime_status_test server settings settings_test '

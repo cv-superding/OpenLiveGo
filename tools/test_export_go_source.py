@@ -33,6 +33,7 @@ class SourceSelectionTest(unittest.TestCase):
 
     def test_reads_only_selected_blobs_from_head(self):
         source = 'cmd/openlive/main.go'
+        included = (source, 'internal/game/context.go', 'internal/game/context_test.go')
         excluded = (
             'launcher_settings.json', 'dafeiyu-vtuber/.env', 'dafeiyu-vtuber/config.yaml',
             'dafeiyu-vtuber/vendor/douyin_live/fetcher.py',
@@ -42,18 +43,18 @@ class SourceSelectionTest(unittest.TestCase):
             'dist/openlive.exe', 'internal/desktop/local_debug.go',
             'plugins/builtin/unreviewed/plugin.json', 'launcher_ui/notes.js',
         )
-        for name in (source, *excluded):
+        for name in (*included, *excluded):
             file = self.repo / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b'committed\n')
-        self.git('add', '-f', '--', source, *excluded)
+        self.git('add', '-f', '--', *included, *excluded)
         self.git('commit', '-qm', 'Fixture')
         (self.repo / source).write_bytes(b'staged edit\n')
         self.git('add', '--', source)
         (self.repo / source).write_bytes(b'worktree edit\n')
         (self.repo / 'cmd/openlive/main_test.go').write_bytes(b'untracked\n')
         _, files = exporter.read_sources(self.repo)
-        self.assertEqual(files, {source: b'committed\n'})
+        self.assertEqual(files, {name: b'committed\n' for name in included})
         with self.assertRaisesRegex(ValueError, 'LICENSE'):
             exporter.export(self.repo, self.repo / 'incomplete.zip')
         self.assertFalse((self.repo / 'incomplete.zip').exists())

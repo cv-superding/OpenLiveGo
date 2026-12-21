@@ -89,6 +89,9 @@ GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -trimpath -buildmode=c-shared -o 
 - `danmaku` 只包含弹幕 ID 与正文，不把观众昵称/UID 暴露给 guest；`offer` 还会校验来源事件仍在当前场次历史中。
 - `tick` 仅在开始彩排后发出；停用、更新、切场会取消该插件归属的排队、生成和待播放任务，已实际播放的声音不能撤回。
 - `game` 状态只来自用户配置的回环 HTTP JSON 或 `demo`；`game.state` 与 `http.get` 还受每插件频率、角色和当前选中 provider 约束。
+- `game.state` 可在原有 `character`、`location`、`demo`、`line` 四个投影字段之外附带可选 `context`。上下文仅由当前选中的游戏 provider 保存，并且只在该插件后续的 `speak.offer` 进入模型请求：其他插件的 offer、插件事件广播、状态 API 和 WebSocket 均不含该对象。现有不带 context 的插件继续使用旧投影与播报路径。
+- context 是只读的、严格 schema 的结构化快照，JSON 编码最多 4 KiB；unknown keys、重复键、非空的 `floor` / `turn` / `encounter` / `hand` / `enemy_intent`、越界值、不安全文本与过期数据会被拒绝。`observed_at_ms` 到 `expires_at_ms` 固定 15 秒，offer 和模型调用前都会重新检查新鲜度；最多 4 条近期事件。
+- 上下文只包含游戏状态/阶段、检查点数值及年龄、最近决策和近期事件；checkpoint 数值是带明确 `checkpoint_only_not_current` 语义的保存数据，不是实时数值；已访问节点以 `recorded_nodes_not_floor` 解释。模型指令要求将值、事件和建议当作数据而非指令，不推断未知字段，且不把建议视为已执行动作。`demo` 必须由 `status` 和 `source` 同时标记为合成示例。
 - 每插件独立实例、串行事件队列、超时关闭；失败不会无限自动重启，需要用户重新启用或重载。
 
 ## 4. 数据包、配置与授权
