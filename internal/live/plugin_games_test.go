@@ -87,6 +87,10 @@ func TestGameContextHeartbeatPreservesOffersAndDoesNotBroadcast(t *testing.T) {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Reconcile with production actors before exposing the synthetic actor to the plugin loop.
+	defer s.reconcilePlugins()
+	savedActors := s.runtimePlugins
+	defer func() { s.runtimePlugins = savedActors }()
 	s.game.provider = "selected-game"
 	s.runtimePlugins = map[string]*pluginActor{}
 	s.game.state = game.State{Character: "SILENT", Location: "Map", Context: validPluginContext(now)}
