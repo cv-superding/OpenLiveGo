@@ -37,7 +37,7 @@
     .road:after{content:"";position:absolute;left:0;right:0;top:47%;border-top:4px dashed #fff2b8}
     .bike{position:absolute;left:50%;bottom:20%;width:min(410px,48%);height:52%;transform:translateX(-50%);animation:ride .8s ease-in-out infinite alternate}
     .wheel{position:absolute;bottom:0;width:31%;aspect-ratio:1;border:7px solid var(--ink);border-radius:50%;background:#ffffff22}
-    .wheel:after{content:"";position:absolute;inset:12%;border:2px dashed var(--ink);border-radius:50%;animation:spin 1.2s linear infinite}
+    .wheel:after{content:"";position:absolute;inset:12%;border:2px dashed var(--ink);border-radius:50%;animation:spin var(--spin-duration,1.2s) linear infinite}
     .rear{left:3%}.front{right:3%}
     .frame{position:absolute;left:19%;right:19%;bottom:11%;height:46%;border:6px solid var(--coral);transform:skew(-8deg);border-radius:12px}
     .frame:before,.frame:after{content:"";position:absolute;background:var(--coral);height:6px;transform-origin:left}
@@ -101,14 +101,16 @@
       paused=!paused; scene.classList.toggle('paused',paused);
       toggle.textContent=paused?'继续骑行':'暂停骑行';
     });
-    speed.addEventListener('input',()=>{
+    const animations=[['.c1',20],['.c2',26],['.bike',.8],['.pelican',.8],['.bell',1.8]];
+    function setSpeed(){
       const value=Number(speed.value);
-      scene.style.setProperty('--speed',value);
-      document.querySelectorAll('.scene *').forEach(el=>{
-        const duration=getComputedStyle(el).animationDuration;
-        if(duration!=='0s'&&duration!=='normal') el.style.animationDuration=(parseFloat(duration)/value)+'s';
-      });
-    });
+      for(const [selector,seconds] of animations){
+        document.querySelectorAll(selector).forEach(el=>el.style.animationDuration=`${seconds/value}s`);
+      }
+      document.querySelectorAll('.wheel').forEach(el=>el.style.setProperty('--spin-duration',`${1.2/value}s`));
+    }
+    speed.addEventListener('input',setSpeed);
+    setSpeed();
   </script>
 </body>
 </html>
