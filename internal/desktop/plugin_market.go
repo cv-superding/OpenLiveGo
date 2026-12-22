@@ -2,15 +2,126 @@ package desktop
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
 
-// Called with Launcher.mu held. Slow package work owns a separate manager and
-// runs without that lock; the persisted revision detects concurrent mutations.
+const pluginUploadLifetime = 5 * time.Minute
+
+func (l *Launcher) clearPendingPluginUpload() {
+	l.pendingUpload.clear()
+	l.pendingUpload = nil
+}
+
+func (l *Launcher) choosePluginPackage(ctx context.Context) map[string]any {
+	l.clearPendingPluginUpload()
+	if ctx.Err() != nil {
+		return failure("插件选择已取消")
+	}
+	if l.pickFile == nil {
+		return failure("当前桌面没有可用的文件选择器")
+	}
+	pick := l.pickFile
+	l.mu.Unlock()
+	path, err := pick("plugin")
+	l.mu.Lock()
+	if l.closed || ctx.Err() != nil {
+		return failure("插件选择已取消")
+	}
+	if errors.Is(err, errFilePickerCancelled) {
+		return map[string]any{"ok": true, "cancelled": true, "message": "已取消选择"}
+	}
+	if err != nil {
+		return failure("无法选择插件 ZIP")
+	}
+	data, err := readPluginArchive(path)
+	if err != nil {
+		return failure(err.Error())
+	}
+	preview, err := plugins.InspectUpload(data)
+	if err != nil {
+		clearArchive(data)
+		return failure(err.Error())
+	}
+	var tokenBytes [32]byte
+	if _, err := rand.Read(tokenBytes[:]); err != nil {
+		clearArchive(data)
+		return failure("无法暂存插件包")
+	}
+	token := base64.RawURLEncoding.EncodeToString(tokenBytes[:])
+	ref, ok := preview["ref"].(plugins.PackageRef)
+	if !ok {
+		clearArchive(data)
+		return failure("插件包检查结果无效")
+	}
+	if ctx.Err() != nil {
+		clearArchive(data)
+		return failure("插件选择已取消")
+	}
+	pending := &pendingPluginUpload{token: token, ref: ref, data: data, expiresAt: time.Now().Add(pluginUploadLifetime)}
+	l.pendingUpload = pending
+	pending.timer = time.AfterFunc(pluginUploadLifetime, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.pendingUpload == pending {
+			l.clearPendingPluginUpload()
+		}
+	})
+	preview["uploadToken"] = token
+	return preview
+}
+
+func readPluginArchive(path string) ([]byte, error) {
+	if path == "" {
+		return nil, errors.New("未选择插件 ZIP")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("无法读取所选插件 ZIP")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("所选插件不是普通文件")
+	}
+	if info.Size() < 1 || info.Size() > plugins.MaxPackageBytes {
+		return nil, errors.New("插件 ZIP 为空或超过 24 MiB 限额")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, plugins.MaxPackageBytes+1))
+	if err != nil || len(data) < 1 || len(data) > plugins.MaxPackageBytes {
+		clearArchive(data)
+		return nil, errors.New("插件 ZIP 为空或超过 24 MiB 限额")
+	}
+	return data, nil
+}
+
+func clearArchive(data []byte) {
+	for i := range data {
+		data[i] = 0
+	}
+}
+
+func (l *Launcher) cancelPluginPackage(token string) map[string]any {
+	pending := l.pendingUpload
+	if pending == nil || token == "" || token != pending.token {
+		return map[string]any{"ok": true, "cancelled": true}
+	}
+	l.clearPendingPluginUpload()
+	return success("已取消导入")
+}
+
 func (l *Launcher) pluginMarketCall(ctx context.Context, method string, args []json.RawMessage) map[string]any {
+	if method == "import_plugin_package" {
+		return l.importPluginPackage(ctx, args)
+	}
 	if method == "list_plugins" {
 		if len(args) != 0 {
 			return failure("插件参数无效")
@@ -69,6 +180,36 @@ func (l *Launcher) pluginMarketCall(ctx context.Context, method string, args []j
 	default:
 		return nil
 	}
+	return l.pluginMarketRequest(ctx, req)
+}
+
+func (l *Launcher) importPluginPackage(ctx context.Context, args []json.RawMessage) map[string]any {
+	pending := l.pendingUpload
+	l.pendingUpload = nil
+	if pending == nil {
+		return failure("所选插件已失效，请重新选择")
+	}
+	defer pending.clear()
+	if len(args) != 2 {
+		return failure("插件参数无效")
+	}
+	var token string
+	var ref plugins.PackageRef
+	if json.Unmarshal(args[0], &token) != nil || json.Unmarshal(args[1], &ref) != nil {
+		return failure("插件参数无效")
+	}
+	if time.Now().After(pending.expiresAt) {
+		return failure("所选插件已过期，请重新选择")
+	}
+	if token == "" || token != pending.token || ref != pending.ref {
+		return failure("插件摘要确认不匹配，请重新选择")
+	}
+	return l.pluginMarketRequest(ctx, plugins.ControlRequest{ID: ref.ID, Action: "import", Ref: ref, UploadBytes: pending.data})
+}
+
+// Called with Launcher.mu held. Slow package work owns a separate manager and
+// runs without that lock; the persisted revision detects concurrent mutations.
+func (l *Launcher) pluginMarketRequest(ctx context.Context, req plugins.ControlRequest) map[string]any {
 	if l.plugins == nil {
 		return failure("Go 插件记录不可用")
 	}

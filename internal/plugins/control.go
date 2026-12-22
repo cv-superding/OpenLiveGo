@@ -27,6 +27,8 @@ type ControlRequest struct {
 	KeyID     string         `json:"keyId,omitempty"`
 	PublicKey string         `json:"publicKey,omitempty"`
 	Endpoint  string         `json:"endpoint,omitempty"`
+	// UploadBytes is an internal native-bridge path; HTTP callers may only send Archive.
+	UploadBytes []byte `json:"-"`
 }
 
 func uploadPackage(encoded string) ([]byte, PackageRef, error) {
@@ -35,7 +37,38 @@ func uploadPackage(encoded string) ([]byte, PackageRef, error) {
 		return nil, PackageRef{}, invalid
 	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(data) > MaxPackageBytes {
+	if err != nil {
+		return nil, PackageRef{}, invalid
+	}
+	return uploadPackageBytes(data)
+}
+
+// InspectUpload validates an uploaded archive without installing or running it.
+func InspectUpload(data []byte) (map[string]any, error) {
+	data, ref, err := uploadPackageBytes(data)
+	if err != nil {
+		return nil, err
+	}
+	pkg, err := InspectPackage(data, ref)
+	if err != nil {
+		return nil, err
+	}
+	return object{"ok": true, "ref": ref, "manifest": pkg.Manifest, "signatureStatus": "unsigned"}, nil
+}
+
+func requestUpload(req ControlRequest) ([]byte, PackageRef, error) {
+	if req.UploadBytes != nil {
+		if req.Archive != "" {
+			return nil, PackageRef{}, errors.New("上传包无效或超过限额")
+		}
+		return uploadPackageBytes(req.UploadBytes)
+	}
+	return uploadPackage(req.Archive)
+}
+
+func uploadPackageBytes(data []byte) ([]byte, PackageRef, error) {
+	invalid := errors.New("上传包无效或超过限额")
+	if len(data) == 0 || len(data) > MaxPackageBytes {
 		return nil, PackageRef{}, invalid
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -103,7 +136,7 @@ func (m *Manager) Control(ctx context.Context, req ControlRequest, native bool) 
 			m.candidates = nil
 		}
 	case "inspect-upload":
-		data, ref, e := uploadPackage(req.Archive)
+		data, ref, e := requestUpload(req)
 		if e != nil {
 			return nil, e
 		}
@@ -113,7 +146,7 @@ func (m *Manager) Control(ctx context.Context, req ControlRequest, native bool) 
 		}
 		return object{"ok": true, "ref": ref, "manifest": pkg.Manifest, "readme": string(pkg.Files[pkg.Manifest.ReadmeFile]), "signatureStatus": "unsigned"}, nil
 	case "import":
-		data, ref, e := uploadPackage(req.Archive)
+		data, ref, e := requestUpload(req)
 		if e != nil {
 			return nil, e
 		}

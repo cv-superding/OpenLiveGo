@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,18 +24,45 @@ import (
 	"github.com/cv-superding/OpenLiveGo/internal/winvoice"
 )
 
+var errFilePickerCancelled = errors.New("file selection cancelled")
+
+type pendingPluginUpload struct {
+	token     string
+	ref       plugins.PackageRef
+	data      []byte
+	expiresAt time.Time
+	timer     *time.Timer
+}
+
+func (p *pendingPluginUpload) clear() {
+	if p == nil {
+		return
+	}
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	for i := range p.data {
+		p.data[i] = 0
+	}
+	p.data = nil
+	p.token = ""
+	p.ref = plugins.PackageRef{}
+}
+
 type Launcher struct {
-	root, custom string
-	port         int
-	options      live.Options
-	callMu       sync.Mutex
-	mu           sync.Mutex
-	closed       bool
-	host         *host
-	plugins      *plugins.Manager
-	relay        relayControl
-	open         func(string) error
-	pick         func(string) string
+	root, custom  string
+	port          int
+	options       live.Options
+	callMu        sync.Mutex
+	mu            sync.Mutex
+	closed        bool
+	host          *host
+	plugins       *plugins.Manager
+	relay         relayControl
+	open          func(string) error
+	pick          func(string) string
+	pickFile      func(string) (string, error)
+	pendingUpload *pendingPluginUpload
 }
 
 type host struct {
@@ -59,8 +87,14 @@ func success(message string) map[string]any { return map[string]any{"ok": true, 
 
 func (l *Launcher) Close() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.closed = true
+	l.mu.Unlock()
+
+	l.callMu.Lock()
+	defer l.callMu.Unlock()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.clearPendingPluginUpload()
 	l.relay.stop()
 	l.stop()
 }
@@ -201,6 +235,18 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		return out
 	case "choose_folder":
 		return l.chooseFolder(arg(args, 0))
+	case "choose_plugin_package":
+		if len(args) != 0 {
+			return failure("插件参数无效")
+		}
+		return l.choosePluginPackage(ctx)
+	case "cancel_plugin_package":
+		if len(args) != 1 {
+			return failure("插件参数无效")
+		}
+		return l.cancelPluginPackage(arg(args, 0))
+	case "import_plugin_package":
+		return l.pluginMarketCall(ctx, method, args)
 	case "open_preview":
 		if l.host == nil {
 			return failure("请先启动本地预览")

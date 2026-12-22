@@ -16,6 +16,7 @@ import (
 var (
 	user32        = windows.NewLazySystemDLL("user32.dll")
 	kernel32      = windows.NewLazySystemDLL("kernel32.dll")
+	comdlg32      = windows.NewLazySystemDLL("comdlg32.dll")
 	postMessage   = user32.NewProc("PostMessageW")
 	defWindowProc = user32.NewProc("DefWindowProcW")
 	showWindow    = user32.NewProc("ShowWindow")
@@ -108,6 +109,12 @@ func Run(app *Launcher) error {
 		}
 	}()
 	app.pick = func(kind string) string { return pickFolder(hwnd, kind) }
+	app.pickFile = func(kind string) (string, error) {
+		if kind != "plugin" {
+			return "", errors.New("不支持的文件类型")
+		}
+		return pickPluginZip(hwnd)
+	}
 	app.open = func(target string) error {
 		url, err := windows.UTF16PtrFromString(target)
 		if err != nil {
@@ -277,6 +284,58 @@ func (w *window) command(method, action string) map[string]any {
 		return failure("未知窗口操作")
 	}
 	return success("")
+}
+
+type openFileName struct {
+	structSize    uint32
+	owner         uintptr
+	instance      uintptr
+	filter        *uint16
+	customFilter  *uint16
+	maxCustom     uint32
+	filterIndex   uint32
+	file          *uint16
+	maxFile       uint32
+	fileTitle     *uint16
+	maxFileTitle  uint32
+	initialDir    *uint16
+	title         *uint16
+	flags         uint32
+	fileOffset    uint16
+	fileExtension uint16
+	defaultExt    *uint16
+	customData    uintptr
+	hook          uintptr
+	template      *uint16
+	reserved      uintptr
+	reserved2     uint32
+	flagsEx       uint32
+}
+
+func pickPluginZip(owner uintptr) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	filter := append(windows.StringToUTF16("ZIP 压缩文件 (*.zip)"), windows.StringToUTF16("*.zip")...)
+	filter = append(filter, windows.StringToUTF16("所有文件 (*.*)")...)
+	filter = append(filter, windows.StringToUTF16("*.*")...)
+	filter = append(filter, 0)
+	path := make([]uint16, 32768)
+	title, _ := windows.UTF16PtrFromString("选择 OpenLiveGo 插件 ZIP")
+	defaultExt, _ := windows.UTF16PtrFromString("zip")
+	info := openFileName{
+		structSize: uint32(unsafe.Sizeof(openFileName{})), owner: owner, filter: &filter[0],
+		filterIndex: 1, file: &path[0], maxFile: uint32(len(path)), title: title,
+		flags:      0x00000004 | 0x00000008 | 0x00001000 | 0x00000800 | 0x00080000,
+		defaultExt: defaultExt,
+	}
+	ok, _, _ := comdlg32.NewProc("GetOpenFileNameW").Call(uintptr(unsafe.Pointer(&info)))
+	if ok != 0 {
+		return windows.UTF16ToString(path), nil
+	}
+	if code, _, _ := comdlg32.NewProc("CommDlgExtendedError").Call(); code == 0 {
+		return "", errFilePickerCancelled
+	}
+	return "", errors.New("Windows ZIP 文件选择器失败")
 }
 
 func pickFolder(owner uintptr, kind string) string {

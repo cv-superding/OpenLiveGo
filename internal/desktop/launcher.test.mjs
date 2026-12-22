@@ -51,6 +51,47 @@ test('desktop readiness follows binding and WebView request echoes are not repli
   assert.equal((await reply).mode, 'offline');
 });
 
+test('desktop exposes local ZIP import and keeps advanced remote sources hidden', () => {
+  const {run, control} = desktop();
+  run('bindDesktopPluginSources()');
+  assert.equal(control('.plugin-local-source').hidden, false);
+  assert.equal(control('.plugin-advanced').hidden, true);
+});
+
+test('desktop ZIP import confirms the host-inspected package before one-shot install', async () => {
+  const {window, run} = desktop();
+  const calls = [];
+  window.testCalls = calls;
+  window.confirm = message => { calls.push(['confirm', message]); return true; };
+  run(`api = {
+    choose_plugin_package: async () => ({ok:true, uploadToken:'one-shot', ref:{id:'test-plugin',version:'1.0.0',sha256:'digest'}, manifest:{name:'Test plugin',goRuntime:{capabilities:['game']}}}),
+    import_plugin_package: async (token, ref) => { window.testCalls.push(['import', token, ref]); return {ok:true}; },
+    cancel_plugin_package: async token => { window.testCalls.push(['cancel', token]); return {ok:true}; },
+  }`);
+  const result = await run('importGoPluginPackage()');
+  assert.equal(result.ok, true);
+  assert.equal(calls[0][0], 'confirm');
+  assert.match(calls[0][1], /SHA256：digest/);
+  assert.equal(calls[1][0], 'import');
+  assert.equal(calls[1][1], 'one-shot');
+  assert.equal(calls[1][2].id, 'test-plugin');
+});
+
+test('canceling desktop ZIP confirmation clears the staged host package', async () => {
+  const {window, run} = desktop();
+  const calls = [];
+  window.testCalls = calls;
+  window.confirm = () => false;
+  run(`api = {
+    choose_plugin_package: async () => ({ok:true, uploadToken:'one-shot', ref:{id:'test-plugin',version:'1.0.0',sha256:'digest'}, manifest:{name:'Test plugin'}}),
+    import_plugin_package: async () => { window.testCalls.push(['import']); return {ok:true}; },
+    cancel_plugin_package: async token => { window.testCalls.push(['cancel', token]); return {ok:true}; },
+  }`);
+  const result = await run('importGoPluginPackage()');
+  assert.equal(result.cancelled, true);
+  assert.equal(JSON.stringify(calls), JSON.stringify([['cancel', 'one-shot']]));
+});
+
 test('a saved room without an API key starts a local host, not a browser or a broadcast', async () => {
   const {window, calls, run} = desktop();
   run(`api = window.pywebview.api; state.envReady = true; state.hasRoom = true;

@@ -5233,23 +5233,22 @@ async function configureGoPlugin(item) {
   return api.plugin_control({action:'config',id:item.id,config:values});
 }
 
+async function importGoPluginPackage() {
+  const check = await api.choose_plugin_package();
+  if (check?.cancelled || !check?.ok) return check;
+  const confirmed = window.confirm(`安装「${check.manifest.name}」v${check.ref.version}？\nSHA256：${check.ref.sha256}\n来源：本地上传（未签名）\n能力：${check.manifest.goRuntime?.capabilities?.join('、') || '数据包'}\n安装不会启用或运行。`);
+  if (!confirmed) {
+    const cancelled = await api.cancel_plugin_package(check.uploadToken);
+    return cancelled?.ok === true ? {cancelled: true} : cancelled;
+  }
+  return api.import_plugin_package(check.uploadToken, check.ref);
+}
+
 function bindGoPluginMarket() {
   const option = document.createElement('option'); option.value = 'wasm'; option.textContent = 'WASM 沙箱'; $('pluginType').append(option);
-  const input = document.createElement('input'); input.type = 'file'; input.accept = '.zip'; input.hidden = true;
   const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-ghost'; button.textContent = '导入 ZIP';
-  button.onclick = () => { if (!pluginBusy) input.click(); };
-  input.onchange = async () => {
-    const file = input.files?.[0]; input.value = ''; if (!file) return;
-    if (file.size > 24 * 1024 * 1024) return setPluginFeedback('插件 ZIP 不能超过 24 MiB', 'bad');
-    await runPluginSourceOperation('导入插件', async () => {
-      const archive = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(file); });
-      const check = await api.plugin_control({action:'inspect-upload',archive});
-      if (!check?.ok) return check;
-      if (!window.confirm(`安装「${check.manifest.name}」v${check.ref.version}？\nSHA256：${check.ref.sha256}\n来源：本地上传（未签名）\n能力：${check.manifest.goRuntime?.capabilities?.join('、') || '数据包'}\n安装不会启用或运行。`)) return {cancelled:true};
-      return api.plugin_control({action:'import',archive,ref:check.ref});
-    });
-  };
-  $('btnChoosePluginSource').parentElement.append(button, input);
+  button.onclick = () => { if (!pluginBusy) void runPluginSourceOperation('导入插件', importGoPluginPackage); };
+  $('btnChoosePluginSource').parentElement.append(button);
   $('pluginSource').placeholder = 'HTTPS catalog-go.json 地址';
 }
 
@@ -5441,6 +5440,13 @@ function bindDesktopPrep() {
   }
 }
 
+function bindDesktopPluginSources() {
+  const local = document.querySelector('.plugin-local-source');
+  const advanced = document.querySelector('.plugin-advanced');
+  if (local) local.hidden = false;
+  if (advanced) advanced.hidden = true;
+}
+
 function bindDesktop() {
   const text = (selector, value) => {
     const el = document.querySelector(selector);
@@ -5474,7 +5480,7 @@ function bindDesktop() {
   $('liveHint').setAttribute('role', 'status');
   text('#tabCreation', '形象素材');
   text('#panel-games .page-head p', '选择已安装的只读适配器，使用 demo 样例或本机 HTTP JSON 地址。');
-  text('#panel-plugins .page-head p', '管理内置插件。安装后需手动启用，不执行 Python 代码。');
+  text('#panel-plugins .page-head p', '管理内置与本地插件。WASM 需授权后启用；导入不会运行 ZIP 中的 Python 代码。');
   text('#panel-obs .page-head p', '调整画面布局，导出场景集合后在 OBS 中手动导入。');
   text('#btnObsApply', '保存并导出场景');
   text('#btnObsPreview', '打开形象预览');
@@ -5483,7 +5489,7 @@ function bindDesktop() {
   text('#panel-obs > .test-tip:last-child', '端口或布局变化后需重新导出场景并导入 OBS。打开形象预览前请先启动主播。');
   text('#settingsEditor .set-head p', '保存的人格设定将在下一次在线模型回复时使用。离线预览使用固定台词。');
   $('navGames').hidden = false;
-  for (const el of document.querySelectorAll('.plugin-local-source, .plugin-advanced')) el.hidden = true;
+  bindDesktopPluginSources();
   $('pluginUpdatesOnly').closest('label').hidden = true;
   for (const id of ['netPipSource', 'netPipUrl']) $(id).closest('label').hidden = true;
   text('#btnHideMedia', '收起素材');
