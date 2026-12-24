@@ -92,9 +92,9 @@ func TestOfflineWAV(t *testing.T) {
 
 func TestRejectBeforeRequest(t *testing.T) {
 	client := noHTTP(t)
-	_, err := Synthesize(t.Context(), client, map[string]string{"TTS_PROVIDER": " Edge "}, "test", false, 10)
-	if !errors.Is(err, ErrEdge) {
-		t.Fatalf("edge: %v", err)
+	_, err := Synthesize(t.Context(), client, map[string]string{"TTS_PROVIDER": " Edge ", "EDGE_TTS_VOICE": "invalid/voice"}, "test", false, 10)
+	if err == nil {
+		t.Fatal("edge accepted an invalid voice")
 	}
 	for field, value := range map[string]string{"ELEVENLABS_VOICE_ID": "bad/voice", "ELEVENLABS_API_KEY": " ", "TTS_PROVIDER": "unknown"} {
 		env := fixtureEnv()

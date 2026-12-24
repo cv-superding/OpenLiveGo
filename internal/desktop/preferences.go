@@ -157,8 +157,10 @@ var prefGroups = []struct {
 	fields          []prefField
 }{
 	{"ai", "主播 AI", "OpenAI 兼容接口；更换地址时需重新填写密钥", nil},
-	{"tts", "语音", "windows 使用本机 SAPI，tone 为测试音", []prefField{
+	{"tts", "语音", "edge 使用微软在线神经语音；windows 使用本机 SAPI；tone 为测试音", []prefField{
 		{"TTS_PROVIDER", "语音引擎", "select"},
+		{"EDGE_TTS_VOICE", "Edge 中文音色", "select"},
+		{"EDGE_TTS_RATE", "Edge 语速", "text"},
 		{"ELEVENLABS_API_KEY", "ElevenLabs Key", "secret"},
 		{"ELEVENLABS_VOICE_ID", "ElevenLabs 音色 ID", "text"},
 		{"ELEVENLABS_MODEL", "ElevenLabs 模型", "text"},
@@ -271,7 +273,7 @@ var (
 	prefVoice     = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
 	prefCrop      = regexp.MustCompile(`^[0-9]{1,2}(\.[0-9]+)?\s*[,，]\s*[0-9]{1,2}(\.[0-9]+)?$`)
 	prefPath      = regexp.MustCompile(`^[/a-zA-Z0-9._~-]*$`)
-	prefProviders = []string{"elevenlabs", "windows", "tone"}
+	prefProviders = []string{"edge", "elevenlabs", "windows", "tone"}
 )
 
 // No DNS lookups. Match the host's HTTPS / loopback HTTP policy. In particular,
@@ -314,6 +316,11 @@ func prefValid(key, s string) bool {
 		return prefRoom.MatchString(s)
 	case "TTS_PROVIDER":
 		return slices.Contains(prefProviders, s)
+	case "EDGE_TTS_VOICE":
+		return s == "zh-CN-XiaoxiaoNeural" || s == "zh-CN-XiaoyiNeural"
+	case "EDGE_TTS_RATE":
+		n, err := strconv.Atoi(strings.TrimSuffix(s, "%"))
+		return err == nil && strings.HasSuffix(s, "%") && n >= -30 && n <= 30
 	case "ELEVENLABS_VOICE_ID":
 		return prefVoice.MatchString(s)
 	case "AGNES_WATERMARK_CROP":
@@ -391,14 +398,10 @@ func (rows prefModels) visible(env prefEnv) prefModels {
 }
 
 func (env prefEnv) provider() string {
-	switch v := strings.ToLower(env["TTS_PROVIDER"]); v {
-	case "edge":
-		return "windows"
-	case "":
-		return "elevenlabs"
-	default:
+	if v := strings.ToLower(env["TTS_PROVIDER"]); v != "" {
 		return v
 	}
+	return "elevenlabs"
 }
 
 func (env prefEnv) flags(primary prefEndpoint) map[string]any {
@@ -466,6 +469,11 @@ func (env prefEnv) config(rows prefModels, exists bool) map[string]any {
 			v, choices := "", []string{}
 			if f.key == "TTS_PROVIDER" {
 				v, choices = prefPublic(f.key, env.provider()), prefProviders
+			} else if f.key == "EDGE_TTS_VOICE" {
+				v, choices = prefPublic(f.key, env[f.key]), []string{"zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"}
+				if v == "" {
+					v = choices[0]
+				}
 			} else if !secret {
 				v = prefPublic(f.key, env[f.key])
 			}

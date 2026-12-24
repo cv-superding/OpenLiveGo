@@ -25,7 +25,7 @@ Go 版程序名称为 `OpenLiveGo.exe` 和 `OpenLiveGo-pet.exe`，旧名称的 E
 
 先读取 `dafeiyu-vtuber/config.yaml`，再依次应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局，最后应用 `-port`。Go 和 Python 启动器共用项目根目录的 `launcher_settings.json`。首次运行使用默认设置，保存路径、网络或布局时会自动创建这个本机文件。Git 会忽略它，换电脑前请单独备份。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
 
-**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\OpenLiveGo.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。原 .env 选择 edge 时，Windows 彩排改用 SAPI，并非 Edge 云端服务。
+**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\OpenLiveGo.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。`-tts edge` 使用微软在线神经语音，需要联网、Python 3.10+ 和已安装的 `edge-tts`；可通过 `EDGE_TTS_VOICE` 选择晓晓（`zh-CN-XiaoxiaoNeural`）或晓伊（`zh-CN-XiaoyiNeural`），`EDGE_TTS_RATE` 调整语速，`EDGE_TTS_PROXY` 指定回环 HTTP 代理，`EDGE_TTS_PYTHON` 指定绝对 Python 路径。它会把台词发送到在线语音服务，不能当作离线引擎，也不会在失败时回退到 Windows SAPI。
 
 ## OBS 和输入
 
@@ -104,7 +104,7 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 - **本机已验证**：Windows amd64 构建、原版图标、从中文含空格路径双击打开独立窗口、六页导航、离线彩排和模拟弹幕、保存房间号、安装和启用内置游戏插件、导出竖屏 OBS 场景，以及关闭窗口后的端口释放。另测过网页控制室和原叠层、字幕与播放回执、SAPI 中文 WAV、备份及重启读取、本地图片展示。OBS 未实测导入和推流，桌宠仅验证构建、图标和自动化用例。
 - **LiveGo 本机中转**已在 Windows x64 的独立启动器中验证安装、启用、下载、启停、推流码显示与离开页面后清空、关闭窗口后端口释放。另用 FFmpeg 向本机中转推送合成画面和声音，FFprobe 确认 HTTP-FLV 和 HLS 均包含 H.264 视频和 AAC 音频。没有使用 OBS 实际推流或连接直播平台。
 - B 站和抖音事件桥接、三款游戏数据、模型切换、ElevenLabs、Agnes 和版本查询仅用本地样例或模拟验证，未使用真实直播间或付费接口。
-- **未替代的原版能力**：平台授权直连、执行第三方 Python 插件、长期文字印象和自动总结/发布、Edge 云语音、OBS 自动启动和导入、在线连通性测试与自动升级。Go 版已支持动态数据包与 WASM 插件，但不是 Python 插件运行时。需要原 Python 插件时先停止 Go 服务，再用原 `启动OpenLive.bat` 或 `pet.bat`；切换前备份共享设置和自己的数据。
+- **未替代的原版能力**：平台授权直连、执行第三方 Python 插件、长期文字印象和自动总结/发布、OBS 自动启动和导入、在线连通性测试与自动升级。Go 版已支持动态数据包与 WASM 插件，也支持显式配置的 Edge 在线神经语音，但不是 Python 插件运行时。需要原 Python 插件时先停止 Go 服务，再用原 `启动OpenLive.bat` 或 `pet.bat`；切换前备份共享设置和自己的数据。
 
 ## 导出独立 Go 源码包
 

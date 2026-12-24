@@ -97,9 +97,6 @@ func New(c *config.Config, opt Options) (*Server, error) {
 			if voice == "" {
 				voice = "elevenlabs"
 			}
-			if voice == "edge" && runtime.GOOS == "windows" {
-				voice = "windows"
-			}
 		}
 	} else if voice == "" {
 		voice = "tone"
@@ -108,6 +105,10 @@ func New(c *config.Config, opt Options) (*Server, error) {
 	case "windows":
 		if runtime.GOOS != "windows" {
 			return nil, errors.New("Windows 语音仅在 Windows 上可用")
+		}
+	case "edge":
+		if !opt.Online {
+			return nil, errors.New("离线模式禁止调用在线语音服务")
 		}
 	case "elevenlabs":
 		if !opt.Online {
@@ -118,7 +119,7 @@ func New(c *config.Config, opt Options) (*Server, error) {
 		}
 	case "tone":
 	default:
-		return nil, errors.New("不支持该语音引擎，请通过 -tts 选择 tone、windows 或 elevenlabs")
+		return nil, errors.New("不支持该语音引擎，请通过 -tts 选择 tone、windows、edge 或 elevenlabs")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: c, client: client, ctx: ctx, stop: cancel, brain: model, mode: mode, voice: voice, peers: map[string]*peer{}, wake: make(chan struct{}, 1)}

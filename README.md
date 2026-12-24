@@ -184,7 +184,7 @@ start.bat --install-only
 
 | 「语音引擎」 | 需要填写 | 使用注意 |
 |---|---|---|
-| `edge` | 「Edge 音色」「语速（如 +0%）」 | 使用 Edge TTS 网络服务，不要求 ElevenLabs Key；不是离线语音引擎 |
+| `edge` | 「Edge 音色」「语速（如 +0%）」 | 使用 Edge TTS 网络服务，不要求 ElevenLabs Key；需要 Python 3.10+ 和 `edge-tts`，可用 `EDGE_TTS_PROXY` 指定本机代理；不是离线语音引擎，失败时不会回退系统语音 |
 | `elevenlabs` | 「ElevenLabs Key」「ElevenLabs 音色 ID」 | 使用自己的可用账号/额度，模型与语音账单分别核对 |
 
 选好引擎后「保存设置」，已运行的主播重启后再「试听」。试听需要主播可访问，使用的是当前生效配置，不是输入框里尚未保存的草稿；`--offline` 播放测试音，不代表在线音色已验收。

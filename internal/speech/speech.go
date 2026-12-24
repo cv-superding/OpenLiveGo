@@ -24,9 +24,6 @@ type Viseme struct {
 	V string  `json:"v"`
 }
 
-// ErrEdge indicates that the Edge provider is not available in this implementation.
-var ErrEdge = errors.New("speech: Edge TTS is unavailable in this Go implementation")
-
 var errDuration = errors.New("speech: audio duration exceeds configured limit")
 
 // Synthesize returns a one-second test tone offline, or requests ElevenLabs
@@ -46,7 +43,7 @@ func Synthesize(ctx context.Context, client *http.Client, env map[string]string,
 	}
 	switch strings.ToLower(strings.TrimSpace(env["TTS_PROVIDER"])) {
 	case "edge":
-		return Audio{}, ErrEdge
+		return edge(ctx, env, text, maxSeconds)
 	case "", "elevenlabs":
 		return elevenLabs(ctx, client, env, text, maxSeconds)
 	default:

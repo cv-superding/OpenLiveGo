@@ -60,7 +60,7 @@ func parse(args []string) (options, error) {
 	flags.BoolVar(&o.preset, "preset", false, "使用已启用预设的预览选项，不自动开启计费或 OBS")
 	flags.BoolVar(&o.desktop, "desktop", false, "打开独立的 Windows 桌面启动器，不自动启动主播")
 	flags.BoolVar(&o.open, "open", false, "服务启动后打开浏览器控制台（优先于预设）")
-	flags.StringVar(&o.live.TTS, "tts", "", "语音引擎：tone / windows / elevenlabs（离线默认 tone）")
+	flags.StringVar(&o.live.TTS, "tts", "", "语音引擎：tone / windows / edge / elevenlabs（离线默认 tone；edge 需要联网）")
 	flags.IntVar(&o.live.MaxSpeeches, "max-speeches", 0, "最大播报条数，0 不限")
 	if err := flags.Parse(args); err != nil {
 		return o, err

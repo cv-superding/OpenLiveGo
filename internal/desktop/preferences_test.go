@@ -104,8 +104,8 @@ func TestPreferencesLauncherViewsAndSelectiveSaves(t *testing.T) {
 			fields[field["key"].(string)] = field
 		}
 	}
-	if len(view["groups"].([]any)) != 4 || fields["TTS_PROVIDER"]["value"] != "windows" || len(fields["TTS_PROVIDER"]["choices"].([]any)) != 3 {
-		t.Fatal("expected Go provider choices and Windows fallback for edge")
+	if len(view["groups"].([]any)) != 4 || fields["TTS_PROVIDER"]["value"] != "edge" || len(fields["TTS_PROVIDER"]["choices"].([]any)) != 4 {
+		t.Fatal("expected Go provider choices and preserved Edge selection")
 	}
 	for _, k := range []string{"ELEVENLABS_API_KEY", "AGNES_API_KEY"} {
 		if f := fields[k]; f["secret"] != true || f["set"] != true || f["value"] != "" {
@@ -192,7 +192,7 @@ func TestPreferencesRejectInvalidPatchBeforeChangingAnything(t *testing.T) {
 		{"AGNES_BASE_URL": "http://outside.invalid", "AGNES_API_KEY": "PRIVATE"},
 		{"AGNES_BASE_URL": "https://user:PRIVATE@x.invalid", "AGNES_API_KEY": "PRIVATE"},
 		{"AGNES_BASE_URL": "https://x.invalid?token=PRIVATE", "AGNES_API_KEY": "PRIVATE"},
-		{"TTS_PROVIDER": "edge"}, {"BILI_ROOM_ID": 15}, {"AGNES_IMAGE_MODEL": "${OTHER_OPT}"},
+		{"TTS_PROVIDER": "edge", "EDGE_TTS_VOICE": "bad/voice"}, {"TTS_PROVIDER": "edge", "EDGE_TTS_RATE": "+200%"}, {"BILI_ROOM_ID": 15}, {"AGNES_IMAGE_MODEL": "${OTHER_OPT}"},
 		{"ELEVENLABS_API_KEY": "\r\nPRIVATE"}, {"DOUYIN_COOKIE": "PRIVATE"}, {"OTHER_OPT": "PRIVATE"},
 		{"DEEPSEEK_ENDPOINTS": prefPool}, {"endpoints": []any{}},
 	} {

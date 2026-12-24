@@ -2243,7 +2243,7 @@ function ttsPreviewHtml() {
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
     <p class="ep-test ep-wide" id="ttsResult" hidden></p>
-    <p class="ep-tip ep-wide">${goDesktop ? '试听使用本机 Windows SAPI，最多 150 字，不调用在线语音服务。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
+    <p class="ep-tip ep-wide">${goDesktop ? '试听使用已保存的语音引擎，最多 150 字；Edge 会把试听文本发送到微软在线语音服务。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
 }
 
 function bindTtsPreview() {
@@ -2664,7 +2664,7 @@ function ttsGroupHtml(fields) {
   return [
     provider ? fieldHtml(provider, 'env') : '',
     ...common.map((f) => fieldHtml(f, 'env')),
-    group('edge', 'Edge TTS', edge, '免费，系统语音'),
+    group('edge', 'Edge TTS', edge, '微软在线神经语音；需 Python 和网络，不用系统语音'),
     group('elevenlabs', 'ElevenLabs', eleven, '音色更自然，按字符计费'),
     ttsPreviewHtml(),
   ].join('');

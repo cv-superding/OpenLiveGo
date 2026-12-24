@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ import (
 	"github.com/cv-superding/OpenLiveGo/internal/live"
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 	"github.com/cv-superding/OpenLiveGo/internal/relay"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 	"github.com/cv-superding/OpenLiveGo/internal/winvoice"
 )
 
@@ -263,11 +265,38 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		if utf8.RuneCountInString(text) > 150 {
 			return failure("试听内容最多 150 字")
 		}
-		audio, err := winvoice.Synthesize(ctx, text, 30)
-		if err != nil {
-			return failure("无法试听，请检查 Windows 语音包或缩短文本")
+		var cfg *config.Config
+		if l.host != nil {
+			cfg = l.host.cfg
+		} else {
+			cfg, _ = config.Load(l.root, l.custom, l.port)
 		}
-		return map[string]any{"ok": true, "audioUrl": "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio.Data)}
+		provider := "windows"
+		if cfg != nil {
+			if p := strings.ToLower(strings.TrimSpace(cfg.Env["TTS_PROVIDER"])); p != "" {
+				provider = p
+			}
+		}
+		var audio speech.Audio
+		var err error
+		switch provider {
+		case "edge":
+			audio, err = speech.Synthesize(ctx, nil, cfg.Env, text, false, 30)
+		case "tone":
+			audio, err = speech.Synthesize(ctx, nil, cfg.Env, text, true, 30)
+		default:
+			audio, err = winvoice.Synthesize(ctx, text, 30)
+		}
+		if err != nil {
+			return failure("无法试听：" + err.Error())
+		}
+		mime := "application/octet-stream"
+		if audio.Ext == ".mp3" {
+			mime = "audio/mpeg"
+		} else if audio.Ext == ".wav" {
+			mime = "audio/wav"
+		}
+		return map[string]any{"ok": true, "audioUrl": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(audio.Data)}
 	case "get_runtime_config", "save_runtime_config", "get_obs_config", "save_obs_config", "detect_paths", "make_obs_scene":
 		var cfg *config.Config
 		if l.host != nil {
