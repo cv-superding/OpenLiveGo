@@ -50,6 +50,11 @@ func (q *scheduler) duplicate(key string, now time.Time, gap time.Duration) bool
 	if now.Before(q.seen[key]) {
 		return true
 	}
+	q.remember(key, now, now.Add(gap))
+	return false
+}
+
+func (q *scheduler) remember(key string, now, expires time.Time) {
 	if len(q.seen) >= 2000 {
 		for k, until := range q.seen {
 			if !until.After(now) {
@@ -63,8 +68,7 @@ func (q *scheduler) duplicate(key string, now time.Time, gap time.Duration) bool
 			}
 		}
 	}
-	q.seen[key] = now.Add(gap)
-	return false
+	q.seen[key] = expires
 }
 func (s *Server) Ingest(ev Event) error {
 	s.mu.Lock()
@@ -269,7 +273,9 @@ func (s *Server) enqueue(j job) bool {
 func (s *Server) take(now time.Time) (job, bool) {
 	q := &s.queue
 	b := s.cfg.Brain
-	q.jobs = slices.DeleteFunc(q.jobs, func(j job) bool { return !now.Before(j.expires) })
+	q.jobs = slices.DeleteFunc(q.jobs, func(j job) bool {
+		return !now.Before(j.expires) || !s.gameJobCurrent(&j, now)
+	})
 	if s.player == "" || s.pending != nil || len(q.jobs) == 0 || now.Before(q.next) || q.max > 0 && q.count >= q.max {
 		return job{}, false
 	}

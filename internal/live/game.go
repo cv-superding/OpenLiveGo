@@ -78,27 +78,24 @@ func (s *Server) applyGame(state game.State) {
 		return
 	}
 	publicUnchanged := state.Character == g.state.Character && state.Location == g.state.Location && state.Demo == g.state.Demo && state.Line == g.state.Line
-	if publicUnchanged {
-		g.state = state
-		if s.game.provider != "" {
-			s.cancelJobs(func(j job) bool { return j.topic.Kind == "game" && j.pluginID != "" && j.pluginID != s.game.provider }, "stale")
-			if p := s.pending; p != nil && p.topic.Kind == "game" && p.pluginID != "" && p.pluginID != s.game.provider {
-				s.finish("stale")
-			}
-		}
-		return
-	}
 	changed := state.Character != g.state.Character || state.Demo != g.state.Demo
 	g.state = state
-	// Context refreshes for a dynamic provider must not cancel an accepted offer.
-	s.cancelJobs(func(j job) bool {
-		if j.topic.Kind != "game" {
+	// A heartbeat can refresh a snapshot, but withdrawing it invalidates even
+	// pending commentary when the public projection hasn't changed.
+	stale := func(topic brain.Topic, owner string, gate *gate) bool {
+		if topic.Kind != "game" {
 			return false
 		}
-		return changed || j.pluginID != "" && j.pluginID != s.game.provider || j.pluginID == "" && j.gate == nil
-	}, "stale")
-	if p := s.pending; p != nil && p.topic.Kind == "game" && (changed || p.pluginID == "" && p.gate == nil) {
+		return changed || owner != "" && owner != g.provider ||
+			topic.GameContext != nil && state.Context == nil ||
+			!publicUnchanged && owner == "" && gate == nil
+	}
+	s.cancelJobs(func(j job) bool { return stale(j.topic, j.pluginID, j.gate) }, "stale")
+	if p := s.pending; p != nil && stale(p.topic, p.pluginID, p.gate) {
 		s.finish("stale")
+	}
+	if publicUnchanged {
+		return
 	}
 	if changed {
 		g.clearAdvice()

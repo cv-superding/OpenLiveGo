@@ -332,15 +332,28 @@ func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginE
 		if now.Before(a.nextOffer) || len(a.offers) >= 12 {
 			return false, nil
 		}
-		a.nextOffer = now.Add(time.Second)
-		if offer.Key != "" && s.queue.duplicate(fmt.Sprintf("wasm:%s:%d:%s", a.descriptor.ID, a.generation, offer.Key), now, time.Duration(offer.TTL)*time.Second) {
+		topic := s.pluginOfferTopic(a, offer.Text, now)
+		// A rejected snapshot is not a legacy offer without context.
+		if s.game.provider == a.descriptor.ID && s.game.state.Context != nil && topic.GameContext == nil {
 			return false, nil
 		}
-		accepted := s.enqueue(job{pluginID: a.descriptor.ID, pluginGeneration: a.generation, topic: s.pluginOfferTopic(a, offer.Text, now), sources: e.sources, priority: offer.Priority, expires: now.Add(time.Duration(offer.TTL) * time.Second)})
-		if accepted {
-			a.offers = append(a.offers, now)
+		a.nextOffer = now.Add(time.Second)
+		var key string
+		if offer.Key != "" {
+			key = fmt.Sprintf("wasm:%s:%d:%s", a.descriptor.ID, a.generation, offer.Key)
+			if now.Before(s.queue.seen[key]) {
+				return false, nil
+			}
 		}
-		return accepted, nil
+		expires := now.Add(time.Duration(offer.TTL) * time.Second)
+		if !s.enqueue(job{pluginID: a.descriptor.ID, pluginGeneration: a.generation, topic: topic, sources: e.sources, priority: offer.Priority, expires: expires}) {
+			return false, nil
+		}
+		if key != "" {
+			s.queue.remember(key, now, expires)
+		}
+		a.offers = append(a.offers, now)
+		return true, nil
 	case "game.state":
 		if s.since == nil || a.descriptor.Runtime.Role != "game" || s.game.provider != a.descriptor.ID {
 			return nil, denied

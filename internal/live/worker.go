@@ -47,7 +47,7 @@ func (s *Server) run() {
 		if play := s.pending; play != nil && !now.Before(play.deadline) {
 			s.finish("timeout")
 		}
-		j, ok := s.take(now)
+		j, ok := s.take(time.Now())
 		if ok {
 			s.queue.generating = &j
 		}
@@ -66,6 +66,34 @@ func (s *Server) synthesize(ctx context.Context, text string) (speech.Audio, err
 	env["TTS_PROVIDER"] = s.voice
 	return speech.Synthesize(ctx, s.client, env, text, s.voice == "tone", limit)
 }
+
+// Under mu, queued offers follow the selected provider's latest heartbeat.
+func (s *Server) gameJobCurrent(j *job, now time.Time) bool {
+	if j.topic.GameContext == nil {
+		return true
+	}
+	provider := s.runtimePlugins[j.pluginID]
+	current := s.game.state.Context
+	return j.pluginID != "" && j.pluginID == s.game.provider && provider != nil && provider.status == "loaded" &&
+		provider.generation == j.pluginGeneration && s.actorCurrent(provider) && provider.descriptor.Runtime.Role == "game" &&
+		current != nil && current.Demo() == s.game.state.Demo && current.Validate(now) == nil
+}
+
+// Once dispatched, a heartbeat cannot renew the snapshot sent to the model.
+func (s *Server) generationCurrent(j *job) bool {
+	if s.queue.generating != j {
+		return false
+	}
+	if used := j.topic.GameContext; used != nil {
+		now := time.Now()
+		if !s.gameJobCurrent(j, now) || used != s.game.state.Context && used.Validate(now) != nil {
+			s.queue.cancelGeneration("stale")
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) generate(j *job) {
 	ctx, cancel := context.WithDeadline(s.ctx, j.expires)
 	defer cancel()
@@ -78,19 +106,13 @@ func (s *Server) generate(j *job) {
 	if s.plugins != nil {
 		j.topic.Persona = s.plugins.Persona()
 	}
+	if !s.gameJobCurrent(j, time.Now()) {
+		s.queue.cancelGeneration("stale")
+		s.mu.Unlock()
+		return
+	}
 	if j.topic.GameContext != nil {
-		provider := s.runtimePlugins[j.pluginID]
-		current := s.game.state.Context
-		if j.pluginID == "" || j.pluginID != s.game.provider || provider == nil || provider.status != "loaded" || provider.generation != j.pluginGeneration || !s.actorCurrent(provider) || provider.descriptor.Runtime.Role != "game" || current == nil || current.Validate(time.Now()) != nil || current.Demo() != s.game.state.Demo {
-			s.queue.generating = nil
-			s.queue.cancel = nil
-			if j.gate != nil {
-				j.gate.resolve("stale")
-			}
-			s.mu.Unlock()
-			return
-		}
-		j.topic.GameContext = current
+		j.topic.GameContext = s.game.state.Context
 	}
 	history := slices.Clone(s.dialogue)
 	s.mu.Unlock()
@@ -98,7 +120,11 @@ func (s *Server) generate(j *job) {
 	var audio speech.Audio
 	if err == nil {
 		s.mu.Lock()
-		valid := s.queue.generating == j && s.player != ""
+		if !s.generationCurrent(j) {
+			s.mu.Unlock()
+			return
+		}
+		valid := s.player != ""
 		if valid && j.gate != nil && j.gate.overlap {
 			j.gate.arm()
 		}
@@ -111,7 +137,7 @@ func (s *Server) generate(j *job) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.queue.generating != j {
+	if !s.generationCurrent(j) {
 		return
 	}
 	s.queue.generating = nil

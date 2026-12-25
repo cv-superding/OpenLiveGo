@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cv-superding/OpenLiveGo/internal/brain"
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 	"github.com/cv-superding/OpenLiveGo/internal/game"
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 	"github.com/cv-superding/OpenLiveGo/sdk/plugin"
@@ -159,23 +161,7 @@ func TestSelectedPluginContextReachesOnlyItsOfferAndLocalModel(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "dafeiyu-vtuber", ".env"), []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
-	wasm := dynamicGuest(t)
-	manager, err := plugins.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"selected-game", "other-game"} {
-		data, ref := dynamicArchiveRoleCaps(t, id, "1.0.0", wasm, "game", []string{"game", "speak"})
-		if err := manager.InstallPackage(data, ref); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.Authorize(id, ref.SHA256, []string{"game", "speak"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := manager.Action(id, "enable"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	installGameProviders(t, root, "selected-game", "other-game")
 	f := launchTest(t, root, Options{Online: true, TTS: "tone", Game: "selected-game", GameURL: "demo"})
 	s := f.app
 	waitPlugin(t, s, "selected-game", "loaded")
@@ -248,6 +234,232 @@ func TestSelectedPluginContextReachesOnlyItsOfferAndLocalModel(t *testing.T) {
 			t.Fatal("stale context job reached Brain or remained active", calls.Load())
 		}
 	})
+}
+
+func installGameProviders(t *testing.T, root string, ids ...string) *plugins.Manager {
+	t.Helper()
+	wasm := dynamicGuest(t)
+	manager, err := plugins.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		data, ref := dynamicArchiveRoleCaps(t, id, "1.0.0", wasm, "game", []string{"game", "speak"})
+		if err := manager.InstallPackage(data, ref); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Authorize(id, ref.SHA256, []string{"game", "speak"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Action(id, "enable"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return manager
+}
+
+// Exercise the real capability and worker synchronously, without the plugin loop,
+// player or a guest goroutine racing the test's changes to the selected provider.
+func gameOfferServer(t *testing.T, m *plugins.Manager) (*Server, *pluginActor) {
+	t.Helper()
+	root := sandbox(t)
+	cfg, err := config.Load(root, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Env = map[string]string{
+		"DEEPSEEK_BASE_URL": "http://127.0.0.1:1234", "DEEPSEEK_HOST_MODEL": "test", "DEEPSEEK_HOST_API_KEY": "model-fixture",
+		"ELEVENLABS_VOICE_ID": "TestVoice", "ELEVENLABS_API_KEY": "voice-fixture",
+	}
+	now := time.Now()
+	a := &pluginActor{descriptor: m.Descriptors()[0], generation: 1, status: "loaded", ctx: t.Context()}
+	id := a.descriptor.ID
+	s := &Server{ctx: t.Context(), cfg: cfg, since: &now, plugins: m, player: "avatar", voice: "elevenlabs",
+		client: &http.Client{}, runtimePlugins: map[string]*pluginActor{id: a}, queue: scheduler{seen: map[string]time.Time{}}}
+	s.brain = brain.New(cfg, s.client, false)
+	s.game.provider = id
+	s.game.state = game.State{Character: "SILENT", Location: "Map", Context: validPluginContext(now)}
+	return s, a
+}
+
+func submitGameOffer(t *testing.T, s *Server, a *pluginActor) bool {
+	t.Helper()
+	accepted, err := s.pluginCapability(s.ctx, a, pluginEvent{}, "offer", json.RawMessage(`{"text":"继续探索","priority":55,"ttl":30,"key":"route"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accepted == true
+}
+
+func TestGameContextRejectedOfferDoesNotReserveKey(t *testing.T) {
+	m := installGameProviders(t, sandbox(t), "selected-game")
+	for _, reason := range []string{"expired", "full"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, a := gameOfferServer(t, m)
+				if reason == "expired" {
+					s.game.state.Context = validPluginContext(time.Now().Add(-14 * time.Second))
+				} else {
+					s.cfg.Brain.Queue = 1
+					s.enqueue(job{priority: 1})
+				}
+				if submitGameOffer(t, s, a) {
+					t.Errorf("invalid offer queued as %q", s.queue.jobs[0].topic.Kind)
+				}
+				s.queue.jobs = nil
+				time.Sleep(time.Second)
+				s.game.state.Context = validPluginContext(time.Now())
+				if !submitGameOffer(t, s, a) || s.queue.jobs[0].topic.GameContext == nil {
+					t.Fatal("fresh same-key retry blocked by rejected offer")
+				}
+				time.Sleep(time.Second)
+				if submitGameOffer(t, s, a) {
+					t.Fatal("accepted key was not deduplicated")
+				}
+			})
+		})
+	}
+}
+
+func TestGameContextQueueAndWithdrawal(t *testing.T) {
+	m := installGameProviders(t, sandbox(t), "selected-game")
+	t.Run("expired before selection", func(t *testing.T) {
+		s, a := gameOfferServer(t, m)
+		if !submitGameOffer(t, s, a) {
+			t.Fatal("fresh offer rejected")
+		}
+		if _, ok := s.take(time.UnixMilli(s.game.state.Context.ExpiresAtMS)); ok || len(s.queue.jobs) != 0 || len(s.game.lines) != 0 || len(s.queue.requests) != 0 {
+			t.Fatal("expired snapshot consumed game or model budget")
+		}
+	})
+	for _, location := range []string{"Map", "Reward"} {
+		t.Run("context withdrawn at "+location, func(t *testing.T) {
+			s, a := gameOfferServer(t, m)
+			if !submitGameOffer(t, s, a) {
+				t.Fatal("fresh offer rejected")
+			}
+			j := s.queue.jobs[0]
+			s.pending = &playback{pluginID: j.pluginID, pluginGeneration: j.pluginGeneration, topic: j.topic}
+			s.applyGame(game.State{Character: "SILENT", Location: location})
+			if len(s.queue.jobs) != 0 || s.pending != nil {
+				t.Fatal("withdrawn context retained queued or pending speech")
+			}
+		})
+	}
+	t.Run("legacy provider", func(t *testing.T) {
+		s, a := gameOfferServer(t, m)
+		s.game.state.Context = nil
+		if !submitGameOffer(t, s, a) || s.queue.jobs[0].topic.Kind != "plugin" {
+			t.Fatal("legacy offer changed")
+		}
+	})
+}
+
+// Intercept both the loopback model and the fixed speech URL in memory.
+// The synchronous transport also lets synctest advance time inside a request.
+type gameTransport func(http.ResponseWriter, *http.Request)
+
+func (f gameTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	w := httptest.NewRecorder()
+	f(w, r)
+	return w.Result(), nil
+}
+
+func TestGameContextWorkerBoundaries(t *testing.T) {
+	m := installGameProviders(t, sandbox(t), "selected-game")
+	for _, tc := range []struct {
+		name    string
+		wantTTS int
+		play    bool
+	}{
+		{"heartbeat", 1, true},
+		{"snapshot expires during model", 0, false},
+		{"event expires during speech", 1, false},
+		{"context withdrawn during model", 0, false},
+		{"provider switched during model", 0, false},
+		{"provider unloaded during speech", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, a := gameOfferServer(t, m)
+				if tc.name == "heartbeat" {
+					s.game.state.Context = validPluginContext(time.Now().Add(-13 * time.Second))
+				}
+				if !submitGameOffer(t, s, a) {
+					t.Fatal("fresh offer rejected")
+				}
+				// A queued offer uses the latest heartbeat at model dispatch.
+				now := time.Now()
+				used := validPluginContext(now)
+				used.Phase = "Combat"
+				if tc.name == "snapshot expires during model" {
+					used.ObservedAtMS = now.Add(-14 * time.Second).UnixMilli()
+					used.ExpiresAtMS = used.ObservedAtMS + 15000
+				}
+				if tc.name == "event expires during speech" {
+					at := now.Add(-8 * time.Second).UnixMilli()
+					used.Events = []game.RecentEvent{{ID: "event-1", Kind: "phase_change", Text: "battle", AtMS: at, AgeMS: used.ProjectedAtMS - at}}
+				}
+				state := s.game.state
+				state.Context = used
+				s.applyGame(state)
+				if tc.name == "heartbeat" {
+					// The offer-time snapshot expires, but the replacement is fresh.
+					time.Sleep(time.Second)
+				}
+				j, ok := s.take(time.Now())
+				if !ok {
+					t.Fatal("heartbeat dropped the job")
+				}
+				s.queue.generating = &j
+				models, voices := 0, 0
+				s.client.Transport = gameTransport(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/chat/completions" {
+						models++
+						if j.topic.GameContext != used {
+							t.Error("worker did not bind refreshed snapshot")
+						}
+						// A later heartbeat cannot renew the snapshot already sent.
+						state.Context = validPluginContext(time.Now())
+						if tc.name == "context withdrawn during model" {
+							state.Context = nil
+						}
+						s.updateGame(state)
+						switch tc.name {
+						case "snapshot expires during model":
+							time.Sleep(time.Second)
+						case "provider switched during model":
+							s.cancelPlugin(a.descriptor.ID, 0)
+							s.game.provider = "other-game"
+						}
+						fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"text\":\"继续探索。\"}"}}]}`)
+						return
+					}
+					voices++
+					switch tc.name {
+					case "event expires during speech":
+						time.Sleep(time.Millisecond)
+					case "provider unloaded during speech":
+						delete(s.runtimePlugins, a.descriptor.ID)
+						s.cancelPlugin(a.descriptor.ID, a.generation)
+					}
+					// Two empty MPEG frames, never sent to a player.
+					frames := make([]byte, 2*417)
+					copy(frames, []byte{0xff, 0xfb, 0x90, 0xc0})
+					copy(frames[417:], frames[:4])
+					json.NewEncoder(w).Encode(object{"audio_base64": frames})
+				})
+				s.generate(&j)
+				if models != 1 || voices != tc.wantTTS || (s.pending != nil) != tc.play || (len(s.cache) > 0) != tc.play || (s.queue.count > 0) != tc.play {
+					t.Fatalf("models=%d speech=%d pending=%t cache=%d count=%d", models, voices, s.pending != nil, len(s.cache), s.queue.count)
+				}
+				if s.queue.generating != nil || s.queue.cancel != nil {
+					t.Fatal("worker retained completed job")
+				}
+			})
+		})
+	}
 }
 
 func TestGameContextOnlyAttachesToSelectedFreshProviderOffer(t *testing.T) {
