@@ -14,9 +14,10 @@ async def main():
     out = bytearray()
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
-            out.extend(chunk["data"])
-            if len(out) > 4_000_000:
-                raise ValueError("audio_limit")
+            data = chunk["data"]
+            if len(out) + len(data) > 4_000_000:
+                sys.exit(65)  # Signal the audio limit to edgeOutput without writing stdout.
+            out.extend(data)
     sys.stdout.buffer.write(bytes(out))
 
 asyncio.run(main())

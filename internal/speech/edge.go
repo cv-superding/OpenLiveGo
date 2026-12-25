@@ -73,11 +73,11 @@ func edgeWithRunner(ctx context.Context, env map[string]string, text string, max
 	if ctx.Err() != nil {
 		return Audio{}, ctx.Err()
 	}
+	if errors.Is(err, errEdgeAudioLimit) || len(data) > maxAudioBytes {
+		return Audio{}, errEdgeAudioLimit
+	}
 	if err != nil {
 		return Audio{}, errors.New("Edge 在线语音失败：请检查 Python、edge-tts 和网络；未回退系统音色")
-	}
-	if len(data) > maxAudioBytes {
-		return Audio{}, errors.New("Edge: 音频超过限额")
 	}
 	duration, err := edgeMP3Duration(data)
 	if err != nil {
@@ -93,20 +93,32 @@ func edge(ctx context.Context, env map[string]string, text string, maxSeconds fl
 	return edgeWithRunner(ctx, env, text, maxSeconds, runEdge)
 }
 
+var errEdgeAudioLimit = errors.New("Edge: 音频超过限额")
+
 type edgeBuffer struct {
-	bytes.Buffer
-	limit int
+	// Embedding promotes ReadFrom and WriteString, bypassing Write's limit.
+	buf      bytes.Buffer
+	limit    int
+	cancel   func() error
+	exceeded bool
 }
+
+func (b *edgeBuffer) Len() int      { return b.buf.Len() }
+func (b *edgeBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 func (b *edgeBuffer) Write(p []byte) (int, error) {
 	if len(p) > b.limit-b.Len() {
-		return 0, errors.New("Edge output limit")
+		b.exceeded = true
+		if b.cancel != nil {
+			_ = b.cancel() // Closing the stdout pipe alone need not stop the child.
+		}
+		return 0, errEdgeAudioLimit
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 func edgeEnvironment(env []string) []string {
-	var out []string
+	out := []string{} // A nil Cmd.Env would inherit the entire parent environment.
 	for _, entry := range env {
 		k, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(k) {
@@ -131,11 +143,21 @@ func runEdge(ctx context.Context, s edgeSettings, payload []byte) ([]byte, error
 	cmd := exec.CommandContext(ctx, python, "-I", "-B", "-X", "utf8", "-c", edgeBridge)
 	cmd.Env = edgeEnvironment(os.Environ())
 	cmd.Stdin = bytes.NewReader(payload)
-	output := &edgeBuffer{limit: maxAudioBytes}
+	return edgeOutput(cmd)
+}
+
+func edgeOutput(cmd *exec.Cmd) ([]byte, error) {
+	output := &edgeBuffer{limit: maxAudioBytes, cancel: cmd.Cancel}
 	cmd.Stdout = output
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	// Run joins the copy goroutine but prefers the child's exit error.
+	// The bridge can also reject the stream before writing stdout (exit 65).
+	if output.exceeded || (cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 65) {
+		return nil, errEdgeAudioLimit
+	}
+	if err != nil {
 		return nil, err
 	}
 	return output.Bytes(), nil
@@ -144,28 +166,23 @@ func runEdge(ctx context.Context, s edgeSettings, payload []byte) ([]byte, error
 // Edge currently returns MPEG-2 Layer III, 24 kHz, 48 kb/s. Reject other
 // formats and incomplete frames instead of guessing duration from byte count.
 func edgeMP3Duration(data []byte) (float64, error) {
-	bitrates := [...]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}
-	rates := [...]int{22050, 24000, 16000, 0}
+	const rate = 24000
 	frames := 0
-	rate := 0
 	for len(data) > 0 {
 		if len(data) < 4 || data[0] != 0xff || data[1]&0xfe != 0xf2 || data[3]&3 == 2 {
 			return 0, errors.New("invalid edge MP3")
 		}
-		bitrate := bitrates[data[2]>>4]
-		sampleRate := rates[(data[2]>>2)&3]
-		if bitrate == 0 || sampleRate == 0 || rate != 0 && sampleRate != rate {
+		if data[2]&0xfc != 0x64 { // 48 kb/s, 24 kHz; ignore padding and private bits.
 			return 0, errors.New("unsupported edge MP3 format")
 		}
-		rate = sampleRate
-		size := 72000*bitrate/sampleRate + int(data[2]>>1&1)
+		size := 72000*48/rate + int(data[2]>>1&1)
 		if size > len(data) {
 			return 0, errors.New("truncated edge MP3")
 		}
 		data = data[size:]
 		frames++
 	}
-	if frames < 2 || rate == 0 {
+	if frames < 2 {
 		return 0, errors.New("empty edge MP3")
 	}
 	return float64(frames*576) / float64(rate), nil
