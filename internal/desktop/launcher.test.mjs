@@ -9,7 +9,7 @@ const bridge = script('bridge.js');
 
 // Run the actual launcher scripts with a small WebView message channel. No
 // browser, network requests, timers or user settings are needed for these tests.
-function desktop() {
+function desktop(go = true) {
   const calls = [];
   const listeners = new Map();
   const controls = new Map();
@@ -33,7 +33,7 @@ function desktop() {
   }
   const context = vm.createContext({window, document, Event});
   const run = source => vm.runInContext(source, context);
-  run(bridge);
+  if (go) run(bridge);
   run(launcher);
   return {window, calls, control, run};
 }
@@ -167,18 +167,93 @@ test('an invalid room is reported at the field without saving or changing panels
   assert.deepEqual(calls, []);
 });
 
-test('voice check ignores a delayed response after leaving the page', async () => {
+function voiceSettings(provider, draft = provider, go = true) {
+  const page = desktop(go);
+  const {run, window, control} = page;
+  const btn = control('btnTtsPreview');
+  btn.querySelector = () => null;
+  btn.addEventListener = (_, fn) => { btn.click = fn; };
+  control('ttsText').value = ' 合成测试文本 ';
+  control('set-env-TTS_PROVIDER').value = draft;
+  window.saved = provider;
+  window.sent = [];
+  run(`envOriginal = {TTS_PROVIDER: window.saved};
+    api = {tts_preview: async (...args) => { window.sent.push([...args]); return {ok:false}; }};
+    bindTtsPreview()`);
+  return {...page, btn};
+}
+
+test('settings asks before every Edge preview and sends nothing on cancellation', async () => {
+  const {btn, window} = voiceSettings('edge');
+  const prompts = [];
+  window.confirm = message => { prompts.push(message); return prompts.length === 2; };
+  await btn.click();
+  assert.deepEqual(window.sent, []);
+  assert.match(prompts[0], /微软/);
+  assert.match(prompts[0], /发送.*文本|文本.*发送/);
+  await btn.click();
+  await btn.click();
+  assert.equal(prompts.length, 3);
+  assert.deepEqual(window.sent.map(args => Array.from(args)), [['合成测试文本', 'edge']]);
+});
+
+test('settings never sends a voice draft or paid preview', async () => {
+  for (const [saved, draft] of [['edge', 'windows'], ['windows', 'edge'], ['elevenlabs', 'elevenlabs']]) {
+    const {btn, window, control} = voiceSettings(saved, draft);
+    await btn.click();
+    assert.deepEqual(window.sent, []);
+    assert.match(control('ttsResult').textContent, saved === draft ? /ElevenLabs/ : /保存/);
+  }
+});
+
+test('a rejected desktop engine is not displayed as a valid online selection', () => {
+  const field = `fieldHtml({key:'TTS_PROVIDER', kind:'select', value:'', set:true,
+    choices:['edge', 'elevenlabs', 'windows', 'tone']}, 'env')`;
+  assert.match(desktop().run(field), /<option value=""[^>]*selected/);
+  assert.match(desktop(false).run(field), /<option value="elevenlabs" selected/);
+});
+
+test('Edge voice and rate drafts cannot trigger an online preview', async () => {
+  for (const key of ['EDGE_TTS_VOICE', 'EDGE_TTS_RATE']) {
+    const {btn, window, control} = voiceSettings('edge');
+    window.confirm = () => true;
+    control(`set-env-${key}`).value = key === 'EDGE_TTS_RATE' ? '+7%' : 'zh-CN-XiaoyiNeural';
+    await btn.click();
+    assert.deepEqual(window.sent, []);
+    assert.match(control('ttsResult').textContent, /保存/);
+  }
+});
+
+test('offline settings bind the saved engine; Python still receives only text', async () => {
+  for (const engine of ['windows', 'tone']) {
+    const {btn, window} = voiceSettings(engine);
+    await btn.click();
+    assert.deepEqual(window.sent.map(args => Array.from(args)), [['合成测试文本', engine]]);
+  }
+  const {btn, window, run} = voiceSettings('edge', 'windows', false);
+  await btn.click();
+  assert.deepEqual(window.sent.map(args => Array.from(args)), [['合成测试文本']]);
+  assert.match(run('ttsPreviewHtml()'), /重启主播程序/);
+});
+
+test('home checks only the offline voice and ignores a delayed reply after leaving', async () => {
   const {window, run, control, calls} = desktop();
   const btn = control('btnVoiceCheck');
   const label = {textContent: '试听语音'};
   btn.querySelector = () => label;
-  const play = run(`api = window.pywebview.api; previewVoice($('btnVoiceCheck'), $('previewFeedback'), '')`);
+  btn.addEventListener = (_, fn) => { btn.click = fn; };
+  run(`api = window.pywebview.api; envOriginal = {TTS_PROVIDER: 'edge'};
+    document.querySelectorAll = () => []; document.createElement = () => ({});
+    $('previewActions').prepend = () => {};
+    for (const id of ['guideLlmBaseUrl', 'guideDeepseekKey', 'guideLlmModel', 'guideDouyinRoom']) $(id).before = () => {};
+    bindDesktopPrep()`);
+  const play = btn.click();
   assert.equal(btn.disabled, true);
-  assert.deepEqual(calls.map(c => [c.method, c.args]), [['tts_preview', ['']]]);
+  assert.deepEqual(calls.map(c => [c.method, c.args]), [['tts_check', []]]);
   run('stopVoicePreview()');
   window.dispatchEvent({type: 'message', data: JSON.stringify({id: calls[0].id, result: {ok: true, audioUrl: 'data:audio/wav;base64,'}})});
   await play;
-  assert.equal(label.textContent, '试听语音');
+  assert.match(label.textContent, /离线|本机/);
   assert.equal(btn.disabled, false);
   assert.equal(control('previewFeedback').hidden, true);
 });

@@ -2243,12 +2243,34 @@ function ttsPreviewHtml() {
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
     <p class="ep-test ep-wide" id="ttsResult" hidden></p>
-    <p class="ep-tip ep-wide">${goDesktop ? '试听使用已保存的语音引擎，最多 150 字；Edge 会把试听文本发送到微软在线语音服务。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
+    <p class="ep-tip ep-wide">${goDesktop ? '试听使用最新保存的设置，无需重启，最多 150 字。Edge 每次确认后才会把试听文本发送到微软。首页试音和本地预览保持离线。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
 }
 
 function bindTtsPreview() {
   const btn = $('btnTtsPreview');
-  if (btn) btn.addEventListener('click', () => previewVoice(btn, $('ttsResult'), $('ttsText').value.trim()));
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const out = $('ttsResult');
+    const text = $('ttsText').value.trim();
+    if (!goDesktop) return previewVoice(btn, out, () => api.tts_preview(text));
+    if (!api || btn.disabled) return;
+    const provider = envOriginal.TTS_PROVIDER;
+    const warn = message => {
+      out.hidden = false;
+      out.dataset.tone = 'bad';
+      out.textContent = message;
+    };
+    if (settingsLoading || $('btnSaveSettings').disabled) return warn('请等待设置读写完成后再试听。');
+    if (provider !== $('set-env-TTS_PROVIDER')?.value || (provider === 'edge' &&
+        ['EDGE_TTS_VOICE', 'EDGE_TTS_RATE'].some(key => $(`set-env-${key}`)?.value !== envOriginal[key]))) {
+      return warn('语音设置有改动，请先保存或重新读取后再试听。');
+    }
+    if (provider === 'elevenlabs') return warn('ElevenLabs 按用量计费，桌面版仅保存配置，不提供试听。');
+    if (!['windows', 'tone', 'edge'].includes(provider)) return warn('请选择支持的语音引擎并保存。');
+    if ([...text].length > 150) return warn('试听内容最多 150 字。');
+    if (provider === 'edge' && !window.confirm(`Edge 会将${text ? '本次试听文本' : '默认问候文本'}发送到微软在线语音服务。确定发送并试听？`)) return;
+    return previewVoice(btn, out, () => api.tts_preview(text, provider));
+  });
 }
 
 // 首页与设置共用一个播放器。切页后，不再播放之前发起的试听。
@@ -2259,7 +2281,7 @@ function stopVoicePreview() {
   previewAudio = null;
 }
 
-async function previewVoice(btn, out, text) {
+async function previewVoice(btn, out, synthesize) {
   if (!api || btn.disabled) return;
   stopVoicePreview();
   const request = voiceRequest;
@@ -2271,7 +2293,7 @@ async function previewVoice(btn, out, text) {
   delete out.dataset.tone;
   out.textContent = '正在合成…';
   try {
-    const r = await api.tts_preview(text);
+    const r = await synthesize();
     if (request !== voiceRequest) { out.hidden = true; return; }
     if (!r?.ok) {
       out.dataset.tone = 'bad';
@@ -2502,15 +2524,17 @@ function fieldHtml(f, scope) {
   const label = `<span>${esc(f.name)}${f.secret && f.set ? '<em class="hint">已设置 ' + esc(f.value) + '</em>' : ''}</span>`;
 
   if (f.kind === 'select') {
-    // 运行时缺省是 elevenlabs；界面别默认显示 edge，否则用户以为用的是免费引擎。
-    const selected = f.value || (f.key === 'TTS_PROVIDER' ? 'elevenlabs' : '');
+    // Go 已返回桌面默认值；被过滤的引擎不能冒充有效选项。Python 保留原缺省值。
+    const selected = f.value || (!goDesktop && f.key === 'TTS_PROVIDER' ? 'elevenlabs' : '');
+    const invalid = goDesktop && f.key === 'TTS_PROVIDER' && !selected
+      ? '<option value="" selected disabled>引擎无效，请重新选择</option>' : '';
     // choices 可以是纯字符串，也可以是 {value,label}：协议要显示中文，存进去必须是 systemone。
     const opts = (f.choices || [])
       .map((c) => (typeof c === 'object'
         ? `<option value="${esc(c.value)}"${c.value === selected ? ' selected' : ''}>${esc(c.label)}</option>`
         : `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`))
       .join('');
-    return `<label class="set-field" for="${id}">${label}<select id="${id}" data-scope="${scope}" data-key="${esc(f.key)}">${opts}</select></label>`;
+    return `<label class="set-field" for="${id}">${label}<select id="${id}" data-scope="${scope}" data-key="${esc(f.key)}">${invalid}${opts}</select></label>`;
   }
 
   // 抖音直播间：允许整段分享文案粘贴，额外给个「验证」按钮即时看能否认出房间
@@ -2653,7 +2677,7 @@ async function loadSettings(force = false, saved = false) {
 function ttsGroupHtml(fields) {
   const list = fields || [];
   const provider = list.find((f) => f.key === 'TTS_PROVIDER');
-  const current = String((provider && provider.value) || 'edge').toLowerCase();
+  const current = String(provider?.value || (goDesktop ? '' : 'edge')).toLowerCase();
   const edge = list.filter((f) => f.key.startsWith('EDGE_'));
   const eleven = list.filter((f) => f.key.startsWith('ELEVENLABS_'));
   const common = list.filter((f) => f !== provider && !f.key.startsWith('EDGE_') && !f.key.startsWith('ELEVENLABS_'));
@@ -2852,7 +2876,7 @@ async function saveSettings() {
       }
       if (!r.ok) failed = true;
       done.push(r.ok ? '用户配置已保存' : `用户配置：${r.message}`);
-      if (r.ok) appendLog('用户配置已保存，重启主播程序后生效', 'ok');
+      if (r.ok) appendLog(goDesktop ? r.message : '用户配置已保存，重启主播程序后生效', 'ok');
       else appendLog(`保存失败：${r.message}`, 'bad');
     }
     const persona = await savePersona();   // 人格卡单独保存，改了就立刻生效
@@ -5395,7 +5419,9 @@ function bindDesktopPrep() {
   $('desktopPrep').hidden = false;
   $('previewActions').prepend($('btnPrimary'));
   $('btnPrimary').disabled = true;
-  $('btnVoiceCheck').addEventListener('click', () => previewVoice($('btnVoiceCheck'), $('previewFeedback'), ''));
+  const voiceCheck = $('btnVoiceCheck');
+  voiceCheck.querySelector('span').textContent = '离线试音';
+  voiceCheck.addEventListener('click', () => previewVoice(voiceCheck, $('previewFeedback'), () => api.tts_check()));
   $('btnGuideSaveKey').className = 'btn btn-primary';
   for (const id of ['envGuideBadge', 'btnGuideSkip', 'envNext', 'setupStepper', 'healthFoot']) $(id).hidden = true;
   for (const node of document.querySelectorAll('#envSectionGuide > .health-strip, .env-guide-foot, .guide-panels')) node.hidden = true;

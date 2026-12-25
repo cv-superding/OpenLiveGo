@@ -84,6 +84,30 @@ func TestPreferencesReadsDoNotCreateFilesOrDispatchOtherMethods(t *testing.T) {
 	}
 }
 
+func TestPreferencesDesktopVoiceDefault(t *testing.T) {
+	root, dir := prefProject(t)
+	view := prefCall(t, root, "get_env_config", true)
+	var provider map[string]any
+	for _, group := range view["groups"].([]any) {
+		for _, item := range group.(map[string]any)["fields"].([]any) {
+			if field := item.(map[string]any); field["key"] == "TTS_PROVIDER" {
+				provider = field
+			}
+		}
+	}
+	if provider["value"] != "windows" || provider["set"] != false {
+		t.Errorf("desktop default must match offline preview, got %v", provider)
+	}
+	prefCall(t, root, "save_env_config", true, map[string]string{"BILI_ROOM_ID": "123"})
+	if strings.Contains(prefBytes(t, dir, ".env"), "TTS_PROVIDER") {
+		t.Fatal("an unrelated save must not persist an implicit voice default")
+	}
+	saved := prefCall(t, root, "save_env_config", true, map[string]string{"TTS_PROVIDER": "tone"})
+	if !strings.Contains(saved["message"].(string), "试听无需重启") {
+		t.Errorf("misleading voice save notice: %v", saved["message"])
+	}
+}
+
 const prefUnrelated = "\ufeff# untouched\r\nOTHER_OPT=PRIVATE\r\nDOUYIN_COOKIE='PRIVATE=a # x'\r\nBILI_SESSDATA=PRIVATE\r\n"
 const prefLegacy = "DEEPSEEK_HOST_API_KEY=fake-PRIVATE\r\nDEEPSEEK_BASE_URL=https://one.invalid/v1\r\nDEEPSEEK_HOST_MODEL=old\r\n"
 
@@ -193,6 +217,7 @@ func TestPreferencesRejectInvalidPatchBeforeChangingAnything(t *testing.T) {
 		{"AGNES_BASE_URL": "https://user:PRIVATE@x.invalid", "AGNES_API_KEY": "PRIVATE"},
 		{"AGNES_BASE_URL": "https://x.invalid?token=PRIVATE", "AGNES_API_KEY": "PRIVATE"},
 		{"TTS_PROVIDER": "edge", "EDGE_TTS_VOICE": "bad/voice"}, {"TTS_PROVIDER": "edge", "EDGE_TTS_RATE": "+200%"}, {"BILI_ROOM_ID": 15}, {"AGNES_IMAGE_MODEL": "${OTHER_OPT}"},
+		{"EDGE_TTS_PYTHON": "PRIVATE"}, {"EDGE_TTS_PROXY": "http://127.0.0.1:1234"},
 		{"ELEVENLABS_API_KEY": "\r\nPRIVATE"}, {"DOUYIN_COOKIE": "PRIVATE"}, {"OTHER_OPT": "PRIVATE"},
 		{"DEEPSEEK_ENDPOINTS": prefPool}, {"endpoints": []any{}},
 	} {

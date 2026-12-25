@@ -8,10 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/cv-superding/OpenLiveGo/internal/config"
 	"github.com/cv-superding/OpenLiveGo/internal/live"
+	"github.com/cv-superding/OpenLiveGo/internal/speech"
 )
 
 func testLauncher(t *testing.T) (*Launcher, string) {
@@ -48,6 +51,95 @@ func invoke(t *testing.T, app *Launcher, method string, params ...any) map[strin
 	}
 	return app.Call(context.Background(), method, args)
 }
+
+func TestTTSPreviewRejectsStaleHostSettings(t *testing.T) {
+	root, dir := prefProject(t)
+	prefPut(t, dir, "config.yaml", "{}")
+	// A running offline host keeps its own snapshot. No server is started.
+	app := &Launcher{root: root, host: &host{cfg: &config.Config{Env: map[string]string{"TTS_PROVIDER": "tone"}}}}
+	var calls []string
+	app.previewSAPI = func(_ context.Context, text string, _ float64) (speech.Audio, error) {
+		calls = append(calls, "windows:"+text)
+		return speech.Audio{Ext: ".wav", Data: []byte("mock")}, nil
+	}
+	app.previewSpeech = func(_ context.Context, _ *http.Client, env map[string]string, text string, offline bool, _ float64) (speech.Audio, error) {
+		if offline {
+			calls = append(calls, "tone:"+text)
+			return speech.Audio{Ext: ".wav", Data: []byte("mock")}, nil
+		}
+		calls = append(calls, env["TTS_PROVIDER"]+":"+env["EDGE_TTS_VOICE"]+":"+env["EDGE_TTS_RATE"]+":"+text)
+		return speech.Audio{Ext: ".mp3", Data: []byte("mock")}, nil
+	}
+	check := func(want, method string, args ...any) {
+		t.Helper()
+		calls = nil
+		out := invoke(t, app, method, args...)
+		if want == "" {
+			if len(calls) != 0 || out["ok"] != false || out["audioUrl"] != nil || out["message"] == "" {
+				t.Errorf("%s %v: expected rejection without synthesis, got %v, calls %v", method, args, out, calls)
+			}
+			return
+		}
+		mime := "audio/wav"
+		if strings.HasPrefix(want, "edge:") {
+			mime = "audio/mpeg"
+		}
+		if len(calls) != 1 || calls[0] != want || out["ok"] != true || out["audioUrl"] != "data:"+mime+";base64,bW9jaw==" {
+			t.Errorf("%s: want %s, got %v, calls %v", method, want, out, calls)
+		}
+	}
+	check("windows:你好，欢迎来到 OpenLive！", "tts_preview", "", "windows")
+	for _, provider := range []string{"elevenlabs", "edge"} {
+		prefCall(t, root, "save_env_config", true, map[string]string{"TTS_PROVIDER": provider})
+		check("", "tts_preview", "合成测试文本")
+	}
+	prefCall(t, root, "save_env_config", true, map[string]string{"EDGE_TTS_VOICE": "zh-CN-XiaoyiNeural", "EDGE_TTS_RATE": "+7%"})
+	check("windows:你好，欢迎来到 OpenLive！", "tts_check")
+	check("", "tts_check", "自定义文本")
+	check("", "tts_preview", "文本", "windows")
+	check("edge:zh-CN-XiaoyiNeural:+7%:文本", "tts_preview", "文本", "edge")
+	prefCall(t, root, "save_env_config", true, map[string]string{"TTS_PROVIDER": "tone"})
+	app.host.cfg.Env["TTS_PROVIDER"] = "edge"
+	check("", "tts_preview", "文本", "edge")
+	check("tone:文本", "tts_preview", "文本", "tone")
+}
+
+func TestTTSPreviewFailsClosed(t *testing.T) {
+	root, dir := prefProject(t)
+	app := &Launcher{root: root}
+	app.previewSAPI = func(context.Context, string, float64) (speech.Audio, error) {
+		t.Error("unexpected SAPI fallback")
+		return speech.Audio{}, nil
+	}
+	app.previewSpeech = func(context.Context, *http.Client, map[string]string, string, bool, float64) (speech.Audio, error) {
+		t.Error("unexpected synthesis")
+		return speech.Audio{}, nil
+	}
+	reject := func(args ...any) {
+		t.Helper()
+		out := invoke(t, app, "tts_preview", args...)
+		msg, _ := out["message"].(string)
+		if out["ok"] != false || out["audioUrl"] != nil || msg == "" || strings.Contains(msg, root) || strings.Contains(msg, "PRIVATE") {
+			t.Errorf("expected safe rejection for %v, got %v", args, out)
+		}
+	}
+	reject("文本", "windows") // missing config.yaml
+	prefPut(t, dir, "config.yaml", "{}")
+	for _, provider := range []string{"PRIVATE", "elevenlabs"} {
+		prefPut(t, dir, ".env", "TTS_PROVIDER="+provider+"\nELEVENLABS_API_KEY=PRIVATE\nELEVENLABS_VOICE_ID=abc")
+		reject("文本", strings.ToLower(provider))
+		reject("文本", "windows")
+	}
+	prefPut(t, dir, ".env", "TTS_PROVIDER=edge\nOTHER=\"unfinished")
+	reject("文本", "edge")
+	prefPut(t, dir, ".env", "TTS_PROVIDER=edge")
+	reject()
+	reject(nil, "edge")
+	reject("文本", true)
+	reject("文本", "edge", map[string]string{"EDGE_TTS_PYTHON": "PRIVATE"})
+	reject(strings.Repeat("字", 151), "edge")
+}
+
 func TestWindowAndHostHaveSeparateLifetimes(t *testing.T) {
 	app, base := testLauncher(t)
 	if invoke(t, app, "get_status")["ok"] != false {

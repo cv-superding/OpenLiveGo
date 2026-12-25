@@ -64,6 +64,8 @@ type Launcher struct {
 	open          func(string) error
 	pick          func(string) string
 	pickFile      func(string) (string, error)
+	previewSAPI   func(context.Context, string, float64) (speech.Audio, error)
+	previewSpeech func(context.Context, *http.Client, map[string]string, string, bool, float64) (speech.Audio, error)
 	pendingUpload *pendingPluginUpload
 }
 
@@ -75,12 +77,65 @@ type host struct {
 	done   chan struct{}
 }
 
+const previewGreeting = "你好，欢迎来到 OpenLive！"
+
+func previewResult(audio speech.Audio, err error) map[string]any {
+	if err != nil {
+		return failure("无法试听：" + err.Error())
+	}
+	mime := "application/octet-stream"
+	if audio.Ext == ".mp3" {
+		mime = "audio/mpeg"
+	} else if audio.Ext == ".wav" {
+		mime = "audio/wav"
+	}
+	return map[string]any{"ok": true, "audioUrl": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(audio.Data)}
+}
+
+func (l *Launcher) previewVoice(ctx context.Context, args []json.RawMessage) map[string]any {
+	var input *string // Only an explicit empty string requests the greeting, not JSON null.
+	if len(args) != 2 || !utf8.Valid(args[0]) || json.Unmarshal(args[0], &input) != nil || input == nil || strings.ContainsRune(*input, 0) {
+		return failure("试听参数不正确，请从设置页重新发起")
+	}
+	text := *input
+	if text == "" {
+		text = previewGreeting
+	}
+	if utf8.RuneCountInString(text) > 150 {
+		return failure("试听内容最多 150 字")
+	}
+	// The editor rejects linked or malformed settings that config.Load may accept.
+	// Never use the running host's snapshot or let the UI override the saved engine.
+	if preferencesCall(l.root, "get_env_form", nil)["ok"] != true {
+		return failure("无法读取已保存的语音设置，请检查配置后重试")
+	}
+	cfg, err := config.Load(l.root, l.custom, l.port)
+	if err != nil {
+		return failure("无法读取已保存的语音设置，请检查配置后重试")
+	}
+	saved := prefEnv(cfg.Env).provider()
+	if saved != arg(args, 1) {
+		return failure("语音引擎与已保存的设置不一致，请保存或重新读取后再试听")
+	}
+	switch saved {
+	case "windows":
+		return previewResult(l.previewSAPI(ctx, text, 30))
+	case "tone":
+		return previewResult(l.previewSpeech(ctx, nil, cfg.Env, text, true, 30))
+	case "edge":
+		return previewResult(l.previewSpeech(ctx, nil, cfg.Env, text, false, 30))
+	default:
+		return failure("桌面版不支持试听该语音引擎，未发送文本")
+	}
+}
+
 func NewLauncher(root, custom string, port int, opt live.Options) *Launcher {
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
 	manager, _ := plugins.Load(root)
 	return &Launcher{root: root, custom: custom, port: port, options: opt, plugins: manager,
+		previewSAPI: winvoice.Synthesize, previewSpeech: speech.Synthesize,
 		relay: relayControl{service: relay.New(root)}}
 }
 
@@ -257,46 +312,13 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 			return failure("无法打开预览")
 		}
 		return success("已打开形象预览")
+	case "tts_check":
+		if len(args) != 0 {
+			return failure("本机语音测试无需参数")
+		}
+		return previewResult(l.previewSAPI(ctx, previewGreeting, 30))
 	case "tts_preview":
-		text := arg(args, 0)
-		if text == "" {
-			text = "你好，欢迎来到 OpenLive！"
-		}
-		if utf8.RuneCountInString(text) > 150 {
-			return failure("试听内容最多 150 字")
-		}
-		var cfg *config.Config
-		if l.host != nil {
-			cfg = l.host.cfg
-		} else {
-			cfg, _ = config.Load(l.root, l.custom, l.port)
-		}
-		provider := "windows"
-		if cfg != nil {
-			if p := strings.ToLower(strings.TrimSpace(cfg.Env["TTS_PROVIDER"])); p != "" {
-				provider = p
-			}
-		}
-		var audio speech.Audio
-		var err error
-		switch provider {
-		case "edge":
-			audio, err = speech.Synthesize(ctx, nil, cfg.Env, text, false, 30)
-		case "tone":
-			audio, err = speech.Synthesize(ctx, nil, cfg.Env, text, true, 30)
-		default:
-			audio, err = winvoice.Synthesize(ctx, text, 30)
-		}
-		if err != nil {
-			return failure("无法试听：" + err.Error())
-		}
-		mime := "application/octet-stream"
-		if audio.Ext == ".mp3" {
-			mime = "audio/mpeg"
-		} else if audio.Ext == ".wav" {
-			mime = "audio/wav"
-		}
-		return map[string]any{"ok": true, "audioUrl": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(audio.Data)}
+		return l.previewVoice(ctx, args)
 	case "get_runtime_config", "save_runtime_config", "get_obs_config", "save_obs_config", "detect_paths", "make_obs_scene":
 		var cfg *config.Config
 		if l.host != nil {

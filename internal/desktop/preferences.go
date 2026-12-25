@@ -91,6 +91,15 @@ func preferencesCall(root string, method string, args []json.RawMessage) map[str
 	}
 	result := env.flags(models.primary(env))
 	result["message"] = "配置已保存，重启主播程序后生效"
+	for key := range updates {
+		if key == "TTS_PROVIDER" || strings.HasPrefix(key, "EDGE_TTS_") || strings.HasPrefix(key, "ELEVENLABS_") {
+			result["message"] = "配置已保存，设置页试听无需重启，本地预览仍使用离线语音"
+			if env.provider() == "elevenlabs" {
+				result["message"] = "配置已保存，桌面版不提供 ElevenLabs 试听，本地预览仍使用离线语音"
+			}
+			break
+		}
+	}
 	return result
 }
 
@@ -157,7 +166,7 @@ var prefGroups = []struct {
 	fields          []prefField
 }{
 	{"ai", "主播 AI", "OpenAI 兼容接口；更换地址时需重新填写密钥", nil},
-	{"tts", "语音", "edge 使用微软在线神经语音；windows 使用本机 SAPI；tone 为测试音", []prefField{
+	{"tts", "语音", "windows 为本机 SAPI（桌面默认），tone 为离线测试音。Edge 需联网，ElevenLabs 仅保存配置，不提供桌面试听。", []prefField{
 		{"TTS_PROVIDER", "语音引擎", "select"},
 		{"EDGE_TTS_VOICE", "Edge 中文音色", "select"},
 		{"EDGE_TTS_RATE", "Edge 语速", "text"},
@@ -398,10 +407,10 @@ func (rows prefModels) visible(env prefEnv) prefModels {
 }
 
 func (env prefEnv) provider() string {
-	if v := strings.ToLower(env["TTS_PROVIDER"]); v != "" {
+	if v := strings.ToLower(strings.TrimSpace(env["TTS_PROVIDER"])); v != "" {
 		return v
 	}
-	return "elevenlabs"
+	return "windows" // Desktop preview only; never write this implicit default to .env.
 }
 
 func (env prefEnv) flags(primary prefEndpoint) map[string]any {
