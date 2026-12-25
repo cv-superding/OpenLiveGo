@@ -351,6 +351,8 @@ func (m *Manager) discover(r *os.Root) {
 		p := &plugin{name: id, kind: "wasm", err: err}
 		if err == nil {
 			p = pluginFromPackage(pkg)
+			rec.syncGrants(pkg.Manifest.GoRuntime)
+			m.packages[id] = rec
 		}
 		m.catalog[id] = p
 	}
@@ -412,7 +414,7 @@ func (m *Manager) InstallPackage(data []byte, ref PackageRef) error {
 		return err
 	}
 	nextPackages := maps.Clone(m.packages)
-	rec := PackageRecord{Current: ref, Config: old.Config, KV: old.KV, Grants: old.Grants, HealthySHA256: old.HealthySHA256, FailedSHA256: old.FailedSHA256, FailedVersion: old.FailedVersion}
+	rec := PackageRecord{Current: ref, Config: old.Config, KV: old.KV, HealthySHA256: old.HealthySHA256, FailedSHA256: old.FailedSHA256, FailedVersion: old.FailedVersion}
 	if exists {
 		previous := old.Current
 		rec.Previous = &previous
@@ -429,11 +431,11 @@ func (m *Manager) InstallPackage(data []byte, ref PackageRef) error {
 	if !exists {
 		next[ref.ID] = false
 	}
-	if pkg.Manifest.GoRuntime != nil {
-		if old.ApprovedSHA256 == old.Current.SHA256 && old.ApprovedSHA256 != "" && granted(rec.Grants, pkg.Manifest.GoRuntime.Capabilities) {
+	if runtime := pkg.Manifest.GoRuntime; runtime != nil {
+		if m.authorized(ref.ID) && granted(m.catalog[ref.ID].pkg.Manifest.GoRuntime.Capabilities, runtime.Capabilities) {
 			rec.ApprovedSHA256 = ref.SHA256
+			rec.Grants = slices.Clone(runtime.Capabilities)
 		} else {
-			rec.Grants = nil
 			next[ref.ID] = false
 		}
 	}
@@ -468,13 +470,14 @@ func (m *Manager) Rollback(id string) error {
 	rec.Current, rec.Previous = *rec.Previous, &previous
 	next := maps.Clone(m.installed)
 	if old := rec.PreviousActivation; old != nil {
-		rec.ApprovedSHA256, rec.Grants, rec.Config = old.ApprovedSHA256, slices.Clone(old.Grants), cloneObject(old.Config)
+		rec.ApprovedSHA256, rec.Grants, rec.Config = old.ApprovedSHA256, old.Grants, cloneObject(old.Config)
 	} else {
 		rec.ApprovedSHA256, rec.Grants = "", nil
 	}
 	rec.PreviousActivation = activation
-	if runtime := pkg.Manifest.GoRuntime; runtime != nil {
-		if rec.ApprovedSHA256 != rec.Current.SHA256 || !granted(rec.Grants, runtime.Capabilities) {
+	rec.syncGrants(pkg.Manifest.GoRuntime)
+	if pkg.Manifest.GoRuntime != nil {
+		if rec.ApprovedSHA256 == "" {
 			next[id] = false
 		}
 		config, err := validateConfig(pkg.Manifest.ConfigSchema, rec.Config)
@@ -491,6 +494,16 @@ func (m *Manager) Rollback(id string) error {
 	m.installed, m.packages = next, packages
 	m.catalog[id] = pluginFromPackage(pkg)
 	return nil
+}
+
+// Older releases could retain removed grants in both current and rollback records.
+// Keep an exact approval only for capabilities declared by the verified package.
+func (rec *PackageRecord) syncGrants(runtime *RuntimeSpec) {
+	if runtime == nil || rec.ApprovedSHA256 != rec.Current.SHA256 || !granted(rec.Grants, runtime.Capabilities) {
+		rec.ApprovedSHA256, rec.Grants = "", nil
+		return
+	}
+	rec.Grants = slices.Clone(runtime.Capabilities)
 }
 
 func granted(grants, required []string) bool {
