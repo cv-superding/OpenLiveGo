@@ -36,7 +36,7 @@ GO_FILES = {
                         'market_runtime_test market_test metadata package state validation_test wasm_validation_test',
     'internal/pluginruntime': 'abi runtime_test',
     'internal/relay': 'child_other child_windows package relay relay_test',
-    'internal/speech': 'elevenlabs mp3 speech speech_test visemes visemes_test',
+    'internal/speech': 'edge edge_online_test edge_test elevenlabs mp3 speech speech_test visemes visemes_test',
     'sdk/plugin': 'abi_native abi_wasm plugin',
     'internal/startup': 'error_other error_windows icon_windows_test root root_test',
     'internal/winvoice': 'sapi_windows sapi_windows_test stub winvoice winvoice_test',
@@ -69,6 +69,7 @@ def source_paths():
         internal/desktop/bridge.js internal/desktop/launcher.test.mjs internal/live/uitest/subtitle.test.mjs
         internal/live/ui/index.html internal/live/ui/console.css internal/live/ui/console.js
         internal/live/ui/studio.css internal/live/ui/studio.js
+        internal/speech/edge_bridge.py
         dafeiyu-vtuber/LICENSE dafeiyu-vtuber/third_party/Open-LLM-VTuber/LICENSE
         dafeiyu-vtuber/third_party/sts2-coach/LICENSE plugins/go/livego/plugin.json plugins/go/livego/README.md
         licenses/wazero-LICENSE docs/GO.md docs/GO_PLUGINS.md plugins/README.md
@@ -164,7 +165,7 @@ def add_plugins(files, icon):
         files[base + 'plugin.json'] = json_bytes(manifest)
         files[base + 'icon.png'] = icon
         files[base + 'README.md'] = (f"# {manifest['name']}\n\n{manifest['description']}\n\n"
-                                     '在插件市场安装后单独启用。Go 版不执行 Python 脚本。\n').encode()
+                                     '在插件市场安装后单独启用。Go 版不执行插件包内的 Python 脚本。\n').encode()
 
 
 def encode(image, fmt='PNG', **options):
@@ -271,7 +272,8 @@ README = r'''# OpenLiveGo · 大肥鱼直播助手
 
 [项目主页](https://github.com/cv-superding/OpenLiveGo) · [LiveGo 本机中转](plugins/go/livego/README.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-本包只提供 Go 版，构建和运行均无需 Python。
+本包只提供 Go 版，构建和离线彩排无需 Python。
+可选的 `-tts edge` 需要联网、Python 3.10+ 和 `edge-tts`，会将台词发送给微软在线语音服务。可用 `EDGE_TTS_PYTHON` 指定解释器的绝对路径，详见 [Go 使用说明](docs/GO.md)。
 
 ## 在 Windows 上启动
 
@@ -310,6 +312,7 @@ NOTICES = '''# OpenLiveGo 源码包的授权范围
 本包的自有代码、文档、泡泡鱼图层、桌宠、图标和启动器示例图按根目录 [MIT 许可证](LICENSE) 提供。分发时请保留适用的版权和许可原文。
 
 - 大肥鱼主播及叠层代码沿用 [FAYER-0610 的 MIT 许可](dafeiyu-vtuber/LICENSE)。其许可原文提及的两套非商用形象和 Python 依赖均未收录。
+- 可选的 Edge 在线语音仅内嵌[桥接脚本](internal/speech/edge_bridge.py)，不随包分发 Python 解释器或 `edge-tts`。
 - 保留上游语音适配来源的 MIT 声明，包括 [Open-LLM-VTuber](dafeiyu-vtuber/third_party/Open-LLM-VTuber/LICENSE) 和 [sts2-coach](dafeiyu-vtuber/third_party/sts2-coach/LICENSE)。
 - 17 个内置插件清单均声明 MIT 并附独立 `LICENSE`。互动包和数据包保留 DaFeiYu-Live contributors 的版权声明；游戏适配器、报时、打卡和两个人设包由 cv-superding and OpenLiveGo contributors 声明。说明、人设示例和游戏数据为本包新编；未收录原 Python 插件、抖音采集组件或第三方游戏服务。
 - [LiveGo 0.0.20](https://github.com/gwuhaolin/livego/releases/tag/0.0.20) © 2017 吴浩麟，采用独立 MIT 许可。包内只提供 OpenLive 适配器。上游程序和许可随可选下载的官方压缩包提供。

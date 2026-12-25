@@ -95,7 +95,7 @@ class CandidateTest(unittest.TestCase):
             self.assertTrue(all(n.startswith('OpenLiveGo/') for n in names))
         for name in self.files:
             path = PurePosixPath(name)
-            self.assertNotIn(path.suffix, {'.exe', '.syso', '.webm', '.zip', '.gz'})
+            self.assertNotIn(path.suffix.lower(), {'.exe', '.syso', '.webm', '.zip', '.gz', '.wasm', '.pyc', '.pyo', '.pyw'})
             self.assertFalse(set(path.parts) & {'..', '.git', '.env', 'vendor', 'runtime',
                                                 'dsh-whale', 'whale-maid', 'launcher_settings.json'}, name)
             self.assertFalse(name.startswith('dafeiyu-vtuber/memory/'), name)
@@ -175,6 +175,22 @@ class CandidateTest(unittest.TestCase):
         self.assertLessEqual(display['anchorX'] + (right - canvas['anchorX']) * scale, 1920 - 24)
         self.assertLessEqual(display['anchorY'] + (bottom - canvas['anchorY']) * scale, 1080 - 24)
 
+    def test_edge_sources_and_embedded_bridge_match_head(self):
+        for name in ('edge.go', 'edge_test.go', 'edge_online_test.go', 'edge_bridge.py'):
+            path = 'internal/speech/' + name
+            with self.subTest(path=path):
+                self.assertTrue(path in self.files, path)
+                self.assertEqual(self.files[path], subprocess.check_output(
+                    ['git', '--no-replace-objects', 'show', f'HEAD:{path}'], cwd=ROOT))
+                if name == 'edge.go':
+                    self.assertIn(b'//go:embed edge_bridge.py', self.files[path].splitlines())
+
+    def test_edge_runtime_requirements(self):
+        readme = self.files['README.md'].decode()
+        self.assertNotIn('构建和运行均无需 Python', readme)
+        for term in ('-tts edge', '联网', 'Python 3.10+', 'edge-tts'):
+            self.assertIn(term, readme)
+
     def test_plugins_include_data_and_not_legacy_impls(self):
         plugins = [f for f in self.files if f.startswith('plugins/') and f.endswith('/plugin.json')]
         self.assertIn('plugins/go/livego/plugin.json', plugins)
@@ -185,11 +201,18 @@ class CandidateTest(unittest.TestCase):
                 if filename := manifest.get(field):
                     self.assertIn(str(PurePosixPath(name).with_name(filename)), self.files)
             if manifest.get('entry'):
-                entry = str(PurePosixPath(name).with_name(manifest['entry']))
-                self.assertTrue(self.files[entry].startswith(b'# Metadata stub'))
+                self.assertEqual(manifest['entry'], 'plugin.py')
             if manifest['id'] == 'game-minecraft':
                 self.assertNotIn(b'minecraft_status.py', self.files[name])
-        self.assertEqual(sum(n.endswith('.py') for n in self.files), 8)
+        bridge = 'internal/speech/edge_bridge.py'
+        stubs = {f'plugins/builtin/{plugin}/plugin.py' for plugin in (
+            'break-reminder', 'chat-milestones', 'stream-welcome', 'hourly-chime', 'keyword-checkin',
+            'game-ats', 'game-ets2', 'game-minecraft',
+        )}
+        self.assertEqual({n for n in exporter.source_paths() if n.lower().endswith('.py')}, {bridge})
+        self.assertEqual({n for n in self.files if n.lower().endswith('.py')}, stubs | {bridge})
+        for path in stubs:
+            self.assertEqual(self.files[path], b'# Metadata stub only. OpenLive implements this plugin in Go.\n', path)
         self.assertEqual(sum(n.endswith('/LICENSE') and n.startswith('plugins/') for n in self.files), 17)
         for name in plugins:
             manifest = json.loads(self.files[name])
