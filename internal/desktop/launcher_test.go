@@ -202,6 +202,73 @@ func TestWindowAndHostHaveSeparateLifetimes(t *testing.T) {
 	}
 }
 
+func TestFolderSelectionDoesNotSaveAfterCancellationOrClose(t *testing.T) {
+	for _, closeLauncher := range []bool{false, true} {
+		name := "cancel"
+		if closeLauncher {
+			name = "close"
+		}
+		t.Run(name, func(t *testing.T) {
+			app, _ := testLauncher(t)
+			const original = `{"other":{"untouched":true}}`
+			settings := filepath.Join(app.root, "launcher_settings.json")
+			layoutTestWrite(t, settings, original)
+			path := filepath.Join(t.TempDir(), "OBS Studio")
+			layoutTestWrite(t, filepath.Join(path, "bin", "64bit", "obs64.exe"), "test executable, never run")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var closeDone chan struct{}
+			app.pick = func(string) string {
+				if !closeLauncher {
+					cancel()
+					return path
+				}
+				closeDone = make(chan struct{})
+				go func() {
+					app.Close()
+					close(closeDone)
+				}()
+				deadline := time.NewTimer(5 * time.Second)
+				defer deadline.Stop()
+				tick := time.NewTicker(time.Millisecond)
+				defer tick.Stop()
+				for {
+					if app.mu.TryLock() {
+						closed := app.closed
+						app.mu.Unlock()
+						if closed {
+							return path
+						}
+					}
+					select {
+					case <-deadline.C:
+						t.Error("folder picker blocked the launcher from marking itself closed")
+						return path
+					case <-tick.C:
+					}
+				}
+			}
+			args := []json.RawMessage{json.RawMessage(`"obs"`)}
+			if result := app.Call(ctx, "choose_folder", args); result["ok"] != false {
+				t.Error("cancelled folder selection was accepted")
+			}
+			if layoutTestRead(t, settings) != original {
+				t.Error("cancelled folder selection changed settings")
+			}
+			if _, err := os.Stat(filepath.Join(app.root, "dafeiyu-vtuber/runtime/launcher_settings.json.bak")); !os.IsNotExist(err) {
+				t.Error("cancelled folder selection rotated the settings backup", err)
+			}
+			if closeDone != nil {
+				select {
+				case <-closeDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("launcher close did not finish after the picker returned")
+				}
+			}
+		})
+	}
+}
+
 func TestBrowserRequiresExplicitPreviewOfRunningHost(t *testing.T) {
 	app, base := testLauncher(t)
 	var opened []string

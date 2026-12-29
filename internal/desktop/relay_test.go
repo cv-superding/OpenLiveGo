@@ -131,6 +131,44 @@ func TestRelayCodeRequiresExplicitRequestAndStopsWithOwner(t *testing.T) {
 	}
 }
 
+func TestRelayStatusStopsWhenAnotherLauncherDisablesOrRemovesPlugin(t *testing.T) {
+	for _, action := range []string{"disable", "uninstall", "corrupt-record"} {
+		t.Run(action, func(t *testing.T) {
+			app := relayLauncher(t)
+			r := &testRelay{}
+			app.relay.service = r
+			enableRelay(t, app)
+			if result := invoke(t, app, "start_relay"); result["ok"] != true || !r.state.Running {
+				t.Fatal("fake relay did not start")
+			}
+			r.state.Receiving = true
+			other := extensionManager(t, app.root)
+			switch action {
+			case "disable":
+				extensionRequest(t, app.root, other, false, true, "set_plugin_enabled", "livego", false)
+			case "uninstall":
+				extensionRequest(t, app.root, other, false, true, "uninstall_plugin", "livego")
+			case "corrupt-record":
+				extensionPut(t, filepath.Join(app.root, "dafeiyu-vtuber/runtime/go-plugins.json"), "{")
+			}
+			status := invoke(t, app, "get_relay_status")
+			if r.state.Running || r.state.Receiving || app.relay.done != nil {
+				t.Error("status polling left a relay active after its plugin became unavailable")
+			}
+			if action == "corrupt-record" {
+				if status["ok"] != false {
+					t.Error("status polling accepted an unreadable plugin record")
+				}
+			} else if status["ok"] != true || status["enabled"] != false || status["running"] != false || status["receiving"] != false || status["server"] != "" {
+				t.Error("status polling reported a stale enabled or running relay")
+			}
+			if action == "uninstall" && status["installed"] != false {
+				t.Error("status polling reported a stale installation")
+			}
+		})
+	}
+}
+
 // This opt-in exercise uses the same bridge and fixed ports as the EXE.
 func TestRelayDesktopRelease(t *testing.T) {
 	path := os.Getenv("OPENLIVE_TEST_LIVEGO")

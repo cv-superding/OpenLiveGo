@@ -291,7 +291,7 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		}
 		return out
 	case "choose_folder":
-		return l.chooseFolder(arg(args, 0))
+		return l.chooseFolder(ctx, arg(args, 0))
 	case "choose_plugin_package":
 		if len(args) != 0 {
 			return failure("插件参数无效")
@@ -397,7 +397,7 @@ func (h *host) control(ctx context.Context, method string, args []json.RawMessag
 	}
 }
 
-func (l *Launcher) chooseFolder(kind string) map[string]any {
+func (l *Launcher) chooseFolder(ctx context.Context, kind string) map[string]any {
 	if l.pick == nil || (kind != "obs" && kind != "companion") {
 		return failure("不支持此程序路径")
 	}
@@ -405,7 +405,13 @@ func (l *Launcher) chooseFolder(kind string) map[string]any {
 	if err != nil {
 		return failure(err.Error())
 	}
-	path := l.pick(kind)
+	pick := l.pick
+	l.mu.Unlock()
+	path := pick(kind)
+	l.mu.Lock()
+	if l.closed || ctx.Err() != nil {
+		return failure("路径选择已取消")
+	}
 	if path == "" {
 		return map[string]any{"ok": false, "cancelled": true}
 	}

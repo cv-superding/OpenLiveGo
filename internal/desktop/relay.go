@@ -58,19 +58,31 @@ func (l *Launcher) relayCall(ctx context.Context, method string, args []json.Raw
 		r.stop()
 	}
 	if l.plugins == nil {
+		r.stop()
+		return failure("无法读取 Go 插件记录，请检查 runtime/go-plugins.json")
+	}
+	// Another launcher may have changed the record. Polling must stop an
+	// unavailable adapter too, rather than keep reporting its cached state.
+	current, err := plugins.Load(l.root)
+	if err != nil {
+		r.stop()
 		return failure("无法读取 Go 插件记录，请检查 runtime/go-plugins.json")
 	}
 	var item map[string]any
-	for _, row := range l.plugins.List() {
+	for _, row := range current.List() {
 		if row["id"] == plugins.LiveGoID {
 			item = row
 			break
 		}
 	}
 	if item == nil || item["error"] != nil {
+		r.stop()
 		return failure("找不到有效的 LiveGo 适配器，请检查 plugins/go/livego")
 	}
-	enabled := l.plugins.Enabled(plugins.LiveGoID)
+	enabled := current.Enabled(plugins.LiveGoID)
+	if !enabled {
+		r.stop()
+	}
 	r.checkDownload()
 	if method != "get_relay_status" && method != "stop_relay" {
 		if !enabled {
@@ -78,12 +90,6 @@ func (l *Launcher) relayCall(ctx context.Context, method string, args []json.Raw
 		}
 		if r.done != nil {
 			return failure("正在下载 LiveGo 组件，请稍候")
-		}
-		// Another window may have disabled the adapter since this one opened.
-		current, err := plugins.Load(l.root)
-		if err != nil || !current.Enabled(plugins.LiveGoID) {
-			r.stop()
-			return failure("LiveGo 插件状态已变化，请重新打开启动器")
 		}
 	}
 	switch method {
