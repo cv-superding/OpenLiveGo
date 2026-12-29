@@ -27,6 +27,7 @@ let envEditorBusy = false;
 let envEditorSeq = 0;
 let envEditorLoaded = false;
 let envFormLoaded = false;
+let envFormLoadSeq = 0;
 let guideActive = '';
 let guideAuto = true;
 let envSection = 'guide';
@@ -2951,20 +2952,18 @@ async function loadNetwork() {
     if (note) note.textContent = '网络设置下次启动主播程序时生效。更改服务端口后，请重新导出场景并在 OBS 中手动导入。';
   }
   const seq = ++networkLoadSeq;
-  const before = goDesktop && JSON.stringify(readNetworkForm());
+  const before = JSON.stringify(readNetworkForm());
   try {
     const data = await api.get_runtime_config();
-    if (goDesktop) {
-      if (seq !== networkLoadSeq) return;
-      if (before !== JSON.stringify(readNetworkForm())) {
-        hint.textContent = '读取期间有新修改，已保留输入。请重新读取后再保存。';
-        return;
-      }
+    if (seq !== networkLoadSeq) return;
+    if (before !== JSON.stringify(readNetworkForm())) {
+      hint.textContent = '读取期间有新修改，已保留输入。请重新读取后再保存。';
+      return;
     }
     if (data && data.ok) fillNetwork(data);
     else if (hint) hint.textContent = (data && data.message) || '读不到网络设置';
   } catch (err) {
-    if (hint && (!goDesktop || seq === networkLoadSeq)) hint.textContent = `读不到网络设置：${err}`;
+    if (hint && seq === networkLoadSeq) hint.textContent = `读不到网络设置：${err}`;
   }
 }
 
@@ -3059,7 +3058,7 @@ async function saveNetwork() {
     appendLog(error, 'bad');
     return;
   }
-  if (goDesktop) networkLoadSeq += 1;
+  networkLoadSeq += 1;
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnSaveNetwork');
@@ -3081,13 +3080,15 @@ async function saveNetwork() {
     }
     appendLog(result.message || '', result.ok ? 'ok' : 'bad');
     if (result.ok) {
-      fillNetwork(result);
-      if (hint) hint.textContent = result.hostRunning
-        ? '网络设置已保存，重启主播程序后生效'
-        : '网络设置已保存，下次启动生效';
-    }
+      if (JSON.stringify(payload) === JSON.stringify(readNetworkForm())) {
+        fillNetwork(result);
+        if (hint) hint.textContent = result.hostRunning
+          ? '网络设置已保存，重启主播程序后生效'
+          : '网络设置已保存，下次启动生效';
+      } else if (hint) hint.textContent = '网络设置已保存，保存期间的新修改尚未保存。';
+    } else if (hint) hint.textContent = result.message || '保存网络设置失败';
   } catch (err) {
-    if (goDesktop) hint.textContent = `保存网络设置失败：${err}`;
+    if (hint) hint.textContent = `保存网络设置失败：${err}`;
     appendLog(`保存网络设置失败：${err}`, 'bad');
   } finally {
     button.textContent = label;
@@ -3227,28 +3228,35 @@ async function saveEnvEditor() {
   if (!api || envEditorBusy || !envEditorLoaded) return;
   if (!$('envEditorText').value.trim()
       && !window.confirm('确定清空 .env 配置？模型密钥和直播间等配置会被清除。')) return;
+  const seq = envEditorSeq;
+  const text = $('envEditorText').value;
   envEditorBusy = true;
   const button = $('envEditorSave');
   const label = button.textContent;
   button.disabled = true;
   button.textContent = '保存中…';
   try {
-    const result = await api.save_env_text($('envEditorText').value);
+    const result = await api.save_env_text(text);
     if (!result || !result.ok) {
       const message = (result && result.message) || '保存失败';
-      setEnvEditorStatus(message, 'bad');
+      if (seq === envEditorSeq) setEnvEditorStatus(message, 'bad');
       appendLog(message, 'bad');
       return;
     }
     appendLog(result.message || '已保存 .env', 'ok');
-    setEnvEditorStatus(result.message || '已保存 .env',
-      result.missing && result.missing.length ? 'warn' : 'ok');
+    // Closing/reopening creates another session; completing this save must not
+    // close that session or hide text entered after the submitted snapshot.
+    if (seq === envEditorSeq) {
+      const changed = $('envEditorText').value !== text;
+      setEnvEditorStatus(changed ? '已保存提交时的内容，保存期间的新修改尚未保存。'
+        : result.message || '已保存 .env', changed || result.missing?.length ? 'warn' : 'ok');
+      if (!changed && !result.missing?.length) closeEnvEditor();
+    }
     envFormLoaded = false;
     loadEnvForm(true);
-    if (!(result.missing && result.missing.length)) closeEnvEditor();
     refresh();
   } catch (err) {
-    setEnvEditorStatus(`保存失败：${err}`, 'bad');
+    if (seq === envEditorSeq) setEnvEditorStatus(`保存失败：${err}`, 'bad');
     appendLog(`保存 .env 失败：${err}`, 'bad');
   } finally {
     envEditorBusy = false;
@@ -3268,19 +3276,22 @@ function toggleGuideKey() {
 
 async function loadEnvForm(force = false) {
   if (!api || (envFormLoaded && !force)) return;
+  const seq = ++envFormLoadSeq;
+  const fields = [
+    ['guideDeepseekKey', 'deepseekKey'], ['guideDouyinRoom', 'douyinRoom'],
+    ['guideLlmBaseUrl', 'llmBaseUrl'], ['guideLlmModel', 'llmModel'],
+  ];
+  const before = fields.map(([id]) => $(id)?.value);
   try {
     const data = await api.get_env_form();
-    if (!data || !data.ok) return;
-    const key = $('guideDeepseekKey');
-    const room = $('guideDouyinRoom');
-    const baseUrl = $('guideLlmBaseUrl');
-    const model = $('guideLlmModel');
-    if (key && goDesktop) {
-      key.placeholder = data.deepseekKeySet ? '已设置，留空则保留；更换地址需重填' : 'API Key';
-    } else if (key) key.value = data.deepseekKey || '';
-    if (room) room.value = data.douyinRoom || '';
-    if (baseUrl) baseUrl.value = data.llmBaseUrl || '';
-    if (model) model.value = data.llmModel || '';
+    if (seq !== envFormLoadSeq || !data || !data.ok) return;
+    fields.forEach(([id, name], index) => {
+      const input = $(id);
+      if (!input) return;
+      if (name === 'deepseekKey' && goDesktop) {
+        input.placeholder = data.deepseekKeySet ? '已设置，留空则保留；更换地址需重填' : 'API Key';
+      } else if (input.value === before[index]) input.value = data[name] || '';
+    });
     envFormLoaded = true;
   } catch {
     // 读不到就保留用户已经输入的内容
@@ -3352,6 +3363,9 @@ async function saveGuideLlm() {
     setFieldError('guideDeepseekKey', 'errDeepseekKey', '先填 API Key（接口地址 / 模型名可选）');
     return;
   }
+  // A save supersedes earlier reads; only the submitted snapshot was persisted.
+  envFormLoadSeq += 1;
+  const before = [baseInput?.value, keyInput?.value, modelInput?.value];
   toolBusy = true;
   setToolBusy(true);
   const button = $('btnGuideSaveKey');
@@ -3363,6 +3377,8 @@ async function saveGuideLlm() {
     appendLog((result && result.message) || '', result && result.ok ? 'ok' : 'bad');
     if (result && result.ok) {
       envFormLoaded = true;
+      const unchanged = [baseInput?.value, keyInput?.value, modelInput?.value]
+        .every((value, index) => value === before[index]);
       if (goDesktop) {
         if (keyInput.value.trim() === payload.deepseekKey) keyInput.value = '';
         keyInput.type = 'password';
@@ -3370,8 +3386,9 @@ async function saveGuideLlm() {
         if (result.hasDeepseek) keyInput.placeholder = '已设置，留空则保留；更换地址需重填';
         syncDesktopSettings(result);
       } else if (payload.deepseekKey) state.hasDeepseek = true;
-      setGuideStatus('key', goDesktop && !result.hasDeepseek ? '已保存，模型接口信息尚未填全。' : '已保存');
-      if (!goDesktop) activateGuideStep('room');
+      setGuideStatus('key', !unchanged ? '已保存提交时的接口信息，保存期间的新修改尚未保存。'
+        : goDesktop && !result.hasDeepseek ? '已保存，模型接口信息尚未填全。' : '已保存');
+      if (!goDesktop && unchanged) activateGuideStep('room');
     } else {
       if (!goDesktop) setGuideStatus('key', result?.message || '保存失败');
       setFieldError('guideDeepseekKey', 'errDeepseekKey', result?.message || '保存失败');
@@ -3404,6 +3421,8 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
       return;
     }
   }
+  envFormLoadSeq += 1;
+  const before = input ? input.value : '';
   toolBusy = true;
   setToolBusy(true);
   const button = $(buttonId);
@@ -3421,7 +3440,9 @@ async function saveGuideValue(field, inputId, buttonId, nextStep) {
       else if (field === 'deepseekKey') state.hasDeepseek = Boolean(value);
       else if (field === 'douyinRoom') state.hasRoom = Boolean(value);
       setFieldError(inputId, field === 'douyinRoom' ? 'errDouyinRoom' : 'errDeepseekKey', '');
-      if (goDesktop) {
+      if (input && input.value !== before) {
+        setGuideStatus(field === 'deepseekKey' ? 'key' : 'room', '已保存提交时的内容，保存期间的新修改尚未保存。');
+      } else if (goDesktop) {
         setGuideStatus('room', value ? '抖音房间号已保存。' : '抖音房间号已清空。');
       } else if (value) {
         activateGuideStep(nextStep);

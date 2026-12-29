@@ -119,10 +119,10 @@ function parse(text, parent) {
     } else stack[stack.length - 1]._text += decode(tok);
   }
 }
-function fixture() {
+function fixture(goDesktop = false) {
   const doc = new Element('document', null); doc.doc = doc; doc.focusCalls = []; doc.scrollCalls = []; doc.getElementById = id => doc.querySelector('#' + id); doc.createElement = tag => new Element(tag, doc);
   parse(html, doc); doc.body = doc.querySelector('body'); doc.activeElement = doc.body;
-  const logs = []; const confirmations = []; const win = { innerHeight: 640, innerWidth: 1095, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; },
+  const logs = []; const confirmations = []; const win = { openliveDesktop: goDesktop, innerHeight: 640, innerWidth: 1095, addEventListener() {}, removeEventListener() {}, confirm(text) { confirmations.push(text); return true; },
     getComputedStyle: () => ({paddingLeft: '12px', paddingRight: '12px', paddingTop: '12px', paddingBottom: '12px', borderTopWidth: '1px', borderBottomWidth: '1px'}),
   };
   const sandbox = { document: doc, window: win, console, atob, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: f => f(), localStorage: { getItem: () => null, setItem() {} }, URL, Option: function(t, v) { const e = new Element('option', doc); e.value = v; e.textContent = t; return e; } };
@@ -130,7 +130,7 @@ function fixture() {
   const run = s => vm.runInContext(s, ctx);
   ctx.logs = logs; run('appendLog = (text, tone) => logs.push({text, tone});');
   const $ = id => doc.getElementById(id);
-  const api = { get_persona: async () => ({ ok: true, text: '', exists: true }), save_env_config: async () => ({ ok: false, message: 'test keeps form visible' }), list_plugins: async () => ({ok: true, items: []}), get_games: async () => ({ok: true, games: [], kinds: {}}), get_game_environment: async () => ({ok: true, games: []}) };
+  const api = { get_env_config: async () => settings(), get_persona: async () => ({ ok: true, text: '', exists: true }), save_env_config: async () => ({ ok: false, message: 'test keeps form visible' }), list_plugins: async () => ({ok: true, items: []}), get_games: async () => ({ok: true, games: [], kinds: {}}), get_game_environment: async () => ({ok: true, games: []}) };
   ctx.bridge = api; run('api = bridge;');
   const settings = (eps = [], value = 'saved') => ({ ok: true, endpoints: eps, groups: [{ id: 'ai', label: '主播 AI' }, { id: 'room', label: '直播间', fields: [{ key: 'ROOM', name: '直播间', value }] }] });
   function render(env = settings()) { ctx.env = env; run('settingsCache = {env, mod: null}; renderSettingsBody(env, null);'); }
@@ -1824,6 +1824,135 @@ tests.titlebar_drives_window_buttons_and_breadcrumb = async h => {
   assert.deepEqual(calls.filter(x => typeof x === 'string'), ['minimize', 'toggle-maximize', 'close']);
 };
 
+// Delayed promises model user-visible races without a browser or real service.
+const networkSnapshot = port => ({ok:true, revision:'network-r1', server:{port},
+  network:{mode:'direct', host:'127.0.0.1', port:7897, pip_source:'tsinghua', pip_url:''}});
+for (const edition of ['python', 'go']) {
+  tests[`bounded_network_read_preserves_new_input_${edition}`] = async () => {
+    const h = fixture(edition === 'go'); h.ctx.savedNetwork = networkSnapshot(8765); h.run('fillNetwork(savedNetwork)');
+    const pending = deferred(); h.api.get_runtime_config = () => pending.promise;
+    const loading = h.run('loadNetwork()'); h.$('serverPort').value = '9876';
+    pending.resolve(networkSnapshot(8765)); await loading;
+    assert.equal(h.$('serverPort').value, '9876', 'late reads must not replace a draft port');
+    assert.match(h.$('netHint').textContent, /保留|未保存/);
+  };
+  tests[`bounded_network_newest_read_wins_${edition}`] = async () => {
+    const h = fixture(edition === 'go'); h.ctx.savedNetwork = networkSnapshot(8765); h.run('fillNetwork(savedNetwork)');
+    const old = deferred(), latest = deferred(); let reads = 0;
+    h.api.get_runtime_config = () => (++reads === 1 ? old.promise : latest.promise);
+    const first = h.run('loadNetwork()'), second = h.run('loadNetwork()');
+    latest.resolve(networkSnapshot(9876)); await second;
+    old.resolve(networkSnapshot(8765)); await first;
+    assert.equal(h.$('serverPort').value, '9876');
+  };
+  tests[`bounded_network_save_preserves_pending_draft_${edition}`] = async () => {
+    const h = fixture(edition === 'go'); h.ctx.savedNetwork = networkSnapshot(8765); h.run('fillNetwork(savedNetwork)');
+    const pending = deferred(); let sentPort; h.$('serverPort').value = '9876';
+    h.api.save_runtime_config = data => { sentPort = data.server.port; return pending.promise; };
+    const saving = h.run('saveNetwork()'); h.$('serverPort').value = '9999';
+    pending.resolve(networkSnapshot(9876)); await saving;
+    assert.equal(h.$('serverPort').value, '9999', 'a save response must not replace a later draft');
+    assert.equal(sentPort, 9876, 'a save may submit only the port captured on click');
+    assert.match(h.$('netHint').textContent, /未保存/);
+    assert.equal(h.$('btnSaveNetwork').disabled, false);
+  };
+  tests[`bounded_guide_read_preserves_new_input_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), pending = deferred(); h.api.get_env_form = () => pending.promise;
+    const loading = h.run('loadEnvForm()');
+    h.$('guideLlmBaseUrl').value = 'https://draft.invalid/v1';
+    h.$('guideLlmModel').value = 'draft-model'; h.$('guideDouyinRoom').value = '9999';
+    pending.resolve({ok:true, llmBaseUrl:'https://saved.invalid/v1', llmModel:'saved-model', douyinRoom:'1234'});
+    await loading;
+    assert.equal(h.$('guideLlmBaseUrl').value, 'https://draft.invalid/v1');
+    assert.equal(h.$('guideLlmModel').value, 'draft-model'); assert.equal(h.$('guideDouyinRoom').value, '9999');
+  };
+  tests[`bounded_guide_newest_read_wins_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), old = deferred(), latest = deferred(); let reads = 0;
+    h.api.get_env_form = () => (++reads === 1 ? old.promise : latest.promise);
+    const first = h.run('loadEnvForm()'), second = h.run('loadEnvForm(true)');
+    latest.resolve({ok:true, llmModel:'new-model'}); await second;
+    old.resolve({ok:true, llmModel:'old-model'}); await first;
+    assert.equal(h.$('guideLlmModel').value, 'new-model');
+  };
+  tests[`bounded_guide_read_before_save_cannot_restore_old_key_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), old = deferred();
+    h.api.get_env_form = () => old.promise; const loading = h.run('loadEnvForm()');
+    h.run('refresh = async () => {};');
+    h.$('guideLlmBaseUrl').value = 'https://new.invalid/v1'; h.$('guideLlmModel').value = 'new-model';
+    h.$('guideDeepseekKey').value = 'new-key';
+    h.api.save_env_form = async () => ({ok:true, hasDeepseek:true}); await h.run('saveGuideLlm()');
+    const keyAfterSave = h.$('guideDeepseekKey').value;
+    old.resolve({ok:true, llmBaseUrl:'https://old.invalid/v1', llmModel:'old-model', deepseekKey:'old-key'}); await loading;
+    assert.equal(h.$('guideLlmModel').value, 'new-model');
+    assert.equal(h.$('guideDeepseekKey').value, keyAfterSave, 'an earlier read cannot restore an outdated API key');
+  };
+  tests[`bounded_guide_enter_cannot_repeat_save_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), pending = deferred(); let writes = 0;
+    h.run('refresh = async () => {};'); h.api.save_env_form = () => { writes++; return pending.promise; };
+    h.$('guideLlmBaseUrl').value = 'https://saved.invalid/v1'; h.$('guideLlmModel').value = 'saved-model';
+    h.$('guideDeepseekKey').value = 'submitted-key';
+    const first = h.run('saveGuideLlm()'), repeated = h.run('saveGuideLlm()');
+    const observed = writes; pending.resolve({ok:false, message:'offline fixture rejection'});
+    await Promise.all([first, repeated]);
+    assert.equal(observed, 1, 'Enter while a save is pending must not issue a second write');
+    assert.equal(h.$('btnGuideSaveKey').disabled, false);
+  };
+  tests[`bounded_guide_save_preserves_new_key_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), pending = deferred();
+    h.run("refresh = async () => {}; envFormLoaded = true; activateGuideStep('key');");
+    h.api.save_env_form = () => pending.promise;
+    h.$('guideLlmBaseUrl').value = 'https://saved.invalid/v1'; h.$('guideLlmModel').value = 'saved-model';
+    h.$('guideDeepseekKey').value = 'submitted-key';
+    const saving = h.run('saveGuideLlm()'); h.$('guideDeepseekKey').value = 'new-unsaved-key';
+    pending.resolve({ok:true, hasDeepseek:true}); await saving;
+    assert.equal(h.$('guideDeepseekKey').value, 'new-unsaved-key');
+    assertGuideStep(h, 'key');
+    assert.match(h.doc.querySelector('[data-guide-panel="key"] [data-guide-status]').textContent, /未保存/);
+  };
+  tests[`bounded_guide_room_save_preserves_new_input_${edition}`] = async () => {
+    const h = fixture(edition === 'go'), pending = deferred(); let writes = 0;
+    h.run("refresh = async () => {}; envFormLoaded = true; activateGuideStep('room');");
+    h.api.save_env_form = () => { writes++; return pending.promise; }; h.$('guideDouyinRoom').value = '1234';
+    const first = h.run("saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs')");
+    const repeated = h.run("saveGuideValue('douyinRoom', 'guideDouyinRoom', 'btnGuideSaveRoom', 'obs')");
+    const observed = writes; h.$('guideDouyinRoom').value = '9999';
+    pending.resolve({ok:true, douyinRoom:'1234'}); await Promise.all([first, repeated]);
+    assert.equal(observed, 1); assert.equal(h.$('guideDouyinRoom').value, '9999');
+    assertGuideStep(h, 'room');
+    assert.match(h.doc.querySelector('[data-guide-panel="room"] [data-guide-status]').textContent, /未保存/);
+  };
+}
+tests.bounded_env_save_does_not_close_newer_draft = async h => {
+  h.run('refresh = loadEnvForm = async () => {};');
+  h.api.get_env_text = async () => ({ok:true, text:'SAVED=old'}); await h.run('openEnvEditor()');
+  const pending = deferred(); h.api.save_env_text = () => pending.promise;
+  h.$('envEditorText').value = 'SAVED=first'; const saving = h.run('saveEnvEditor()');
+  h.$('envEditorText').value = 'SAVED=new-draft';
+  pending.resolve({ok:true}); await saving;
+  assert.equal(h.$('envEditor').hidden, false, 'a newer draft must not disappear on completion');
+  assert.equal(h.$('envEditorText').value, 'SAVED=new-draft');
+  assert.match(h.$('envEditorStatus').textContent, /未保存/);
+  assert.equal(h.$('envEditorSave').disabled, false);
+};
+for (const result of ['success', 'failure']) {
+  tests[`bounded_env_old_save_cannot_touch_reopened_editor_${result}`] = async h => {
+    h.run('refresh = loadEnvForm = async () => {};');
+    h.api.get_env_text = async () => ({ok:true, text:'SAVED=old'}); await h.run('openEnvEditor()');
+    const pending = deferred(); h.api.save_env_text = () => pending.promise;
+    const saving = h.run('saveEnvEditor()'); h.run('closeEnvEditor()');
+    h.api.get_env_text = async () => ({ok:true, text:'SAVED=new-session'}); await h.run('openEnvEditor()');
+    h.$('envEditorText').value = 'SAVED=new-draft'; h.$('envEditorText').focus();
+    const before = h.$('envEditorStatus').textContent;
+    if (result === 'success') pending.resolve({ok:true}); else pending.reject(new Error('old save failed'));
+    await saving;
+    assert.equal(h.$('envEditor').hidden, false);
+    assert.equal(h.$('envEditorText').value, 'SAVED=new-draft');
+    assert.equal(h.$('envEditorStatus').textContent, before, 'an earlier session cannot replace the new status');
+    assert.equal(h.doc.activeElement, h.$('envEditorText'));
+    assert.equal(h.$('envEditorSave').disabled, false);
+  };
+}
+
 (async () => {
   const results = [];
   for (const [name, test] of Object.entries(tests)) { try { await test(fixture()); results.push({name, ok: true}); } catch (e) { results.push({name, ok: false, error: e.stack}); } }
@@ -1976,6 +2105,21 @@ for _name in (
     'game_nav_is_visible_before_plugins_finish_loading',
     'titlebar_drives_window_buttons_and_breadcrumb',
 ):
+    setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
+
+
+for _edition in ('python', 'go'):
+    for _case in ('network_read_preserves_new_input', 'network_newest_read_wins',
+                  'network_save_preserves_pending_draft', 'guide_read_preserves_new_input',
+                  'guide_newest_read_wins', 'guide_read_before_save_cannot_restore_old_key',
+                  'guide_enter_cannot_repeat_save', 'guide_save_preserves_new_key',
+                  'guide_room_save_preserves_new_input'):
+        _name = f'bounded_{_case}_{_edition}'
+        setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
+for _case in ('env_save_does_not_close_newer_draft',
+              'env_old_save_cannot_touch_reopened_editor_success',
+              'env_old_save_cannot_touch_reopened_editor_failure'):
+    _name = 'bounded_' + _case
     setattr(LauncherFrontendBehaviorTests, 'test_' + _name, _behavior(_name))
 
 
