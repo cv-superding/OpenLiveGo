@@ -16,6 +16,7 @@ import (
 
 type gameSession struct {
 	provider, endpoint string
+	sourceGeneration   uint64
 	reader             *game.Reader
 	state              game.State
 	advice             []advice

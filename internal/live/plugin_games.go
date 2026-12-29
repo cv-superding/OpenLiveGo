@@ -82,7 +82,7 @@ func decodePluginGame(raw json.RawMessage) (game.State, error) {
 func (s *Server) pluginGameFetch(ctx context.Context, a *pluginActor, e pluginEvent) (any, error) {
 	s.mu.Lock()
 	allowed := s.actorCurrent(a) && a.status == "loaded" && e.epoch == s.pluginEpoch && s.since != nil && a.descriptor.Runtime.Role == "game" && s.game.provider == a.descriptor.ID
-	endpoint := s.game.endpoint
+	endpoint, generation := s.game.endpoint, s.game.sourceGeneration
 	now := time.Now()
 	if !allowed || !validPluginEndpoint(endpoint) || now.Before(a.nextFetch) {
 		s.mu.Unlock()
@@ -93,7 +93,7 @@ func (s *Server) pluginGameFetch(ctx context.Context, a *pluginActor, e pluginEv
 	raw, err := fetchPluginJSON(ctx, endpoint)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.actorCurrent(a) || e.epoch != s.pluginEpoch || s.game.provider != a.descriptor.ID {
+	if !s.actorCurrent(a) || e.epoch != s.pluginEpoch || s.game.provider != a.descriptor.ID || generation != s.game.sourceGeneration {
 		return nil, errors.New("game provider changed")
 	}
 	if err != nil {

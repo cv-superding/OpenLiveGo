@@ -71,6 +71,102 @@ func TestPluginGameBrokerIsExplicitBoundedAndOwnerScoped(t *testing.T) {
 	}
 }
 
+func TestPluginGameFetchRejectsResponseAfterSourceChange(t *testing.T) {
+	m := installGameProviders(t, sandbox(t), "selected-game")
+	for _, change := range []string{"unchanged", "different endpoint", "changed back"} {
+		t.Run(change, func(t *testing.T) {
+			s, a := gameOfferServer(t, m)
+			requested, release := make(chan struct{}), make(chan struct{})
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(requested)
+				select {
+				case <-release:
+					fmt.Fprint(w, `{"character":"old source"}`)
+				case <-r.Context().Done():
+				}
+			}))
+			t.Cleanup(source.Close)
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+			s.game.endpoint = source.URL
+			event := pluginEvent{epoch: s.pluginEpoch}
+			type result struct {
+				data any
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				data, err := s.pluginGameFetch(t.Context(), a, event)
+				done <- result{data, err}
+			}()
+			select {
+			case <-requested:
+			case <-time.After(2 * time.Second):
+				t.Fatal("loopback game fetch did not start")
+			}
+			if change != "unchanged" {
+				out := s.PluginControl(t.Context(), plugins.ControlRequest{Action: "game-source", ID: a.descriptor.ID, Endpoint: "demo"})
+				if out["ok"] != true {
+					t.Fatal(out)
+				}
+				if change == "changed back" {
+					out = s.PluginControl(t.Context(), plugins.ControlRequest{Action: "game-source", ID: a.descriptor.ID, Endpoint: source.URL})
+					if out["ok"] != true {
+						t.Fatal(out)
+					}
+				}
+			}
+			close(release)
+			select {
+			case got := <-done:
+				if change == "unchanged" {
+					if got.err != nil || string(got.data.(json.RawMessage)) != `{"character":"old source"}` || a.lastFetch.IsZero() {
+						t.Fatalf("current source response rejected: %#v", got)
+					}
+				} else if got.err == nil || got.data != nil || !a.lastFetch.IsZero() {
+					t.Fatalf("old source response survived switch: data=%s, err=%v, lastFetch=%v", got.data, got.err, a.lastFetch)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("loopback game fetch did not finish")
+			}
+		})
+	}
+}
+
+func TestPluginGameSourceChangeRequiresFreshFetch(t *testing.T) {
+	m := installGameProviders(t, sandbox(t), "selected-game")
+	s, a := gameOfferServer(t, m)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"character":%q}`, r.URL.Path)
+	}))
+	defer source.Close()
+	s.game.endpoint = source.URL + "/old"
+	event := pluginEvent{epoch: s.pluginEpoch}
+	if _, err := s.pluginGameFetch(t.Context(), a, event); err != nil {
+		t.Fatal(err)
+	}
+	out := s.PluginControl(t.Context(), plugins.ControlRequest{Action: "game-source", ID: a.descriptor.ID, Endpoint: source.URL + "/new"})
+	if out["ok"] != true {
+		t.Fatal(out)
+	}
+	if _, err := s.pluginCapability(t.Context(), a, event, "game.state", json.RawMessage(`{"character":"old source"}`)); err == nil {
+		t.Fatal("new source accepted game state using the old source's fetch receipt")
+	}
+	// The previous source's rate limit must not prevent fetching the new source.
+	data, err := s.pluginGameFetch(t.Context(), a, event)
+	if err != nil || string(data.(json.RawMessage)) != `{"character":"/new"}` {
+		t.Fatalf("new source could not be fetched: data=%s, err=%v", data, err)
+	}
+	if ok, err := s.pluginCapability(t.Context(), a, event, "game.state", data.(json.RawMessage)); err != nil || ok != true || s.game.state.Character != "/new" {
+		t.Fatalf("fresh source state rejected: %v, %v", ok, err)
+	}
+}
+
 func validPluginContext(now time.Time) *game.Context {
 	observed := now.Add(-time.Second).UnixMilli()
 	projected := now.Add(-100 * time.Millisecond).UnixMilli()

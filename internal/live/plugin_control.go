@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/cv-superding/OpenLiveGo/internal/plugins"
 )
@@ -70,6 +71,10 @@ func (s *Server) PluginControl(ctx context.Context, req plugins.ControlRequest) 
 			s.cancelPlugin(s.game.provider, 0)
 		}
 		s.game.provider, s.game.endpoint = req.ID, req.Endpoint
+		s.game.sourceGeneration++
+		if a := s.runtimePlugins[req.ID]; a != nil {
+			a.nextFetch, a.lastFetch, a.lastGame = time.Time{}, time.Time{}, time.Time{}
+		}
 		snapshot := s.pluginSnapshot()
 		snapshot["message"], snapshot["pluginId"] = "游戏数据源已选择；开始彩排后读取，demo 不是在线游戏", req.ID
 		return snapshot
