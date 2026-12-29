@@ -120,6 +120,31 @@ func TestRejectBeforeRequest(t *testing.T) {
 	}
 }
 
+type cancelOnEOFReader struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (r cancelOnEOFReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		r.cancel()
+	}
+	return n, err
+}
+
+func TestElevenLabsCanceledResponseDoesNotReturnAudio(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) {
+		return response(cancelOnEOFReader{strings.NewReader(audioJSON(frames(2))), cancel}), nil
+	})}
+	audio, err := Synthesize(ctx, client, fixtureEnv(), "test", false, 10)
+	if !errors.Is(err, context.Canceled) || len(audio.Data) != 0 {
+		t.Fatalf("canceled response returned %d audio bytes, %v", len(audio.Data), err)
+	}
+}
+
 func TestElevenLabsRequestAndAudio(t *testing.T) {
 	for _, model := range []string{"", "custom-model"} {
 		env := fixtureEnv()

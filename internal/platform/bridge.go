@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -61,8 +62,12 @@ func (e *Event) UnmarshalJSON(raw []byte) error {
 
 func Validate(source, addr string) error {
 	u, err := url.Parse(addr)
-	if source != "bilibili" && source != "douyin" || err != nil || u.Scheme != "ws" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Port() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if source != "bilibili" && source != "douyin" || err != nil || u.Scheme != "ws" || !net.ParseIP(u.Hostname()).IsLoopback() || u.Port() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return errors.New("请指定 -platform bilibili 或 douyin，以及本机 -bridge ws://127.0.0.1:端口/路径")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return errors.New("本机桥接端口必须为 1 至 65535")
 	}
 	return nil
 }

@@ -54,6 +54,24 @@ func TestBridgeReconnectAndStop(t *testing.T) {
 		t.Fatal(err, got, states)
 	}
 }
+func TestBridgeURLRequiresUsablePortAndNoQuery(t *testing.T) {
+	for _, address := range []string{
+		"ws://127.0.0.1:0/ws",
+		"ws://127.0.0.1:65536/ws",
+		"ws://127.0.0.1:999999999999999999999999/ws",
+		"ws://127.0.0.1:8765/ws?",
+	} {
+		if err := Validate("douyin", address); err == nil {
+			t.Errorf("accepted invalid bridge URL: %s", address)
+		}
+	}
+	for _, address := range []string{"ws://127.0.0.1:1/ws", "ws://[::1]:65535/events"} {
+		if err := Validate("bilibili", address); err != nil {
+			t.Errorf("rejected valid bridge URL %s: %v", address, err)
+		}
+	}
+}
+
 func TestOnlyExplicitLoopback(t *testing.T) {
 	for _, u := range []string{"ws://example.com/ws", "ws://user@127.0.0.1/ws", "http://127.0.0.1/", "ws://127.0.0.1/ws?key=x"} {
 		if Validate("bilibili", u) == nil {

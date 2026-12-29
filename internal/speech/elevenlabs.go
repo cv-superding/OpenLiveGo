@@ -68,6 +68,9 @@ func elevenLabs(ctx context.Context, client *http.Client, env map[string]string,
 	if err != nil {
 		return Audio{}, requestFailure(ctx)
 	}
+	if err := ctx.Err(); err != nil {
+		return Audio{}, err
+	}
 	if len(body) > maxResponseBytes {
 		return Audio{}, errors.New("ElevenLabs timestamp response too large")
 	}
