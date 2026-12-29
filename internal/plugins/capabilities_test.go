@@ -128,6 +128,55 @@ func TestRuntimeUpgradeRequiresFreshGrantForRemovedCapability(t *testing.T) {
 	}
 }
 
+func TestKVPreservesJSONNumbers(t *testing.T) {
+	wasm := realWASM(t)
+	values := []struct{ key, value string }{
+		{"integer", `9007199254740993`},
+		{"nested", `[9007199254740993,{"id":9223372036854775807}]`},
+	}
+	for _, stage := range []string{"writes", "reload"} {
+		t.Run(stage, func(t *testing.T) {
+			m := load(t, t.TempDir())
+			ref := installRuntimeVersion(t, m, wasm, "1.0.0", []string{"kv"})
+			if err := m.Authorize(ref.ID, ref.SHA256, []string{"kv"}); err != nil {
+				t.Fatal(err)
+			}
+			action(t, m, ref.ID, "enable")
+			if stage == "writes" {
+				for _, value := range values {
+					if err := m.PutKV(ref.ID, value.key, json.RawMessage(value.value)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				// Seed exact JSON independently of PutKV to exercise state decoding.
+				rec := m.packages[ref.ID]
+				rec.KV = object{}
+				for _, value := range values {
+					rec.KV[value.key] = json.RawMessage(value.value)
+				}
+				m.packages[ref.ID] = rec
+				if err := m.commit(m.installed, m.packages); err != nil {
+					t.Fatal(err)
+				}
+				m = load(t, m.root)
+			}
+			for cycle := 0; cycle < 2; cycle++ {
+				// Writing another key clones the entire KV object.
+				if err := m.PutKV(ref.ID, "other", json.RawMessage(`true`)); err != nil {
+					t.Fatal(err)
+				}
+				for _, value := range values {
+					if got := string(m.GetKV(ref.ID, value.key)); got != value.value {
+						t.Errorf("cycle %d key %s: got %s, want %s", cycle, value.key, got, value.value)
+					}
+				}
+				m = load(t, m.root)
+			}
+		})
+	}
+}
+
 func TestRuntimeLegacyGrantsOnLoadAndRollback(t *testing.T) {
 	m := load(t, t.TempDir())
 	wasm := realWASM(t)

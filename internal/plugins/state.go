@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const (
@@ -70,7 +71,9 @@ func (m *Manager) loadState(r *os.Root) error {
 				Keys   map[string]map[string]ed25519.PublicKey `json:"keys"`
 			} `json:"market"`
 		}
-		if json.Unmarshal([]byte(snapshot), &state) != nil || state.Packages == nil {
+		decoder := json.NewDecoder(strings.NewReader(snapshot))
+		decoder.UseNumber()
+		if decoder.Decode(&state) != nil || state.Packages == nil {
 			return invalid
 		}
 		for id, rec := range state.Packages {

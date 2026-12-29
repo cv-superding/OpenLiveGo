@@ -27,7 +27,9 @@ func cloneObject(v object) object {
 	}
 	data, _ := json.Marshal(v)
 	var out object
-	_ = json.Unmarshal(data, &out)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	_ = decoder.Decode(&out)
 	return out
 }
 
@@ -112,7 +114,9 @@ func (m *Manager) PutKV(id, key string, value json.RawMessage) error {
 		return errors.New("插件数据键、权限或大小无效")
 	}
 	var v any
-	if err := json.Unmarshal(value, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
 		return err
 	}
 	rec.KV = cloneObject(rec.KV)

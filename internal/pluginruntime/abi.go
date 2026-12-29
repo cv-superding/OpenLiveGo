@@ -66,10 +66,16 @@ func Validate(ctx context.Context, wasm []byte) error {
 		return errors.New("WASM 模块验证失败")
 	}
 	defer compiled.Close(ctx)
-	return validateCompiled(compiled)
+	// Compile only host metadata: validation must never instantiate the guest.
+	wasi, err := wasi_snapshot_preview1.NewBuilder(r).Compile(ctx)
+	if err != nil {
+		return err
+	}
+	defer wasi.Close(ctx)
+	return validateCompiled(compiled, wasi.ExportedFunctions())
 }
 
-func validateCompiled(compiled wazero.CompiledModule) error {
+func validateCompiled(compiled wazero.CompiledModule, wasiFunctions map[string]api.FunctionDefinition) error {
 	for name, sig := range map[string]struct{ in, out []api.ValueType }{
 		"openlive_abi_version": {nil, []api.ValueType{api.ValueTypeI32}},
 		"openlive_alloc":       {[]api.ValueType{api.ValueTypeI32}, []api.ValueType{api.ValueTypeI32}},
@@ -86,8 +92,22 @@ func validateCompiled(compiled wazero.CompiledModule) error {
 	}
 	for _, fn := range compiled.ImportedFunctions() {
 		module, name, _ := fn.Import()
-		if module != "wasi_snapshot_preview1" && (module != "openlive_v1" || name != "call") {
+		var in, out []api.ValueType
+		switch {
+		case module == "wasi_snapshot_preview1":
+			def := wasiFunctions[name]
+			if def == nil {
+				return errors.New("WASM 请求未开放的宿主函数")
+			}
+			in, out = def.ParamTypes(), def.ResultTypes()
+		case module == "openlive_v1" && name == "call":
+			in = []api.ValueType{api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32}
+			out = []api.ValueType{api.ValueTypeI32}
+		default:
 			return errors.New("WASM 请求未开放的宿主模块")
+		}
+		if !slices.Equal(fn.ParamTypes(), in) || !slices.Equal(fn.ResultTypes(), out) {
+			return errors.New("WASM 宿主函数签名无效: " + module + "." + name)
 		}
 	}
 	return nil
@@ -129,7 +149,7 @@ func Open(ctx context.Context, wasm []byte, opts Options) (_ *Instance, err erro
 		return nil, fmt.Errorf("compile WASM: %w", err)
 	}
 	defer compiled.Close(ctx)
-	if err := validateCompiled(compiled); err != nil {
+	if err := validateCompiled(compiled, i.r.Module(wasi_snapshot_preview1.ModuleName).ExportedFunctionDefinitions()); err != nil {
 		return nil, err
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
