@@ -1,14 +1,14 @@
 @echo off
-chcp 65001 >/dev/null
+chcp 65001 >nul
 cd /d "%~dp0"
 rem 优先使用能正常加载 pywebview 的 Python 3.13；Anaconda 的 pythonnet 可能损坏。
-py -3.13 -c "import webview" >/dev/null 2>/dev/null
+py -3.13 -c "import webview" >nul 2>nul
 if not errorlevel 1 (
   py -3.13 launcher.py
   if errorlevel 1 pause
   exit /b
 )
-python -c "import webview" >/dev/null 2>/dev/null
+python -c "import webview" >nul 2>nul
 if not errorlevel 1 (
   python launcher.py
   if errorlevel 1 pause

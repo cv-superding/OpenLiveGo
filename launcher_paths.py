@@ -363,7 +363,7 @@ def _config_yaml_proxy_mode() -> str:
             continue
         if not in_network:
             continue
-        match = re.match(r'^\s+use_system_proxy:\s*(true|false)', line, re.I)
+        match = re.match(r'^\s+use_system_proxy:\s*(true|false)\b', line, re.I)
         if match:
             return 'system' if match.group(1).lower() == 'true' else 'direct'
         if line.strip() and not line.startswith((' ', '	')):
@@ -464,8 +464,14 @@ def save_obs_settings(obs) -> dict:
 
 def save_runtime_settings(server=None, network=None) -> dict:
     data = load_config()
-    folded_server = _clean_runtime_server(server if server is not None else data.get('server'))
-    folded_network = _clean_runtime_network(network if network is not None else data.get('network'))
+    current = runtime_settings(data)
+    # 部分修改必须保留当前有效值，包括尚未写入 JSON 的 YAML 回退值。
+    folded_server = _clean_runtime_server({
+        **current['server'], **(server if isinstance(server, dict) else {}),
+    })
+    folded_network = _clean_runtime_network({
+        **current['network'], **(network if isinstance(network, dict) else {}),
+    })
     if folded_network['mode'] == 'proxy' and folded_network['port'] == folded_server['port']:
         return {'ok': False, 'message': '代理端口不能和服务端口相同',
                 'server': folded_server, 'network': folded_network}

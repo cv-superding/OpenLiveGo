@@ -78,6 +78,9 @@ class LauncherLifecycleTests(unittest.TestCase):
             context = patch.object(launcher, name, value)
             context.start()
             self.addCleanup(context.stop)
+        context = patch.multiple(launcher_paths, BASE=root, CONFIG_PATH=root / 'launcher_settings.json')
+        context.start()
+        self.addCleanup(context.stop)
 
     def test_unhealthy_owned_process_is_actually_stopped(self):
         proc = Process()
@@ -214,6 +217,79 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.assertEqual(parsed[0]['model'], 'new-model')
         self.assertEqual(parsed[0]['apiKey'], 'fake-primary')
         self.assertEqual(parsed[1]['apiKey'], 'fake-backup')
+
+
+class LauncherRuntimeSettingsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project = self.root / 'dafeiyu-vtuber'
+        self.project.mkdir()
+        self.settings = self.root / 'launcher_settings.json'
+        self.original = {'paths': {'obs': 'test-only'}, 'preferences': {'theme': 'dark'}}
+        self.settings.write_text(json.dumps(self.original), encoding='utf-8')
+        for name, value in {'BASE': self.root, 'CONFIG_PATH': self.settings}.items():
+            patcher = patch.object(launcher_paths, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write_yaml(self, system_proxy='true'):
+        (self.project / 'config.yaml').write_text(
+            'server:\n  host: 127.0.0.1\n  port: 18765\n'
+            f'network:\n  use_system_proxy: {system_proxy}\n'
+            'other:\n  use_system_proxy: false\n', encoding='utf-8')
+
+    def test_yaml_proxy_flag_is_inherited_without_reading_sibling_sections(self):
+        for raw, expected in (('false', 'direct'), ('False # explicit', 'direct'),
+                              ('TRUE', 'system'), ('true', 'system'),
+                              ('falsehood', 'system')):
+            with self.subTest(flag=raw):
+                self.write_yaml(raw)
+                settings = launcher_paths.runtime_settings()
+                self.assertEqual(settings['network']['mode'], expected)
+                self.assertEqual(settings['server']['port'], 18765)
+
+    def test_network_only_save_preserves_inherited_server_port(self):
+        self.write_yaml()
+        result = launcher_paths.save_runtime_settings(network={'mode': 'direct'})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['server']['port'], 18765)
+        self.assertEqual(result['network']['mode'], 'direct')
+        saved = json.loads(self.settings.read_text(encoding='utf-8'))
+        for key, value in self.original.items():
+            self.assertEqual(saved[key], value)
+        from host import runtime_settings
+        with patch.object(runtime_settings, 'PATH', self.settings):
+            host_settings = runtime_settings.read()
+            self.assertEqual(host_settings['server'], result['server'])
+            for key in ('mode', 'host', 'port', 'no_proxy'):
+                self.assertEqual(host_settings['network'][key], result['network'][key])
+
+    def test_server_only_save_preserves_inherited_proxy_mode(self):
+        self.write_yaml('false')
+        result = launcher_paths.save_runtime_settings(server={'port': 19001})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['server']['port'], 19001)
+        self.assertEqual(result['network']['mode'], 'direct')
+
+    def test_proxy_cannot_reuse_inherited_server_port(self):
+        self.write_yaml()
+        result = launcher_paths.save_runtime_settings(
+            network={'mode': 'proxy', 'host': '127.0.0.1', 'port': 18765})
+        self.assertFalse(result['ok'], result)
+        self.assertEqual(json.loads(self.settings.read_text(encoding='utf-8')), self.original)
+
+    def test_partial_save_keeps_explicit_runtime_values_over_yaml_defaults(self):
+        self.write_yaml('true')
+        self.settings.write_text(json.dumps({
+            **self.original, 'server': {'port': 19002}, 'network': {'mode': 'direct'},
+        }), encoding='utf-8')
+        result = launcher_paths.save_runtime_settings(network={'port': 7900})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['server']['port'], 19002)
+        self.assertEqual(result['network']['mode'], 'direct')
+        self.assertEqual(result['network']['port'], 7900)
 
 
 class LauncherLayoutTests(unittest.TestCase):
