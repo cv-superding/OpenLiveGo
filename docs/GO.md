@@ -2,30 +2,33 @@
 
 [主项目](https://github.com/cv-superding/OpenLiveGo) · [插件市场（MIT）](https://github.com/cv-superding/OpenLiveGo-plugin-market) · [LiveGo 本机中转](../plugins/go/livego/README.md)
 
-Windows：双击 `build\OpenLiveGo.exe` 或 `OpenLive-Go.bat`，在独立窗口打开原版启动器，默认显示「环境」。窗口使用 Microsoft Edge WebView2 运行时，原有 `launcher_ui` 随 EXE 打包。打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
+## Windows 使用 ZIP（普通用户）
 
-1. 点「本地预览」启动离线主播并进入「控制台」。无需模型密钥或房间号，使用本机 SAPI 和固定台词，不登录、不推流、不调用模型。端口被占用时，在「环境 → 网络与端口」更改并保存后重试。
-2. 要看画面、听声音，点「打开形象预览」才会打开浏览器，也可在 OBS 中加载形象页。形象就位后，用「测试互动」发送模拟弹幕。「开始彩排」只开始本地场次。
-3. 「停止主播程序」保留启动器窗口；关闭窗口会停止它启动的主播并释放端口。仅关闭形象预览不会停止主播。双击 `build\OpenLiveGo-pet.exe` 或 `Pet-Go.bat` 单独运行桌宠，右键菜单可退出。
+**下载 Windows 使用 ZIP → 解压 → 双击 `OpenLiveGo.exe`。** 离线彩排无需 Go、Python 或任何 BAT，也不需要单独的桌宠 EXE；桌宠是历史可选开发能力，不是直播必要组件。Windows x64 仍需 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-两个 EXE 会先在自身目录、再在 `build` 的上一级查找对应资源，最后尝试当前工作目录。显式 `-root` 优先，包括 `-root .`。请保留完整项目：主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，桌宠需要 `assets/chibi/chibi_base.png`，不能只复制 EXE 到空目录。
+1. 从 [Releases 发布页](https://github.com/cv-superding/OpenLiveGo/releases)下载新版发布提供的 **`OpenLiveGo-windows-amd64.zip`**。若尚未提供该文件，请等待新版；`OpenLiveGo-source.zip` 和 GitHub 的 `Source code (zip)` 仅供开发，不是普通安装包。
+2. 完整解压到可写的新目录，进入 `OpenLiveGo/`，双击唯一的启动程序 **`OpenLiveGo.exe`**，默认显示「环境」。`launcher_ui` 随 EXE 打包；打开窗口时不启动主播、不占用直播端口，也不打开外部浏览器。
+3. 点「本地预览」启动离线主播并进入「控制台」。无需模型密钥或房间号，使用本机 SAPI 和固定台词，不登录、不推流、不调用模型。端口被占用时，在「环境 → 网络与端口」更改并保存后重试。
+4. 要看画面、听声音，点「打开形象预览」才会打开浏览器，也可在 OBS 中加载形象页。形象就位后，用「测试互动」发送模拟弹幕。「开始彩排」只开始本地场次。
+5. 「停止主播程序」保留启动器窗口；关闭窗口会停止它启动的主播并释放端口。仅关闭形象预览不会停止主播。
 
-Go 版程序名称为 `OpenLiveGo.exe` 和 `OpenLiveGo-pet.exe`，旧名称的 EXE 不会随源码更新自动替换；请先关闭旧窗口，再运行新程序。`OpenLive-Go.bat` 和 `Pet-Go.bat` 仍作为兼容启动入口。已有 EXE 时无需 Python 或 Go。仅有源码时安装 Go 1.25+，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码或图标后先关闭两个程序，运行 `Build-Go.bat` 重建**。脚本使用本机 Go 工具链，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源。全新检出时直接执行 `go build` 会跳过图标生成。
+**单启动程序不等于单物理文件。** 使用包已配齐 `dafeiyu-vtuber/config.yaml`、`dafeiyu-vtuber/overlay/`、`plugins/` 及随包图标、许可声明等资源，请保持完整目录，不要删资源、单独移动 EXE，或再与源码包、桌宠 BAT/EXE 拼装。公开包使用现有导出工具生成的 MIT「泡泡鱼」示例，不包含个人原图、资料或本机配置，也不代表已配齐平台、OBS 和在线服务。
 
-## 常用命令（项目根目录，PowerShell）
+<a id="常用命令项目根目录powershell"></a>
+## 常用命令（可选，Windows 使用包根目录，PowerShell）
+
+以下命令从解压后的 `OpenLiveGo/` 执行，不是首次启动前置步骤；源码构建与历史兼容入口另见下方开发说明。
 
 ```powershell
-.\Build-Go.bat
-.\OpenLive-Go.bat -offline -open -port 8766    # 测试音，绕开已有端口
-.\build\OpenLiveGo.exe -offline -tts windows -open
-.\build\OpenLiveGo-pet.exe -size 288
+.\OpenLiveGo.exe -offline -tts tone -open -port 8766    # 测试音，绕开已有端口
+.\OpenLiveGo.exe -offline -tts windows -open
 ```
 
-带参数调用 `OpenLive-Go.bat` 时，使用 `-desktop` 保留桌面窗口，例如 `.\OpenLive-Go.bat -desktop -root . -tts tone`。不带 `-desktop` 的命令行参数启动独立服务，`-open` 显式打开网页版，按 `Ctrl+C` 停止命令行服务。网页版控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
+带命令行参数时，使用 `-desktop` 保留桌面窗口，例如 `.\OpenLiveGo.exe -desktop -root . -tts tone`。不带 `-desktop` 的命令行参数启动独立服务，`-open` 显式打开网页版，按 `Ctrl+C` 停止命令行服务。网页版控制台默认 `http://127.0.0.1:8765/`，预览 `/overlay/preview/?avatar`，健康检查 `/health`，实际端口以启动输出为准。仅允许本机访问。无法播放中文时检查 Windows 语音包；仅测试画面可选 `-tts tone`。
 
 先读取 `dafeiyu-vtuber/config.yaml`，再依次应用 `-config 文件.yml`、`launcher_settings.json` 中的端口和布局，最后应用 `-port`。Go 和 Python 启动器共用项目根目录的 `launcher_settings.json`。首次运行使用默认设置，保存路径、网络或布局时会自动创建这个本机文件。Git 会忽略它，换电脑前请单独备份。模型和语音字段来自 `dafeiyu-vtuber/.env`，不要覆盖已有文件。角色卡 `dafeiyu-vtuber/memory/角色卡.md` 下次在线回复时重读。`system` 网络使用 Go 环境代理，`direct` 直连。
 
-**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\build\OpenLiveGo.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。`-tts edge` 使用微软在线神经语音，需要联网、Python 3.10+ 和已安装的 `edge-tts`；可通过 `EDGE_TTS_VOICE` 选择晓晓（`zh-CN-XiaoxiaoNeural`）或晓伊（`zh-CN-XiaoyiNeural`），`EDGE_TTS_RATE` 调整语速，`EDGE_TTS_PROXY` 指定回环 HTTP 代理，`EDGE_TTS_PYTHON` 指定绝对 Python 路径。它会把台词发送到在线语音服务，不能当作离线引擎，也不会在失败时回退到 Windows SAPI。
+**真实模型彩排会产生 API 费用**。配置 `DEEPSEEK_HOST_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_HOST_MODEL` 或 `DEEPSEEK_ENDPOINTS` 后，显式运行 `.\OpenLiveGo.exe -dry-run -tts windows -open`。外部端点要求 HTTPS；本机可用 HTTP。`-tts elevenlabs` 还需要 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_VOICE_ID`。`-max-speeches N` 限制发到播放器的条数，不是花费上限。`-tts edge` 使用微软在线神经语音，需要联网、Python 3.10+ 和已安装的 `edge-tts`；可通过 `EDGE_TTS_VOICE` 选择晓晓（`zh-CN-XiaoxiaoNeural`）或晓伊（`zh-CN-XiaoyiNeural`），`EDGE_TTS_RATE` 调整语速，`EDGE_TTS_PROXY` 指定回环 HTTP 代理，`EDGE_TTS_PYTHON` 指定绝对 Python 路径。它会把台词发送到在线语音服务，不能当作离线引擎，也不会在失败时回退到 Windows SAPI。
 
 ## OBS 和输入
 
@@ -55,8 +58,8 @@ LiveGo 不依赖 AI 主播进程，也不会自动修改 OBS、开始推流或�
 Go 版接收**已经标准化的本机事件**，不是输入房间号直接登录。先启动你有权使用的采集器，确认它能提供下面的 JSON，再把示例端口、路径换成实际值。`-platform` 和 `-bridge` 必须一起指定，单个连接只对应一个来源。
 
 ```powershell
-.\build\OpenLiveGo.exe -offline -open -platform bilibili -bridge ws://127.0.0.1:19001/events
-.\build\OpenLiveGo.exe -offline -open -platform douyin -bridge ws://127.0.0.1:19002/events
+.\OpenLiveGo.exe -offline -open -platform bilibili -bridge ws://127.0.0.1:19001/events
+.\OpenLiveGo.exe -offline -open -platform douyin -bridge ws://127.0.0.1:19002/events
 ```
 
 - 上述命令任选一条。使用回环 IP 和显式端口，不带账号、查询参数或令牌。每个 WebSocket 文本帧一条 JSON，最大 64 KiB；空闲时建议每 30 秒发送 `{"kind":"heartbeat"}`。90 秒未收到消息会重新连接，重试间隔最长 30 秒。“已连接”指的是采集器，不表示直播间或 OBS 已就绪。
@@ -71,10 +74,10 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 游戏示例无需游戏本体，`ets2` 可换为 `ats` 或 `minecraft`：
 
 ```powershell
-.\build\OpenLiveGo.exe -offline -game ets2 -game-url demo -open
+.\OpenLiveGo.exe -offline -game ets2 -game-url demo -open
 ```
 
-实际接入时把 `demo` 换成可读的本机 HTTP JSON 完整地址，如 `http://127.0.0.1:25555/api/ets2/telemetry`（以本机桥接服务为准）。只读 GET，不自动安装 Mod、不控制游戏。卡车读取 `game.connected`、`game.gameName`（ETS2 或 ATS）、`truck.speed` 及可选暂停、燃油提醒；Minecraft 读取 `players.online/max` 或 `response.players.online/max`，不直连游戏端口。示例标记为“示例”，不计为真实在线。数据格式可对照 `plugins/builtin/game-*/fixtures/`。
+实际接入时把 `demo` 换成可读的本机 HTTP JSON 完整地址，如 `http://127.0.0.1:25555/api/ets2/telemetry`（以本机桥接服务为准）。只读 GET，不自动安装 Mod、不控制游戏。卡车读取 `game.connected`、`game.gameName`（ETS2 或 ATS）、`truck.speed` 及可选暂停、燃油提醒；Minecraft 读取 `players.online/max` 或 `response.players.online/max`，不直连游戏端口。示例标记为“示例”，不计为真实在线。数据格式可对照源码仓库中的 `plugins/builtin/game-*/fixtures/`（开发样例，不保证随 Windows 使用包提供）。
 
 有效游戏状态下，弹幕以「建议：」开头可进入临时建议列表。`GET /api/guidance` 只返回建议，不执行指令。`POST /api/narrate` 需要同源 `Origin` 和 JSON；普通模式返回 `said`，`overlap` 模式还需 `action_id`、`run_id` 和正数 `start_budget_ms`，只有选中的播放端确认起播才返回 `started`。用 `cancel` 和相同两项 ID 可撤销未起播请求。
 
@@ -101,14 +104,41 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 
 ## 验证范围与回退
 
+以下为既有源码与桌面能力的验证记录，不代表新版 Windows ZIP 已发布，也不替代真实推流验收。
+
 - **本机已验证**：Windows amd64 构建、原版图标、从中文含空格路径双击打开独立窗口、六页导航、离线彩排和模拟弹幕、保存房间号、安装和启用内置游戏插件、导出竖屏 OBS 场景，以及关闭窗口后的端口释放。另测过网页控制室和原叠层、字幕与播放回执、SAPI 中文 WAV、备份及重启读取、本地图片展示。OBS 未实测导入和推流，桌宠仅验证构建、图标和自动化用例。
 - **LiveGo 本机中转**已在 Windows x64 的独立启动器中验证安装、启用、下载、启停、推流码显示与离开页面后清空、关闭窗口后端口释放。另用 FFmpeg 向本机中转推送合成画面和声音，FFprobe 确认 HTTP-FLV 和 HLS 均包含 H.264 视频和 AAC 音频。没有使用 OBS 实际推流或连接直播平台。
 - B 站和抖音事件桥接、三款游戏数据、模型切换、ElevenLabs、Agnes 和版本查询仅用本地样例或模拟验证，未使用真实直播间或付费接口。
-- **未替代的原版能力**：平台授权直连、执行第三方 Python 插件、长期文字印象和自动总结/发布、OBS 自动启动和导入、在线连通性测试与自动升级。Go 版已支持动态数据包与 WASM 插件，也支持显式配置的 Edge 在线神经语音，但不是 Python 插件运行时。需要原 Python 插件时先停止 Go 服务，再用原 `启动OpenLive.bat` 或 `pet.bat`；切换前备份共享设置和自己的数据。
+- **未替代的原版能力**：平台授权直连、执行第三方 Python 插件、长期文字印象和自动总结/发布、OBS 自动启动和导入、在线连通性测试与自动升级。Go 版已支持动态数据包与 WASM 插件，也支持显式配置的 Edge 在线神经语音，但不是 Python 插件运行时。需要原 Python 插件时先停止 Go 服务、备份共享设置与个人数据，再按 [主仓库 README 中的历史 Python 开发/兼容说明](https://github.com/cv-superding/OpenLiveGo#preparation)操作；这些入口不属于 Windows 使用 ZIP。
+
+## 源码开发与历史兼容入口
+
+以下仅用于开发，不是普通 Windows 使用 ZIP 的安装步骤。在独立源码目录准备 [Go 1.25+](https://go.dev/dl/)，首次构建需要 Go 模块缓存或可访问的模块代理。**修改源码或图标后，先关闭该目录启动的程序再重建**，并保留正在使用的旧副本。
+
+```powershell
+.\Build-Go.bat
+.\build\OpenLiveGo.exe
+# 历史可选桌宠，与主播运行无关，不是直播必要组件
+.\build\OpenLiveGo-pet.exe -size 288
+```
+
+`Build-Go.bat` 仍为源码开发保留两个构建目标，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源；全新检出时直接执行 `go build` 会跳过图标生成。普通 Windows 使用 ZIP 只保留一个启动程序，不要求分发或运行桌宠。
+
+源码中的 `OpenLive-Go.bat`、`Pet-Go.bat` 和原 Python 入口仅作历史开发/兼容用途，不要把它们与源码及 EXE 拼成普通安装包。旧名称 EXE 不会随源码更新自动替换；先关闭旧窗口，再运行新程序。两个开发用 EXE 会先在自身目录、再在 `build` 的上一级查找对应资源，最后尝试当前工作目录；显式 `-root` 优先，包括 `-root .`。主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，历史桌宠需要 `assets/chibi/chibi_base.png`。
+
+## 打包 Windows 使用 ZIP（维护者）
+
+**仅供维护者，在完整 Git 源码检出的根目录执行。** 打包器复用源码导出器，按已提交的 `HEAD` 导出和构建，不包含暂存区或工作区改动；开发改动需先按自己的流程提交后才会进入包。独立的 `OpenLiveGo-source.zip` 不保证收录 `export_go_source.py` 或 `package_windows.py`，不能把解压源码 ZIP 当作此命令的运行环境。维护者需准备 Git、本机 Go 1.25+、Python 3.10+、支持 WebP 的 Pillow，且 Go 依赖已缓存；打包不代下依赖或工具链。普通用户不需要查看或执行本节。
+
+```powershell
+python -I -B -X utf8 tools/package_windows.py --output build/windows-new/OpenLiveGo-windows-amd64.zip
+```
+
+输出必须使用新的 ZIP 路径；目标文件已存在时会报错而不覆盖，示例路径已有文件时请换新目录，不改旧制品。产物解压根目录为 `OpenLiveGo/`，唯一启动程序为根目录的 `OpenLiveGo.exe`，配置、叠层、插件和许可声明等资源随包保留。打包沿用现有源码导出器的 MIT「泡泡鱼」示例素材与全新示例配置，不混入个人原图、资料或本机 `.env`、`runtime`。该命令仅本地打包，不上传、不发布、不改旧发布资产。
 
 ## 导出独立 Go 源码包
 
-在完整仓库的根目录运行以下命令。导出工具需要 Git、Python 3.10+ 和支持 WebP 的 Pillow。构建和运行导出包只需前文列出的 Go 和 Windows 环境。
+**以下 ZIP 仅供开发，不是 Windows 使用安装包。** 在完整仓库的根目录运行以下命令。导出工具需要 Git、Python 3.10+ 和支持 WebP 的 Pillow。构建和运行导出包只需前文列出的 Go 和 Windows 环境。
 
 ```powershell
 python -I tools/test_export_go_source.py -v

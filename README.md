@@ -8,14 +8,16 @@
 
 ## 在 Windows 上完成第一次离线彩排
 
-从源码构建需要 [Go 1.25+](https://go.dev/dl/) 和 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。首次构建需要下载 Go 依赖或已有模块缓存。已有配套 EXE 和资源目录时，可以直接从第 2 步开始。
+**下载 Windows 使用 ZIP → 解压 → 双击 `OpenLiveGo.exe`。** 离线彩排无需安装 Go 或 Python，无需运行任何 BAT，也不需要单独下载桌宠 EXE。Windows x64 需要 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-1. 克隆仓库，或将完整源码解压到可写目录。在项目根目录双击 `Build-Go.bat`，生成启动器和桌宠。运行 Go 版无需 Python。
-2. 双击 `build\OpenLiveGo.exe` 或 `OpenLive-Go.bat`。独立启动器默认打开「环境」页。点击 **本地预览**，进入控制台。
+1. 在 [Releases 发布页](https://github.com/cv-superding/OpenLiveGo/releases)下载新版发布提供的 **`OpenLiveGo-windows-amd64.zip`**。若尚无该文件，请等待新版提供；`OpenLiveGo-source.zip` 和 GitHub 的 `Source code (zip)` 是开发源码，不是普通安装包。
+2. 完整解压到可写的新目录，打开 `OpenLiveGo/`，双击其中唯一的启动程序 **`OpenLiveGo.exe`**。默认打开「环境」页，点击 **本地预览**，进入控制台。
 3. 点击 **打开形象预览**，等待播放器就绪。在「测试互动」里输入「晚上好」，点击「发弹幕」。预览页会显示弹幕和回复字幕，并由本机语音朗读预设台词。
-4. 结束时点击「停止主播」或关闭启动器。想单独运行桌宠，打开 `build\OpenLiveGo-pet.exe` 或 `Pet-Go.bat`。
+4. 结束时点击「停止主播」或关闭启动器。桌宠是历史可选开发能力，不是直播必要组件，不在普通使用流程中。
 
-离线彩排无需房间号或 API Key，不会登录直播平台或推流。请保留 `dafeiyu-vtuber/`、`assets/` 和 `plugins/` 等配套目录。需要调试网页控制室时，可在 PowerShell 中运行 `.\build\OpenLiveGo.exe -offline -tts tone -open -port 8766`，用测试音检查播放，按 `Ctrl+C` 停止。
+离线彩排无需房间号或 API Key，不会登录直播平台或推流。**单启动程序不等于单物理文件**：请保留随包的 `dafeiyu-vtuber/config.yaml`、`dafeiyu-vtuber/overlay/`、`plugins/` 以及图标、许可声明等资源，不要只复制 EXE，也不用与源码包拼装。
+
+可选的 Edge 在线语音仍需联网、Python 3.10+ 和 `edge-tts`；在线模型需自配 API，可能产生费用。源码构建、历史兼容入口与可选命令行调试另见 [Go 版使用说明](docs/GO.md)，不属于普通用户的启动前置步骤。
 
 ## 接入直播和插件
 
@@ -30,13 +32,13 @@
 
 Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动预设直接读取包内数据，互动和游戏以 WASM 在宿主内嵌的 WASI 运行时执行，不需要重新编译 `OpenLiveGo.exe`。不执行市场 ZIP 中的 Python 脚本，也不加载 DLL/EXE。要使用 Python 插件请切回下方的 Python 版；切换前先停止正在运行的主播，两版共用本机启动器设置。
 
-**制作插件**：[制作指南](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [Go 动态插件说明](docs/GO_PLUGINS.md)。WASM 作者需要 Go 1.25+，普通用户不需要 Go 或 Python。
+**制作插件**：[制作指南](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [Go 动态插件说明](docs/GO_PLUGINS.md)。WASM 作者需要 Go 1.25+，普通用户的离线彩排不需要 Go 或 Python。
 
-自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。[Go 版使用说明](docs/GO.md)也介绍了如何导出只含 Go 版和「泡泡鱼」示例素材的源码包。
+自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。公开的 Windows 使用包与独立 Go 源码包均沿用导出工具生成的 MIT「泡泡鱼」示例素材，不包含个人原图、资料或本机配置；不要将仓库中的其他形象视为同等授权。开发者的打包与源码导出命令见 [Go 版使用说明](docs/GO.md)。
 
 ## Python 版使用指南
 
-以下第 1 至 13 节适用于原版 DaFeiYu-Live。使用 Go 版时请参阅 [Go 版使用说明](docs/GO.md)和[迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。
+以下第 1 至 13 节是原版 DaFeiYu-Live 的**历史 Python 开发/兼容说明**，不是 Windows 使用 ZIP 的安装步骤。普通用户按本文开头的单入口流程即可，无需运行下方的 Python/BAT 或拼装 EXE 与源码。Go 版详见 [Go 版使用说明](docs/GO.md)和[迁移进度](docs/superpowers/plans/2026-12-13-openlive-go.md)。
 
 > 图示口径：第 4、5、6、8、9、10 节的截图是在隔离、无密钥演示目录中对真实桌面启动器的实际操作；第 7 节的「界面预览」图是同一套 HTML/CSS/JS 在隔离 fixture 数据下的浏览器渲染，**不是真实窗口，也不是直播或推流验证**。示例字段、候选插件与界面状态不代表接口、直播间或游戏连接成功；游戏、OBS 与主播端到端链路未实测。市场实操图拍摄于本次图标更新之前，新图标见第 8 节总览；操作步骤见下文。请以自己机器的实际返回和画面为准。
 
