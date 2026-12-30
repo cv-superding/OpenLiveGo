@@ -12,10 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Opt in after Build-Go.bat: a source checkout need not contain any EXEs.
+// Opt in after Build-Go.bat --with-pet: a source checkout need not contain any EXEs.
 func TestBuiltIcons(t *testing.T) {
 	if os.Getenv("OPENLIVE_TEST_BUILD") != "1" {
-		t.Skip("set OPENLIVE_TEST_BUILD=1 after building both Windows programs")
+		t.Skip("set OPENLIVE_TEST_BUILD=1 after Build-Go.bat --with-pet")
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -33,7 +33,7 @@ func TestBuiltIcons(t *testing.T) {
 	if len(ico) < 6+16*count {
 		t.Fatal("incomplete app-icon.ico directory")
 	}
-	for _, name := range []string{"OpenLiveGo.exe", "OpenLiveGo-pet.exe"} {
+	for _, name := range []string{"OpenLiveGo.exe", filepath.Join("legacy", "desktop-pet", "OpenLiveGo-pet.exe")} {
 		t.Run(name, func(t *testing.T) {
 			module, err := windows.LoadLibraryEx(filepath.Join(root, "build", name), 0, windows.LOAD_LIBRARY_AS_DATAFILE)
 			if err != nil {

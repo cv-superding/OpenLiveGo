@@ -69,7 +69,7 @@ Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动�
 | [`launcher.py`](launcher.py)、[`launcher_ui/`](launcher_ui/) | 桌面启动器，Python / pywebview + 本地 HTML | 环境、设置、OBS、插件和控制台 |
 | [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | Python 主播后端、叠层、平台连接与语音 | 启动主播或本地预览 |
 | [`plugins/`](plugins/) | `builtin/` 源码与 `catalog.json` | 安装、更新与开发插件 |
-| [`pet.py`](pet.py)、[`pet.bat`](pet.bat) | 独立桌面宠物 | 不启动主播也可使用 |
+| [`legacy/desktop-pet/`](legacy/desktop-pet/) | 历史独立桌宠的 Python / Go 开发兼容入口 | 可选，不属于普通直播启动流程 |
 | [`assets/`](assets/)、[`tools/`](tools/) | 形象素材与处理工具 | 自备动作视频、整理素材 |
 
 准备 Windows 10 / 11、可用的 Python 3.11+ 和可写的项目目录。源码启动脚本优先尝试 Python 3.13；桌面启动器需要该解释器能加载 pywebview，后端虚拟环境由启动器另行创建。
@@ -204,7 +204,7 @@ start.bat --install-only
 
 默认卡在 `dafeiyu-vtuber/memory/角色卡.md`，以界面显示的实际路径为准。人设插件是追加内容，安装或启停后要重启主播；不要把角色卡热更新误解为所有插件均热更新。
 
-静态形象可先用于检查画面；动作视频、音乐与自制素材按各自目录说明准备。「控制台」可选择形象和测试动作；独立桌宠双击 `pet.bat`，详见 [PET-README.md](PET-README.md)。
+静态形象可先用于检查画面；动作视频、音乐与自制素材按各自目录说明准备。「控制台」可选择形象和测试动作。历史独立桌宠保留在 `legacy/desktop-pet/`，不属于直播启动流程；开发兼容用法见 [PET-README.md](PET-README.md)。
 
 <a id="obs"></a>
 ## 6. OBS：先保存生成，再打开

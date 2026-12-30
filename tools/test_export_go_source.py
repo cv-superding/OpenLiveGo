@@ -33,8 +33,11 @@ class SourceSelectionTest(unittest.TestCase):
 
     def test_reads_only_selected_blobs_from_head(self):
         source = 'cmd/openlive/main.go'
-        included = (source, 'internal/game/context.go', 'internal/game/context_test.go')
+        included = (source, 'internal/game/context.go', 'internal/game/context_test.go',
+                    'legacy/desktop-pet/Pet-Go.bat')
         excluded = (
+            'pet.py', 'pet.bat', 'Pet-Go.bat',
+            'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat',
             'launcher_settings.json', 'dafeiyu-vtuber/.env', 'dafeiyu-vtuber/config.yaml',
             'dafeiyu-vtuber/vendor/douyin_live/fetcher.py',
             'dafeiyu-vtuber/overlay/avatar/packs/dsh-whale/pack.json',
@@ -100,6 +103,14 @@ class CandidateTest(unittest.TestCase):
                                                 'dsh-whale', 'whale-maid', 'launcher_settings.json'}, name)
             self.assertFalse(name.startswith('dafeiyu-vtuber/memory/'), name)
         self.assertIn('Build-Go.bat', self.files)
+        self.assertIn('legacy/desktop-pet/Pet-Go.bat', self.files)
+        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat',
+                     'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat'):
+            self.assertNotIn(name, self.files)
+        readme = self.files['README.md'].decode()
+        self.assertIn('legacy\\desktop-pet\\Pet-Go.bat', readme)
+        self.assertIn('--with-pet', readme)
+        self.assertNotIn('build\\OpenLiveGo-pet.exe', readme)
         self.assertIn('docs/GO.md', self.files)
         self.assertIn('docs/GO_PLUGINS.md', self.files)
         self.assertIn('plugins/README.md', self.files)

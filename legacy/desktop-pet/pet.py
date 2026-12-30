@@ -19,13 +19,15 @@ import random
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from launcher_paths import BASE as ROOT
+
 from PIL import Image
 from PyQt6.QtCore import QPoint, QTimer, Qt, QUrl
 from PyQt6.QtGui import QAction, QImage, QPainter, QPixmap
 from PyQt6.QtMultimedia import QMediaPlayer, QVideoSink
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
-ROOT = Path(__file__).resolve().parent
 CHIBI = ROOT / 'assets' / 'chibi' / 'chibi_base.png'
 ACTIONS_DIR = ROOT / 'assets' / 'actions'
 FRAMES_DIR = ROOT / 'assets' / 'frames2'     # 归一化后的动作序列（首帧定标 + 底部对齐）

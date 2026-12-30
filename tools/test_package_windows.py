@@ -1,15 +1,18 @@
 """Offline Windows packaging regressions; never compile or launch the application."""
 
+import ast
 import contextlib
 import hashlib
 import io
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path, PurePosixPath
 from unittest import mock
 from zipfile import ZipFile, ZipInfo
@@ -58,6 +61,128 @@ def pe_image():
     return bytes(data)
 
 
+class LegacyEntryTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='openlive-legacy-test-')
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.project = self.work / '桌宠 project with spaces'
+        self.project.mkdir()
+        self.unrelated = self.work / 'unrelated'
+        self.unrelated.mkdir()
+        self.legacy = self.project / 'legacy/desktop-pet'
+
+    def copy_entries(self):
+        self.legacy.mkdir(parents=True)
+        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat'):
+            shutil.copyfile(ROOT / 'legacy/desktop-pet' / name, self.legacy / name)
+        shutil.copyfile(ROOT / 'launcher_paths.py', self.project / 'launcher_paths.py')
+
+    def test_three_root_entries_are_physically_moved(self):
+        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat'):
+            with self.subTest(name=name):
+                self.assertFalse((ROOT / name).exists(), 'old root entry remains')
+                self.assertTrue((ROOT / 'legacy/desktop-pet' / name).is_file())
+
+    def test_moved_python_pet_keeps_repository_resources_without_gui_imports(self):
+        self.copy_entries()
+        script = self.legacy / 'pet.py'
+        tree = ast.parse(script.read_text(encoding='utf-8'))
+        boundary = next(i for i, node in enumerate(tree.body)
+                        if isinstance(node, ast.ImportFrom) and node.module == 'PIL')
+        nodes = tree.body[:boundary]
+        resources = {'ROOT', 'CHIBI', 'ACTIONS_DIR', 'FRAMES_DIR'}
+        nodes += [node for node in tree.body[boundary:] if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id in resources
+                          for target in node.targets)]
+        namespace = {'__file__': str(script)}
+        with mock.patch.object(sys, 'path', list(sys.path)), mock.patch.dict(sys.modules):
+            sys.modules.pop('launcher_paths', None)
+            exec(compile(ast.Module(body=nodes, type_ignores=[]), str(script), 'exec'), namespace)
+        self.assertEqual(namespace['ROOT'], self.project)
+        self.assertEqual(namespace['CHIBI'], self.project / 'assets/chibi/chibi_base.png')
+        self.assertEqual(namespace['ACTIONS_DIR'], self.project / 'assets/actions')
+        self.assertEqual(namespace['FRAMES_DIR'], self.project / 'assets/frames2')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows batch regression requires cmd.exe')
+    def test_moved_python_batch_uses_root_venv_from_unrelated_directory(self):
+        self.copy_entries()
+        venv.EnvBuilder(with_pip=False).create(self.project / 'dafeiyu-vtuber/.venv')
+        (self.legacy / 'pet.py').write_text(
+            'import json\nfrom pathlib import Path\n'
+            'root = Path(__file__).resolve().parents[2]\n'
+            '(root / "called.json").write_text(json.dumps(str(Path.cwd())), encoding="utf-8")\n',
+            encoding='utf-8')
+        result = self.run_batch(self.legacy / 'pet.bat')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(Path(json.loads((self.project / 'called.json').read_text(encoding='utf-8'))),
+                         self.project)
+
+    def test_go_batch_uses_legacy_output_and_preserves_arguments(self):
+        script = (ROOT / 'legacy/desktop-pet/Pet-Go.bat').read_bytes()
+        self.assertTrue(script.isascii())
+        source = script.decode('ascii')
+        self.assertIn('build\\legacy\\desktop-pet\\OpenLiveGo-pet.exe', source)
+        self.assertIn('call "%ROOT%Build-Go.bat" --with-pet', source)
+        self.assertRegex(source, r'(?m)^start "" "[^"\r\n]*OpenLiveGo-pet[.]exe" %\*')
+        self.assertIn('pushd "%ROOT%"', source)
+
+    def run_batch(self, script, *args, env=None):
+        environment = dict(os.environ, PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1')
+        if env:
+            environment.update(env)
+        return subprocess.run([environment.get('COMSPEC', 'cmd.exe'), '/d', '/c', str(script), *args],
+            cwd=self.unrelated, env=environment, input=b'\n', stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+
+    def fake_build(self, *args):
+        script = self.project / 'Build-Go.bat'
+        shutil.copyfile(ROOT / 'Build-Go.bat', script)
+        tools = self.work / 'fake tools'
+        tools.mkdir()
+        # CMD comes first; go.exe only satisfies the real script's where check.
+        (tools / 'go.exe').write_bytes(b'not executable; go.cmd must handle every call')
+        (tools / 'go.cmd').write_text(
+            '@echo off\n'
+            '>>"%GO_TEST_LOG%" echo %*\n'
+            'if "%~1"=="run" (\n'
+            '  if not exist internal\\startup mkdir internal\\startup\n'
+            '  >internal\\startup\\appicon_windows_amd64.syso echo fixture\n'
+            '  exit /b 0\n)\n'
+            'if not "%~1"=="build" exit /b 7\n'
+            'if not exist internal\\startup\\appicon_windows_amd64.syso exit /b 8\n'
+            ':output\n'
+            'if "%~1"=="-o" (\n  >"%~2" echo fixture\n  exit /b 0\n)\n'
+            'shift\nif not "%~1"=="" goto output\nexit /b 9\n', encoding='ascii')
+        log = self.work / 'go-calls.txt'
+        system = Path(os.environ['SystemRoot']) / 'System32'
+        result = self.run_batch(script, *args, env={
+            'PATH': str(tools) + os.pathsep + str(system), 'PATHEXT': '.CMD;.EXE;.BAT;.COM',
+            'GO_TEST_LOG': str(log), 'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOVCS': '*:off',
+        })
+        self.assertEqual(result.returncode, 0, result.stdout)
+        return log.read_text(encoding='ascii').splitlines()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows batch regression requires cmd.exe')
+    def test_default_build_only_produces_main_executable(self):
+        calls = self.fake_build()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(calls[0].startswith('run -C tools\\winicon '), calls)
+        self.assertTrue(calls[1].endswith('./cmd/openlive'), calls)
+        self.assertEqual([p.relative_to(self.project / 'build').as_posix()
+                          for p in (self.project / 'build').rglob('*.exe')], ['OpenLiveGo.exe'])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows batch regression requires cmd.exe')
+    def test_explicit_pet_build_only_adds_nested_legacy_executable(self):
+        calls = self.fake_build('--with-pet')
+        self.assertEqual(len(calls), 3, calls)
+        self.assertTrue(calls[-1].endswith('./cmd/pet'), calls)
+        self.assertIn('-o build\\legacy\\desktop-pet\\OpenLiveGo-pet.exe', calls[-1])
+        self.assertEqual({p.relative_to(self.project / 'build').as_posix()
+                          for p in (self.project / 'build').rglob('*.exe')},
+                         {'OpenLiveGo.exe', 'legacy/desktop-pet/OpenLiveGo-pet.exe'})
+
+
 class PackagingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -86,6 +211,10 @@ class PackagingTest(unittest.TestCase):
         self.assertFalse((source / '.git').exists())
         self.assertFalse((source / 'launcher_settings.json').exists())
         self.assertFalse((source / 'dafeiyu-vtuber/.env').exists())
+        self.assertTrue((source / 'legacy/desktop-pet/Pet-Go.bat').is_file())
+        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat',
+                     'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat'):
+            self.assertFalse((source / name).exists(), name)
         self.build_tree = source
         self.assertFalse(executable.exists())
         executable.write_bytes(pe_image())
@@ -117,7 +246,7 @@ class PackagingTest(unittest.TestCase):
         for name in files:
             path = PurePosixPath(name)
             self.assertNotIn(path.suffix.lower(), {'.go', '.bat', '.cmd', '.ps1', '.syso', '.pyc'})
-            self.assertFalse(set(path.parts) & {'.git', 'tools', 'cmd', 'internal', 'docs', 'runtime',
+            self.assertFalse(set(path.parts) & {'.git', 'tools', 'cmd', 'internal', 'docs', 'runtime', 'legacy',
                                                 'testdata', 'assets', 'memory', 'dsh-whale', 'whale-maid'})
             self.assertFalse(any(p.lower().startswith('.env') or 'settings' in p.lower() for p in path.parts), name)
             self.assertNotIn('pet', name.lower())

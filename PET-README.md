@@ -1,6 +1,8 @@
 # 大肥鱼桌面宠物
 
-双击 `pet.bat` 启动。透明无边框窗口，按住拖动，右键出菜单。
+历史桌宠仅供源码开发兼容，不是直播组件，也不属于普通 Windows 使用包。Python 版双击 `legacy/desktop-pet/pet.bat` 启动，仍使用项目根目录的 `dafeiyu-vtuber/.venv` 和 `assets/`。透明无边框窗口，按住拖动，右键出菜单。
+
+Go 版入口为 `legacy/desktop-pet/Pet-Go.bat`，支持原有命令行参数；缺少桌宠 EXE 时会显式调用 `Build-Go.bat --with-pet`。桌宠产物单独位于 `build/legacy/desktop-pet/OpenLiveGo-pet.exe`，默认 `Build-Go.bat` 只构建直播程序 `build/OpenLiveGo.exe`。直接运行桌宠 EXE 时请用 `-root` 指向项目根目录。
 
 ## 形象（已定稿）
 
@@ -115,7 +117,7 @@
    - **用首帧（标准站立）的 bbox 作为整段统一裁剪窗口**，不能每帧各自算，
      否则动作一变窗口就跳，播起来会抖
    - 按首帧站立高度缩放到 620px，脚底对齐到 760×760 画布底边往上 40px
-4. **PNG 序列播放** — `assets/frames2/<动作名>/*.png`，`pet.py` 的 `Clip` 类逐帧贴图
+4. **PNG 序列播放** — `assets/frames2/<动作名>/*.png`，`legacy/desktop-pet/pet.py` 的 `Clip` 类逐帧贴图
 
 **第一版踩的坑**：用固定 `crop=1040:640:120:60` 处理全部 15 个视频。
 但每个视频是单独生成的，人物在画幅里的位置和大小都不同，固定裁剪必然错位——
@@ -148,8 +150,10 @@
 ## 目录
 
 ```
-pet.py                          主程序
-pet.bat                         启动脚本（纯 ASCII，不能写中文）
+legacy/desktop-pet/pet.py       Python 主程序
+legacy/desktop-pet/pet.bat      Python 启动脚本（纯 ASCII，不能写中文）
+legacy/desktop-pet/Pet-Go.bat   Go 开发兼容启动脚本
+build/legacy/desktop-pet/       可选 Go 桌宠产物
 assets/chibi/chibi_base.png     定稿形象
 assets/chibi/backup/            形象备份
 assets/frames/<动作名>/*.png    AI 生成的动作序列

@@ -118,13 +118,14 @@ Go 版接收**已经标准化的本机事件**，不是输入房间号直接登�
 ```powershell
 .\Build-Go.bat
 .\build\OpenLiveGo.exe
-# 历史可选桌宠，与主播运行无关，不是直播必要组件
-.\build\OpenLiveGo-pet.exe -size 288
+# 历史可选桌宠，仅供开发兼容；不属于直播启动流程
+.\Build-Go.bat --with-pet
+.\legacy\desktop-pet\Pet-Go.bat -size 288
 ```
 
-`Build-Go.bat` 仍为源码开发保留两个构建目标，通过 `tools/winicon` 将 `app-icon.ico` 编译为两个程序共用的 Windows 资源；全新检出时直接执行 `go build` 会跳过图标生成。普通 Windows 使用 ZIP 只保留一个启动程序，不要求分发或运行桌宠。
+`Build-Go.bat` 默认只构建 `build/OpenLiveGo.exe`；只有显式传入 `--with-pet` 才额外构建 `build/legacy/desktop-pet/OpenLiveGo-pet.exe`。构建仍通过 `tools/winicon` 将 `app-icon.ico` 编译为共用的 Windows 资源；全新检出时直接执行 `go build` 会跳过图标生成。普通 Windows 使用 ZIP 只保留一个直播启动程序，不要求分发或运行桌宠。
 
-源码中的 `OpenLive-Go.bat`、`Pet-Go.bat` 和原 Python 入口仅作历史开发/兼容用途，不要把它们与源码及 EXE 拼成普通安装包。旧名称 EXE 不会随源码更新自动替换；先关闭旧窗口，再运行新程序。两个开发用 EXE 会先在自身目录、再在 `build` 的上一级查找对应资源，最后尝试当前工作目录；显式 `-root` 优先，包括 `-root .`。主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，历史桌宠需要 `assets/chibi/chibi_base.png`。
+源码中的 `OpenLive-Go.bat` 和原 Python 主播入口用于开发/兼容；三个历史桌宠入口已移至 `legacy/desktop-pet/`，根目录不保留同名入口，不要将它们与源码及 EXE 拼成普通安装包。旧名称 EXE 不会随源码更新自动替换；先关闭旧窗口，再运行新程序。主播 EXE 会先在自身目录、再在 `build` 的上一级查找资源，最后尝试当前工作目录；桌宠批处理会将工作目录切到项目根。直接运行嵌套目录中的桌宠 EXE 时，请显式用 `-root` 指定项目根；显式 `-root` 始终优先，包括 `-root .`。主播需要 `dafeiyu-vtuber/config.yaml` 和叠层，历史桌宠需要 `assets/chibi/chibi_base.png`。
 
 ## 打包 Windows 使用 ZIP（维护者）
 
@@ -149,7 +150,7 @@ python -I tools/export_go_source.py build/OpenLiveGo-source.zip
 
 ZIP 内的 `OpenLiveGo/` 使用新的本机配置和「泡泡鱼」示例形象。它保留 Go 版的 18 个桌面插件和相关版权声明，八个 `plugin.py` 仅含兼容目录校验用的注释。包内没有原 Python 宿主、第三方采集器、原形象素材、LiveGo 程序、Git 历史或本机运行数据。原工作目录的图标、立绘和设置不会被替换。
 
-分发前请复核归档内的文件和授权说明，尤其是已提交源码中新增的配置或素材。在新目录解压，进入 `OpenLiveGo` 运行 `Build-Go.bat`，再设置 `$env:OPENLIVE_TEST_BUILD='1'` 运行下方 Go 测试以检查两个 EXE 的图标。导出工具仅写本地文件，不会上传内容或更改仓库可见性。
+分发前请复核归档内的文件和授权说明，尤其是已提交源码中新增的配置或素材。在新目录解压，进入 `OpenLiveGo` 运行 `Build-Go.bat --with-pet` 显式构建直播和嵌套 legacy 桌宠产物，再设置 `$env:OPENLIVE_TEST_BUILD='1'` 运行下方 Go 测试以检查两个 EXE 的图标。导出工具仅写本地文件，不会上传内容或更改仓库可见性。
 
 ## 开发自检
 
