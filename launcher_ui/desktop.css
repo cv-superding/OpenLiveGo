@@ -219,11 +219,20 @@ button:disabled { cursor: default; }
 }
 .preview-banner[data-state="running"] #btnPrimary::before { display: none; }
 #btnVoiceCheck { border-color: var(--accent-line); }
+#btnVoiceCheck > span { flex: none; width: 4em; text-align: center; }
 #btnVoiceCheck svg, .prep-option svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 #btnVoiceCheck svg { width: 17px; height: 17px; }
 
 /* 可选配置使用原生按钮，直接展开原表单，不在另一处重复显示相同状态。 */
-.options-heading { margin: 24px 0 12px; font-size: 16px; font-weight: 650; }
+.options-heading { position: relative; margin: 24px 0 12px; font-size: 16px; font-weight: 650; }
+.options-heading h2 { margin: 0; font: inherit; }
+/* 借用标题右侧留白；即使是窄窗和长错误，也不挤动按钮或覆盖配置项。 */
+#voiceCheckStatus {
+  position: absolute; left: 80px; right: 3px; top: 50%; transform: translateY(-50%);
+  margin: 0; color: var(--bad); font-size: 13px; font-weight: 500; line-height: 1.4;
+  max-height: 2.8em; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+#voiceCheckStatus:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .prep-options { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); overflow: hidden; }
 .prep-option {
   display: grid;

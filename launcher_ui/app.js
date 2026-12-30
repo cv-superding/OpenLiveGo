@@ -176,6 +176,7 @@ function setGuideStepState(key, done, text) {
 
 function switchEnvSection(name, focus = false) {
   if (!ENV_SECTIONS.includes(name)) return;
+  if (envSection === 'guide' && name !== 'guide' && clearVoiceCheck) stopVoicePreview();
   const body = $('envBody');
   if (body) envScroll[envSection] = body.scrollTop;
   envSection = name;
@@ -2555,10 +2556,49 @@ function bindTtsPreview() {
 
 // 首页与设置共用一个播放器。切页后，不再播放之前发起的试听。
 let voiceRequest = 0;
+let clearVoiceCheck = null;
 function stopVoicePreview() {
   voiceRequest += 1;
   if (previewAudio) previewAudio.pause();
   previewAudio = null;
+  clearVoiceCheck?.();
+  clearVoiceCheck = null;
+}
+
+// 首页只在按钮内展示进度，不能占用试播启动失败的反馈行。
+async function checkOfflineVoice() {
+  const btn = $('btnVoiceCheck');
+  if (!api || btn.disabled) return;
+  stopVoicePreview();
+  const request = voiceRequest;
+  const caption = btn.querySelector('span');
+  const label = caption.textContent;
+  btn.disabled = true;
+  caption.textContent = '合成中…';
+  clearVoiceCheck = () => { btn.disabled = false; caption.textContent = label; };
+  function finish(message) {
+    if (request !== voiceRequest) return;
+    stopVoicePreview();
+    if (!message) return;
+    const status = $('voiceCheckStatus');
+    status.textContent = message;
+    status.tabIndex = 0;
+    clearVoiceCheck = () => { status.textContent = ''; status.removeAttribute('tabindex'); };
+  }
+  const failed = () => finish('离线试音失败，请检查本机的语音包和音频输出。');
+  try {
+    const r = await api.tts_check();
+    if (request !== voiceRequest) return;
+    if (!r?.ok || !r.audioUrl) return finish(r?.message || '离线试音合成失败。');
+    const audio = new Audio(r.audioUrl);
+    previewAudio = audio;
+    audio.addEventListener('ended', () => finish());
+    audio.addEventListener('error', failed);
+    await audio.play();
+    if (request === voiceRequest) caption.textContent = '播放中…';
+  } catch {
+    failed();
+  }
 }
 
 async function previewVoice(btn, out, synthesize) {
@@ -2587,7 +2627,6 @@ async function previewVoice(btn, out, synthesize) {
     if (request !== voiceRequest) return;
     out.dataset.tone = 'ok';
     out.textContent = `合成完成${r.duration ? '，' + r.duration.toFixed(1) + ' 秒' : ''}`;
-    if (btn.id === 'btnVoiceCheck') out.hidden = true;
   } catch (err) {
     if (request !== voiceRequest) { out.hidden = true; return; }
     out.dataset.tone = 'bad';
@@ -5760,9 +5799,7 @@ function bindDesktopPrep() {
   bindPreviewMotion();
   $('previewActions').prepend($('btnPrimary'));
   $('btnPrimary').disabled = true;
-  const voiceCheck = $('btnVoiceCheck');
-  voiceCheck.querySelector('span').textContent = '离线试音';
-  voiceCheck.addEventListener('click', () => previewVoice(voiceCheck, $('previewFeedback'), () => api.tts_check()));
+  $('btnVoiceCheck').addEventListener('click', checkOfflineVoice);
   $('btnGuideSaveKey').className = 'btn btn-primary';
   for (const id of ['envGuideBadge', 'btnGuideSkip', 'envNext', 'setupStepper', 'healthFoot']) $(id).hidden = true;
   for (const node of document.querySelectorAll('#envSectionGuide > .health-strip, .env-guide-foot, .guide-panels')) node.hidden = true;

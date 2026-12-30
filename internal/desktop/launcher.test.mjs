@@ -586,26 +586,116 @@ test('without visibility support the overview keeps the static artwork and no mo
   assert.equal(control('btnPreviewMotion').hidden, true);
 });
 
-test('home checks only the offline voice and ignores a delayed reply after leaving', async () => {
+function homeVoice() {
   const {window, run, control, calls} = desktop();
   const btn = control('btnVoiceCheck');
-  const label = {textContent: '试听语音'};
+  const label = {textContent: '离线试音'};
+  const host = control('previewFeedback');
+  host.hidden = true;
   btn.querySelector = () => label;
-  btn.addEventListener = (_, fn) => { btn.click = fn; };
-  run(`api = window.pywebview.api; envOriginal = {TTS_PROVIDER: 'edge'};
-    document.querySelectorAll = () => []; document.createElement = () => ({});
-    $('previewActions').prepend = () => {};
+  const players = [];
+  window.Audio = class extends EventTarget {
+    constructor() { super(); players.push(this); }
+    play() { return Promise.resolve(); }
+    pause() { this.paused = true; }
+  };
+  run(`api = window.pywebview.api; envOriginal = {TTS_PROVIDER: 'edge'}; Audio = window.Audio;
+    document.createElement = () => ({}); $('previewActions').prepend = () => {};
     for (const id of ['guideLlmBaseUrl', 'guideDeepseekKey', 'guideLlmModel', 'guideDouyinRoom']) $(id).before = () => {};
     bindDesktopPrep()`);
-  const play = btn.click();
+  const click = () => btn.dispatchEvent({type: 'click'});
+  const reply = (index, result = {ok: true, audioUrl: 'data:audio/wav;base64,'}) =>
+    window.dispatchEvent({type: 'message', data: JSON.stringify({id: calls[index].id, result})});
+  return {btn, label, host, error: control('voiceCheckStatus'), calls, run, click, reply, players, window};
+}
+
+test('home voice progress stays in the button until playback ends, with one offline request', async () => {
+  const {btn, label, host, error, calls, click, reply, players} = homeVoice();
+  click();
   assert.equal(btn.disabled, true);
-  assert.deepEqual(calls.map(c => [c.method, c.args]), [['tts_check', []]]);
-  run('stopVoicePreview()');
-  window.dispatchEvent({type: 'message', data: JSON.stringify({id: calls[0].id, result: {ok: true, audioUrl: 'data:audio/wav;base64,'}})});
-  await play;
-  assert.match(label.textContent, /离线|本机/);
+  assert.match(label.textContent, /合成/);
+  assert.equal(host.hidden, true);
+  assert.equal(error.textContent, '');
+  reply(0);
+  await settle();
+  assert.match(label.textContent, /播放/);
+  assert.equal(btn.disabled, true);
+  assert.equal(host.hidden, true);
+  players[0].dispatchEvent(new Event('ended'));
+  assert.equal(label.textContent, '离线试音');
   assert.equal(btn.disabled, false);
-  assert.equal(control('previewFeedback').hidden, true);
+  assert.equal(error.textContent, '');
+  assert.equal(host.hidden, true);
+  assert.deepEqual(calls.map(c => [c.method, c.args]), [['tts_check', []]]);
+});
+
+test('voice failures keep the original host error intact and allow a retry', async () => {
+  const {btn, host, error, click, reply, players, window} = homeVoice();
+  host.hidden = false;
+  host.textContent = '端口已占用';
+  const message = '无法试听：<本机语音> ' + '长错误详情'.repeat(80);
+  click();
+  reply(0, {ok: false, message});
+  await settle();
+  assert.equal(host.textContent, '端口已占用');
+  assert.equal(error.textContent, message);
+  assert.equal(btn.disabled, false);
+  click();
+  assert.equal(error.textContent, '');
+  reply(1);
+  await settle();
+  players[0].dispatchEvent(new Event('error'));
+  assert.match(error.textContent, /失败/);
+  assert.equal(btn.disabled, false);
+  window.Audio.prototype.play = () => Promise.reject(new Error('no output'));
+  click();
+  reply(2);
+  await settle();
+  assert.match(error.textContent, /失败/);
+  assert.equal(btn.disabled, false);
+  assert.equal(host.hidden, false);
+  assert.equal(host.textContent, '端口已占用');
+});
+
+test('leaving the overview resets pending voice immediately and stale replies and audio cannot change a retry', async () => {
+  const {btn, label, error, click, reply, players, run} = homeVoice();
+  click();
+  run(`switchEnvSection('log')`);
+  assert.equal(btn.disabled, false);
+  assert.equal(label.textContent, '离线试音');
+  run(`switchEnvSection('guide')`);
+  click();
+  reply(0);
+  await settle();
+  assert.equal(players.length, 0);
+  assert.equal(btn.disabled, true);
+  assert.match(label.textContent, /合成/);
+  reply(1);
+  await settle();
+  run(`loadSettings = () => {}; switchTab('settings')`);
+  assert.equal(players[0].paused, true);
+  assert.equal(btn.disabled, false);
+  run(`switchTab('env')`);
+  click();
+  reply(2);
+  await settle();
+  players[0].dispatchEvent(new Event('ended'));
+  players[0].dispatchEvent(new Event('error'));
+  assert.equal(btn.disabled, true);
+  assert.match(label.textContent, /播放/);
+  assert.equal(error.textContent, '');
+  run(`loadPaths = () => {}; switchEnvSection('paths')`);
+  assert.equal(players[1].paused, true);
+  assert.equal(btn.disabled, false);
+  assert.equal(label.textContent, '离线试音');
+});
+
+test('environment section changes do not cancel the settings player', async () => {
+  const {run, players} = homeVoice();
+  await run(`$('btnTtsPreview').querySelector = () => null;
+    previewVoice($('btnTtsPreview'), $('ttsResult'), async () => ({ok: true, audioUrl: 'data:audio/wav;base64,'}))`);
+  run(`loadPaths = () => {}; switchEnvSection('paths')`);
+  assert.notEqual(players[0].paused, true);
 });
 
 test('relay actions distinguish registration, download, readiness and local input', async () => {
