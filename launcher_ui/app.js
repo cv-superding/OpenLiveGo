@@ -5761,29 +5761,32 @@ async function openPluginDir() {
 
 /* ---------- 启动 ---------- */
 
-// 切页、滚出概览或隐藏窗口只临时暂停。减少动效时的主动播放仅限本窗口。
+// 欢迎动画默认播放。切页、滚出概览或隐藏窗口只临时暂停，不重置手动选择。
 function bindPreviewMotion() {
   const banner = $('previewBanner');
   const toggle = $('btnPreviewMotion');
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  if (!goDesktop || !banner || !toggle || !reduced?.addEventListener || !window.IntersectionObserver) return;
+  const portrait = $('previewPortrait');
+  if (!goDesktop || !banner || !toggle || !portrait || !window.IntersectionObserver) return;
   let visible = false;
   let paused = false;
+  let canBlink = false;
   function sync() {
-    const still = reduced.matches && !banner.dataset.motionOptIn;
-    if (still) delete banner.dataset.motion;
-    else banner.dataset.motion = visible && !document.hidden && !paused ? 'running' : 'paused';
-    toggle.title = still ? '播放欢迎动画' : paused ? '恢复欢迎动画' : '暂停欢迎动画';
+    const running = visible && !document.hidden && !paused;
+    banner.dataset.motion = running ? 'running' : 'paused';
+    if (canBlink) banner.dataset.blink = running ? 'true' : 'paused';
+    else delete banner.dataset.blink;
+    toggle.title = paused ? '恢复欢迎动画' : '暂停欢迎动画';
     toggle.setAttribute('aria-label', toggle.title);
   }
-  toggle.addEventListener('click', () => {
-    if (reduced.matches && !banner.dataset.motionOptIn) {
-      banner.dataset.motionOptIn = 'true';
-      paused = false;
-    } else paused = !paused;
+  // 源码净化包使用方形替代图，只有原尺寸立绘可使用这套眼皮坐标。
+  function checkPortrait(event) {
+    canBlink = event?.type !== 'error' && portrait.naturalWidth === 734 && portrait.naturalHeight === 748;
     sync();
-  });
-  reduced.addEventListener('change', () => { delete banner.dataset.motionOptIn; sync(); });
+  }
+  portrait.addEventListener('load', checkPortrait);
+  portrait.addEventListener('error', checkPortrait);
+  if (portrait.complete) checkPortrait();
+  toggle.addEventListener('click', () => { paused = !paused; sync(); });
   document.addEventListener('visibilitychange', sync);
   new window.IntersectionObserver(entries => {
     visible = entries[entries.length - 1].isIntersecting;

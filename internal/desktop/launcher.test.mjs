@@ -485,10 +485,11 @@ test('offline settings bind the saved engine; Python still receives only text', 
   assert.match(run('ttsPreviewHtml()'), /重启主播程序/);
 });
 
-function previewMotion(reduced = false) {
+function previewMotion(reduced = false, image = {}) {
   const fixture = desktop();
   const {run, window, control} = fixture;
   const banner = control('previewBanner');
+  const portrait = Object.assign(control('previewPortrait'), {complete: false}, image);
   const toggle = control('btnPreviewMotion');
   toggle.hidden = true;
   toggle.setAttribute = (name, value) => { toggle[name] = value; };
@@ -506,7 +507,7 @@ function previewMotion(reduced = false) {
   window.page = new EventTarget();
   run(`api = window.pywebview.api; document.addEventListener = window.page.addEventListener.bind(window.page);
     showPreviewState('ready'); bindPreviewMotion()`);
-  return {...fixture, banner, toggle,
+  return {...fixture, banner, toggle, portrait,
     visible: value => intersection([{isIntersecting:value}]),
     hidden(value) {
       run(`document.hidden = ${value}`);
@@ -556,26 +557,45 @@ test('a manual pause survives leaving the overview and refreshing the real host 
   assert.equal(calls.length, 0);
 });
 
-test('reduced motion starts static, requires an explicit local play and resets when the OS switches back to reduce', () => {
+test('welcome motion autoplays under reduce and the pause button still wins over changes in OS preference', () => {
   const {banner, toggle, visible, reduce, calls} = previewMotion(true);
   visible(true);
-  assert.equal(banner.dataset.motion, undefined);
-  assert.equal(toggle.hidden, false);
-  assert.match(toggle['aria-label'], /播放/);
-  toggle.dispatchEvent({type:'click'});
   assert.equal(banner.dataset.motion, 'running');
-  assert.equal(banner.dataset.motionOptIn, 'true');
+  assert.equal(toggle.hidden, false);
   assert.match(toggle['aria-label'], /暂停/);
   toggle.dispatchEvent({type:'click'});
-  assert.equal(banner.dataset.motion, 'paused');
-  toggle.dispatchEvent({type:'click'});
   reduce(false);
-  assert.equal(banner.dataset.motion, 'running');
   reduce(true);
-  assert.equal(banner.dataset.motion, undefined);
-  assert.equal(banner.dataset.motionOptIn, undefined);
-  assert.match(toggle['aria-label'], /播放/);
+  assert.equal(banner.dataset.motion, 'paused');
+  assert.match(toggle['aria-label'], /恢复/);
+  toggle.dispatchEvent({type:'click'});
+  assert.equal(banner.dataset.motion, 'running');
   assert.equal(calls.length, 0);
+});
+
+test('blinking requires the loaded original portrait, never a missing image or the source-only fish', () => {
+  const original = {naturalWidth: 734, naturalHeight: 748};
+  const {portrait, visible, banner, toggle, calls} = previewMotion(true);
+  visible(true);
+  assert.notEqual(banner.dataset.blink, 'true');
+  Object.assign(portrait, original, {complete: true});
+  portrait.dispatchEvent({type:'load'});
+  assert.equal(banner.dataset.blink, 'true');
+  toggle.dispatchEvent({type:'click'});
+  assert.notEqual(banner.dataset.blink, 'true');
+  toggle.dispatchEvent({type:'click'});
+  assert.equal(banner.dataset.blink, 'true');
+  visible(false);
+  assert.notEqual(banner.dataset.blink, 'true');
+  visible(true);
+  portrait.dispatchEvent({type:'error'});
+  assert.notEqual(banner.dataset.blink, 'true');
+  assert.equal(calls.length, 0);
+  for (const [naturalWidth, naturalHeight] of [[512, 512], [734, 512], [0, 0], [734, 748]]) {
+    const cached = previewMotion(false, {complete: true, naturalWidth, naturalHeight});
+    cached.visible(true);
+    assert.equal(cached.banner.dataset.blink === 'true', naturalWidth === 734 && naturalHeight === 748);
+  }
 });
 
 test('without visibility support the overview keeps the static artwork and no motion control', () => {
