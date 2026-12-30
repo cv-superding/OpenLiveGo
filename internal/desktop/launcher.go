@@ -69,11 +69,23 @@ type Launcher struct {
 	pendingUpload *pendingPluginUpload
 }
 
+// hostRuntime keeps bridge requests in-process and makes the public HTTP
+// boundary testable without a listener, providers, or an external process.
+type hostRuntime interface {
+	http.Handler
+	Close()
+	ReloadAvatar()
+	PluginControl(context.Context, plugins.ControlRequest) map[string]any
+	SyncPlugins() map[string]any
+	PluginRuntimeSnapshot() map[string]any
+}
+
 type host struct {
 	cfg    *config.Config
-	app    *live.Server
+	app    hostRuntime
 	server *http.Server
 	base   string
+	mode   string // Startup snapshot, independent of newly saved settings.
 	done   chan struct{}
 }
 
@@ -165,9 +177,49 @@ func (l *Launcher) stop() {
 	}
 }
 
-func (l *Launcher) start() map[string]any {
+func hostStartFailure(reason, message string) map[string]any {
+	return map[string]any{"ok": false, "reason": reason, "message": message}
+}
+
+func hostStartMode(args []json.RawMessage) (string, map[string]any) {
+	if len(args) == 0 {
+		return "preview", nil
+	}
+	var mode string
+	if json.Unmarshal(args[0], &mode) != nil || (mode != "preview" && mode != "online") {
+		return "", hostStartFailure("invalid_arguments", "请选择本地预览或显式确认的在线彩排")
+	}
+	if mode == "preview" {
+		if len(args) != 1 {
+			return "", hostStartFailure("invalid_arguments", "本地预览不接受在线选项")
+		}
+		return mode, nil
+	}
+	if len(args) == 1 {
+		return "", hostStartFailure("online_confirmation_required", "在线彩排可能产生模型和语音费用，请显式确认")
+	}
+	if len(args) != 2 {
+		return "", hostStartFailure("invalid_arguments", "在线彩排只接受 confirm_online 确认对象")
+	}
+	confirmation, valid := gameConfirmation(args[1])
+	if !valid {
+		return "", hostStartFailure("invalid_arguments", "在线彩排只接受 confirm_online 布尔选项")
+	}
+	if confirmation["confirm_online"] != true {
+		return "", hostStartFailure("online_confirmation_required", "在线彩排可能产生模型和语音费用，请显式确认")
+	}
+	return mode, nil
+}
+
+func (l *Launcher) start(mode string) map[string]any {
 	if l.host != nil {
+		if l.host.mode != mode {
+			return hostStartFailure("mode_mismatch", "当前主播运行模式不同，请显式确认后重启切换")
+		}
 		return failure("主播已在运行")
+	}
+	if mode == "online" && preferencesCall(l.root, "get_env_form", nil)["ok"] != true {
+		return failure("无法读取已保存的模型和语音设置，请检查配置后重试")
 	}
 	cfg, err := config.Load(l.root, l.custom, l.port)
 	if err != nil {
@@ -183,7 +235,17 @@ func (l *Launcher) start() map[string]any {
 		return failure("无法监听 " + addr + "，请在「环境 → 网络与端口」更换端口后重试")
 	}
 	opt := l.options
-	if opt.Game == "" && opt.GameURL == "" {
+	// A desktop start never inherits platform connections, memory, updates, or
+	// paid media from CLI options. The confirmed mode is local to this host.
+	opt.Online = mode == "online"
+	opt.Platform, opt.Bridge = "", ""
+	opt.PaidMedia, opt.Memory, opt.AllowUpdateCheck = false, false, false
+	if opt.Online {
+		// -desktop supplies a Windows preview default even without --tts. Use
+		// the freshly saved voice and game source, not that preview override.
+		opt.TTS = ""
+		opt.Game, opt.GameURL = selectedGame(l.root, l.plugins)
+	} else if opt.Game == "" && opt.GameURL == "" {
 		opt.Game, opt.GameURL = selectedGame(l.root, l.plugins)
 	}
 	app, err := live.New(cfg, opt)
@@ -191,10 +253,14 @@ func (l *Launcher) start() map[string]any {
 		listener.Close()
 		return failure(err.Error())
 	}
-	h := &host{cfg: cfg, app: app, base: "http://" + addr, done: make(chan struct{}), server: &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}}
+	h := &host{cfg: cfg, app: app, mode: mode, base: "http://" + addr, done: make(chan struct{}), server: &http.Server{Handler: app, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}}
 	l.host = h
 	go func() { defer close(h.done); _ = h.server.Serve(listener) }()
-	return map[string]any{"ok": true, "mode": "preview", "message": "本地预览已启动，不连接直播间、不推流"}
+	message := "本地预览已启动，不连接直播间、不推流"
+	if mode == "online" {
+		message = "在线 AI 彩排已启动，可能产生模型和语音费用；未开始场次、不连接直播间、不推流"
+	}
+	return map[string]any{"ok": true, "mode": mode, "message": message}
 }
 
 // Use the same handlers, validation and control protocol as the overlay service.
@@ -214,6 +280,9 @@ func (h *host) call(ctx context.Context, path string, payload map[string]any) ma
 	var out map[string]any
 	if json.Unmarshal(w.Body.Bytes(), &out) != nil || out == nil {
 		return failure("读取主播程序响应失败")
+	}
+	if w.Code < http.StatusOK || w.Code >= http.StatusMultipleChoices {
+		out["ok"] = false
 	}
 	return out
 }
@@ -270,14 +339,30 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		return l.check()
 	case "get_relay_status", "get_relay_key", "download_relay", "start_relay", "stop_relay":
 		return l.relayCall(ctx, method, args)
+	case "narrate_current_game":
+		if len(args) != 1 {
+			return gameNarrationFailure("invalid_arguments", "游戏播报只接受确认选项对象")
+		}
+		payload, valid := gameConfirmation(args[0])
+		if !valid {
+			return gameNarrationFailure("invalid_arguments", "游戏播报只接受 confirm_online 布尔选项")
+		}
+		if l.host == nil {
+			return gameNarrationFailure("host_not_running", "请先启动主播程序")
+		}
+		return publicGameNarration(l.host.call(ctx, "game/narrate", payload))
 	case "start_host", "restart_host":
-		if l.options.Online || l.options.PaidMedia || (len(args) != 0 && (len(args) != 1 || arg(args, 0) != "preview")) {
-			return failure("桌面启动器只支持本地预览")
+		mode, rejected := hostStartMode(args)
+		if rejected != nil {
+			return rejected
 		}
 		if method == "restart_host" {
+			if l.host != nil && l.host.mode == "online" && mode != "online" {
+				return hostStartFailure("online_confirmation_required", "在线彩排重启需要显式确认；返回离线预览请先停止主播")
+			}
 			l.stop()
 		}
-		return l.start()
+		return l.start(mode)
 	case "stop_host":
 		l.stop()
 		return success("主播已停止")
@@ -335,6 +420,13 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 		return data
 	}
 	if data := extensionCall(l.root, l.plugins, l.host != nil, method, args); data != nil {
+		if method == "get_game_environment" && data["ok"] == true && l.host != nil {
+			status := l.host.control(ctx, "get_status", nil)
+			if diagnostics, ok := status["game_diagnostics"].(map[string]any); ok && status["ok"] != false {
+				data["diagnostics"], data["diagnosticsAvailable"] = diagnostics, true
+				data["diagnosticsSource"], data["runtimeKnown"] = "host", true
+			}
+		}
 		if data["ok"] == true && data["pluginId"] == plugins.LiveGoID && !l.plugins.Enabled(plugins.LiveGoID) {
 			l.relay.stop()
 		}
@@ -351,6 +443,12 @@ func (h *host) control(ctx context.Context, method string, args []json.RawMessag
 	case "get_status":
 		data := h.call(ctx, "status", nil)
 		data["linkReady"] = data["link_ready"]
+		data["hostMode"] = h.mode
+		diagnostics := publicGameDiagnostics(data["game_diagnostics"])
+		data["game_diagnostics"] = nil
+		if data["ok"] != false && diagnostics != nil {
+			data["game_diagnostics"] = diagnostics
+		}
 		return data
 	case "stream", "avatar_action":
 		action := arg(args, 0)

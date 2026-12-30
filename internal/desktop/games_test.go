@@ -64,7 +64,7 @@ func TestGameBridgeRoundTripAndSelection(t *testing.T) {
 	checkGameSelection(t, root, m, "ets2", local)
 	env := extensionRequest(t, root, m, true, true, "get_game_environment")
 	game := env["game"].(map[string]any)
-	if env["active"] != "g2" || env["hostRunning"] != true || env["runtimeKnown"] != false || len(env["diagnostics"].(map[string]any)) != 0 ||
+	if env["active"] != "g2" || env["hostRunning"] != true || env["runtimeKnown"] != false || env["diagnostics"] != nil || env["diagnosticsAvailable"] != false ||
 		game["name"] != "卡车" || game["note"] != "本地" || env["plugin"].(map[string]any)["enabled"] != true {
 		t.Fatal(env)
 	}
@@ -80,6 +80,24 @@ func TestGameBridgeRoundTripAndSelection(t *testing.T) {
 	env = extensionRequest(t, root, m, false, true, "get_game_environment")
 	if env["game"].(map[string]any)["kind"] != "minecraft" || len(env["plugin"].(map[string]any)) != 0 || !strings.Contains(extensionRead(t, legacy), "legacy") {
 		t.Fatal("uninstalled plugin should leave an editable game and untouched legacy config", env)
+	}
+}
+
+func TestGameEnvironmentDoesNotInventHostDiagnostics(t *testing.T) {
+	root, m := extensionProject(t, "game-ets2")
+	extensionRequest(t, root, m, false, true, "install_plugin", "game-ets2")
+	extensionRequest(t, root, m, false, true, "set_plugin_enabled", "game-ets2", true)
+	extensionRequest(t, root, m, false, true, "save_games", map[string]any{
+		"active": "truck", "games": []any{map[string]any{"id": "truck", "kind": "ets2", "enabled": true, "baseUrl": "demo"}},
+	})
+	for _, running := range []bool{false, true} {
+		env := extensionRequest(t, root, m, running, true, "get_game_environment")
+		if env["diagnostics"] != nil || env["diagnosticsAvailable"] != false || env["diagnosticsSource"] != "unavailable" {
+			t.Fatalf("saved/enabled game invented host diagnostics: %#v", env)
+		}
+		if env["hostRunning"] != running || env["game"].(map[string]any)["id"] != "truck" {
+			t.Fatalf("saved selection attribution changed: %#v", env)
+		}
 	}
 }
 

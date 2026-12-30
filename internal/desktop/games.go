@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"os"
@@ -302,7 +303,10 @@ func extensionGames(root string, manager *plugins.Manager, running bool, method 
 	result["active"], result["games"] = config.Active, config.Games
 	result["kinds"], result["gameKinds"] = kinds, pluginsByKind
 	if method == "get_game_environment" {
-		result["hostRunning"], result["runtimeKnown"], result["diagnostics"] = running, false, map[string]any{}
+		// Saved plugin enablement is not a runtime observation. Only Launcher.Call
+		// can attach the running host's read-only diagnostic snapshot.
+		result["hostRunning"], result["runtimeKnown"], result["diagnostics"] = running, false, nil
+		result["diagnosticsAvailable"], result["diagnosticsSource"] = false, "unavailable"
 		result["game"], result["plugin"] = map[string]any{}, map[string]any{}
 		if current, ok := config.current(); ok {
 			result["game"] = current
@@ -312,6 +316,141 @@ func extensionGames(root string, manager *plugins.Manager, running bool, method 
 		}
 	}
 	return result
+}
+
+// gameConfirmation accepts only the manual operation's optional cost flag. No
+// caller-controlled text, context, endpoint, or model options reach the host.
+func gameConfirmation(raw json.RawMessage) (map[string]any, bool) {
+	if len(raw) > 256 || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, false
+	}
+	payload := map[string]any{}
+	if decoder.More() {
+		key, err := decoder.Token()
+		if err != nil || key != "confirm_online" {
+			return nil, false
+		}
+		var flag *bool
+		if decoder.Decode(&flag) != nil || flag == nil {
+			return nil, false
+		}
+		payload["confirm_online"] = *flag
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false
+	}
+	return payload, true
+}
+
+func gameNarrationFailure(reason, message string) map[string]any {
+	return map[string]any{"ok": false, "accepted": false, "reason": reason, "message": message}
+}
+
+func gameReasonAllowed(reason string, narration bool) bool {
+	switch reason {
+	case "", "session_inactive", "provider_unavailable", "runtime_loading", "runtime_failed", "runtime_unavailable",
+		"permission_denied", "context_unavailable", "context_stale", "demo_mismatch", "player_unavailable",
+		"game_rate_disabled", "offline_mode", "model_unavailable", "voice_unavailable", "offer_throttled",
+		"duplicate_offer", "offer_budget_exceeded", "game_rate_limited", "budget_exhausted", "queue_full":
+		return true
+	case "queued", "generating", "synthesizing", "waiting_player", "playing", "played", "generation_failed",
+		"tts_failed", "playback_failed", "playback_timeout", "job_expired", "job_canceled", "queue_replaced", "playback_skipped":
+		return narration
+	}
+	return false
+}
+
+func publicGameNarration(result map[string]any) map[string]any {
+	reason, validReason := result["reason"].(string)
+	ok, validOK := result["ok"].(bool)
+	accepted, validAccepted := result["accepted"].(bool)
+	if !validReason || !validOK || !validAccepted ||
+		!(gameReasonAllowed(reason, false) || reason == "queued" || reason == "invalid_request" ||
+			reason == "invalid_origin" || reason == "online_confirmation_required") ||
+		reason == "" || (ok != accepted) || (ok && reason != "queued") || (!ok && reason == "queued") {
+		return gameNarrationFailure("unavailable", "游戏播报响应不可用")
+	}
+	// The reason code is the public error contract. Do not forward arbitrary
+	// provider errors or extra JSON fields that might contain private context.
+	return map[string]any{"ok": ok, "accepted": accepted, "reason": reason}
+}
+
+// publicGameDiagnostics projects only the agreed, non-private host snapshot.
+// Missing, mistyped, or unknown readiness information stays unavailable; saved
+// game/plugin settings cannot fill it in.
+func publicGameDiagnostics(value any) map[string]any {
+	raw, ok := value.(map[string]any)
+	if !ok || raw["supported"] != true {
+		return nil
+	}
+	out := map[string]any{}
+	for _, key := range []string{"supported", "session_active", "online", "voice_online", "demo", "context_available", "can_narrate"} {
+		flag, ok := raw[key].(bool)
+		if !ok {
+			return nil
+		}
+		out[key] = flag
+	}
+	for _, key := range []string{"provider_id", "provider_name", "runtime_status", "source_status", "character", "location", "block_reason"} {
+		text, ok := raw[key].(string)
+		if !ok || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 256 || strings.ContainsRune(text, 0) {
+			return nil
+		}
+		out[key] = text
+	}
+	switch out["source_status"] {
+	case "inactive", "waiting", "fresh", "stale", "disconnected":
+	default:
+		return nil
+	}
+	if !gameReasonAllowed(out["block_reason"].(string), false) {
+		return nil
+	}
+	for _, key := range []string{"observed_at_ms", "expires_at_ms"} {
+		number, ok := raw[key].(float64)
+		if !ok || number < 0 || number > 1<<53-1 || number != float64(int64(number)) {
+			return nil
+		}
+		out[key] = number
+	}
+	narration, ok := raw["narration"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	stage, ok := narration["stage"].(string)
+	if !ok {
+		return nil
+	}
+	switch stage {
+	case "idle", "queued", "generating", "synthesizing", "waiting_player", "playing", "played", "blocked", "failed", "canceled":
+	default:
+		return nil
+	}
+	reason, ok := narration["reason"].(string)
+	if !ok || !(gameReasonAllowed(reason, true) || reason == "online_confirmation_required") {
+		return nil
+	}
+	at, ok := narration["at_ms"].(float64)
+	if !ok || at < 0 || at > 1<<53-1 || at != float64(int64(at)) {
+		return nil
+	}
+	publicNarration := map[string]any{"stage": stage, "reason": reason, "at_ms": at}
+	if text, ok := narration["text"].(string); ok && utf8.ValidString(text) && !strings.ContainsRune(text, 0) {
+		runes := []rune(text)
+		if len(runes) > 160 {
+			runes = runes[:160]
+		}
+		publicNarration["text"] = string(runes)
+	}
+	out["narration"] = publicNarration
+	return out
 }
 
 // selectedGame runs at host startup. Never fall through to another saved game
