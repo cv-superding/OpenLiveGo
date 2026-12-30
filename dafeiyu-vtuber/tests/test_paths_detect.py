@@ -4,9 +4,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+LAUNCHER = ROOT / 'legacy' / 'python-launcher'
+if str(LAUNCHER) not in sys.path:
+    sys.path.insert(0, str(LAUNCHER))
 import launcher_paths
+
+
+def test_source_settings_stay_at_project_root():
+    assert launcher_paths._base_dir() == ROOT
+    assert launcher_paths.CONFIG_PATH == ROOT / 'launcher_settings.json'
 
 
 def _fake_install(tmp_path: Path, kind: str) -> Path:

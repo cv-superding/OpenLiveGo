@@ -39,17 +39,17 @@ APP_TITLE = 'OpenLive'
 
 
 def app_dir() -> Path:
-    """项目根：打包后是 exe 目录，源码运行时是脚本目录。"""
+    """项目根：打包后是 exe 目录，源码运行时是项目根目录。"""
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parents[2]
 
 
 def ui_dir() -> Path:
-    """页面资源：打包后在 _MEIPASS 里，源码运行时在脚本旁边。"""
+    """页面资源：打包后在 _MEIPASS 里，源码运行时在项目根目录。"""
     if getattr(sys, 'frozen', False):
         return Path(sys._MEIPASS) / 'launcher_ui'
-    return Path(__file__).resolve().parent / 'launcher_ui'
+    return Path(__file__).resolve().parents[2] / 'launcher_ui'
 
 
 BASE = app_dir()
@@ -245,10 +245,10 @@ def _initial_window_size() -> tuple[int, int]:
 
 
 def icon_path() -> Path:
-    """窗口图标：打包后在 _MEIPASS 里，源码运行时在脚本旁边。"""
+    """窗口图标：打包后在 _MEIPASS 里，源码运行时在项目根目录。"""
     if getattr(sys, 'frozen', False):
         return Path(sys._MEIPASS) / 'app-icon.ico'
-    return Path(__file__).resolve().parent / 'app-icon.ico'
+    return Path(__file__).resolve().parents[2] / 'app-icon.ico'
 
 
 def apply_window_icon(title: str = APP_TITLE) -> bool:

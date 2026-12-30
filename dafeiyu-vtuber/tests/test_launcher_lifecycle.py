@@ -1,5 +1,6 @@
 """启动器回归：只用临时配置和受控子进程，不启动真实服务。"""
 
+from contextlib import chdir
 import ctypes
 import importlib.util
 import io
@@ -15,8 +16,9 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+LAUNCHER = ROOT / 'legacy' / 'python-launcher'
+if str(LAUNCHER) not in sys.path:
+    sys.path.insert(0, str(LAUNCHER))
 import launcher_paths
 
 
@@ -28,7 +30,7 @@ def load_launcher():
             raise FileNotFoundError(path)
         return original_read(path, *args, **kwargs)
 
-    spec = importlib.util.spec_from_file_location('launcher_lifecycle_test_target', ROOT / 'launcher.py')
+    spec = importlib.util.spec_from_file_location('launcher_lifecycle_test_target', LAUNCHER / 'launcher.py')
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {'webview': types.ModuleType('webview')}), \
             patch.object(Path, 'read_text', read_text), \
@@ -38,6 +40,26 @@ def load_launcher():
 
 
 launcher = load_launcher()
+
+
+class LauncherResourcePathTests(unittest.TestCase):
+    def test_source_resources_stay_at_project_root_from_unrelated_directory(self):
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            self.assertEqual(launcher.app_dir(), ROOT)
+            self.assertEqual(launcher.ui_dir(), ROOT / 'launcher_ui')
+            self.assertEqual(launcher.icon_path(), ROOT / 'app-icon.ico')
+
+    def test_frozen_resources_keep_executable_and_bundle_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe_dir = Path(tmp) / 'portable'
+            bundle_dir = Path(tmp) / 'bundle'
+            with patch.object(sys, 'frozen', True, create=True), \
+                    patch.object(sys, 'executable', str(exe_dir / 'launcher.exe')), \
+                    patch.object(sys, '_MEIPASS', str(bundle_dir), create=True):
+                self.assertEqual(launcher.app_dir(), exe_dir)
+                self.assertEqual(launcher_paths._base_dir(), exe_dir)
+                self.assertEqual(launcher.ui_dir(), bundle_dir / 'launcher_ui')
+                self.assertEqual(launcher.icon_path(), bundle_dir / 'app-icon.ico')
 
 
 class Process:

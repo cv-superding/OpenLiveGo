@@ -1,11 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from pathlib import Path
+
+LAUNCHER = Path(SPECPATH).resolve()
+ROOT = LAUNCHER.parents[1]
 
 a = Analysis(
-    ['launcher.py'],
-    pathex=[],
+    [str(LAUNCHER / 'launcher.py')],
+    pathex=[str(LAUNCHER)],
     binaries=[],
-    datas=[('launcher_ui', 'launcher_ui'), ('app-icon.ico', '.')],
+    datas=[(str(ROOT / 'launcher_ui'), 'launcher_ui'), (str(ROOT / 'app-icon.ico'), '.')],
     hiddenimports=['yaml', 'dotenv', 'zipfile'],
     hookspath=[],
     hooksconfig={},
@@ -35,5 +39,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['app-icon.ico'],
+    icon=[str(ROOT / 'app-icon.ico')],
 )

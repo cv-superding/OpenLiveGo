@@ -128,7 +128,7 @@ $env:GOTOOLCHAIN='local'
 go test -count=1 ./...
 go vet ./...
 node --test internal/desktop/launcher.test.mjs internal/live/uitest/subtitle.test.mjs
-.\Build-Go.bat
+.\tools\windows\Build-Go.bat --with-pet # 完整图标开发测试包含历史桌宠
 $env:OPENLIVE_TEST_BUILD='1'
 go test -count=1 ./internal/startup -run '^TestBuiltIcons$'
 Remove-Item Env:OPENLIVE_TEST_BUILD

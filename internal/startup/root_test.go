@@ -50,12 +50,24 @@ func TestProjectRootForBothExecutables(t *testing.T) {
 	}
 }
 
+func TestRootExecutablePrefersItsOwnResourcesFromUnrelatedCWD(t *testing.T) {
+	const marker = "dafeiyu-vtuber/config.yaml"
+	root := filepath.Join(t.TempDir(), "大肥鱼 测试")
+	putMarker(t, root, marker)
+	elsewhere := t.TempDir()
+	putMarker(t, elsewhere, marker)
+	t.Chdir(elsewhere)
+	if got, err := findRoot(filepath.Join(root, "OpenLiveGo.exe"), marker); err != nil || got != root {
+		t.Fatalf("root EXE shortcut: root=%q, error=%v", got, err)
+	}
+}
+
 func TestGoRunExplicitRootAndMissingAssets(t *testing.T) {
 	const marker = "dafeiyu-vtuber/config.yaml"
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	exe := filepath.Join(t.TempDir(), "host.exe")
-	if _, err := findRoot(exe, marker); err == nil || !strings.Contains(err.Error(), "-root") || !strings.Contains(err.Error(), "config.yaml") {
+	if _, err := findRoot(exe, marker); err == nil || !strings.Contains(err.Error(), "-root") || !strings.Contains(err.Error(), "config.yaml") || !strings.Contains(err.Error(), "EXE 与配置、资源目录放在同一目录") {
 		t.Fatalf("missing project must include recovery instructions: %v", err)
 	}
 	putMarker(t, cwd, marker)

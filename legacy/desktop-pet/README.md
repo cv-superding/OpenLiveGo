@@ -1,8 +1,8 @@
 # 大肥鱼桌面宠物
 
-历史桌宠仅供源码开发兼容，不是直播组件，也不属于普通 Windows 使用包。Python 版双击 `legacy/desktop-pet/pet.bat` 启动，仍使用项目根目录的 `dafeiyu-vtuber/.venv` 和 `assets/`。透明无边框窗口，按住拖动，右键出菜单。
+历史桌宠仅供源码开发兼容，不是直播组件，也不属于普通 Windows 使用包。本页路径均相对项目根目录。Python 版双击 `legacy/desktop-pet/pet.bat` 启动，仍使用项目根目录的 `dafeiyu-vtuber/.venv` 和 `assets/`。透明无边框窗口，按住拖动，右键出菜单。
 
-Go 版入口为 `legacy/desktop-pet/Pet-Go.bat`，支持原有命令行参数；缺少桌宠 EXE 时会显式调用 `Build-Go.bat --with-pet`。桌宠产物单独位于 `build/legacy/desktop-pet/OpenLiveGo-pet.exe`，默认 `Build-Go.bat` 只构建直播程序 `build/OpenLiveGo.exe`。直接运行桌宠 EXE 时请用 `-root` 指向项目根目录。
+Go 版入口为 `legacy/desktop-pet/Pet-Go.bat`，支持原有命令行参数；缺少桌宠 EXE 时会显式调用 `tools/windows/Build-Go.bat --with-pet`。桌宠产物单独位于 `build/legacy/desktop-pet/OpenLiveGo-pet.exe`，默认 `tools/windows/Build-Go.bat` 只构建项目根目录的直播程序 `OpenLiveGo.exe`。直接运行桌宠 EXE 时请用 `-root` 指向项目根目录。
 
 ## 形象（已定稿）
 

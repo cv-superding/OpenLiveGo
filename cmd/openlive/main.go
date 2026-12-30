@@ -32,7 +32,7 @@ type options struct {
 	live                          live.Options
 }
 
-// A no-argument Windows launch should behave like double-clicking OpenLive-Go.bat.
+// A no-argument Windows EXE launch opens the desktop launcher.
 func launchArgs(args []string, windows bool) []string {
 	if windows && len(args) == 0 {
 		return []string{"-desktop"}

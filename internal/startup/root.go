@@ -35,5 +35,5 @@ func findRoot(exe, marker string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", fmt.Errorf("找不到 %s。请保留完整项目，将 EXE 放回项目的 build 目录，或用 -root 指定项目根目录", filepath.FromSlash(marker))
+	return "", fmt.Errorf("找不到 %s。请保留完整项目，将 EXE 与配置、资源目录放在同一目录，或用 -root 指定项目根目录", filepath.FromSlash(marker))
 }

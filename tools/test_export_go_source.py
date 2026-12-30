@@ -34,8 +34,12 @@ class SourceSelectionTest(unittest.TestCase):
     def test_reads_only_selected_blobs_from_head(self):
         source = 'cmd/openlive/main.go'
         included = (source, 'internal/game/context.go', 'internal/game/context_test.go',
-                    'legacy/desktop-pet/Pet-Go.bat')
+                    'tools/windows/Build-Go.bat', 'legacy/desktop-pet/Pet-Go.bat')
         excluded = (
+            'Build-Go.bat', 'OpenLive-Go.bat', 'tools/windows/private.bat',
+            'legacy/python-launcher/launcher.py', 'legacy/python-launcher/launcher_paths.py',
+            'legacy/python-launcher/launcher_frame.py',
+            'legacy/python-launcher/DaFeiYu-Live.spec', 'legacy/python-launcher/启动OpenLive.bat',
             'pet.py', 'pet.bat', 'Pet-Go.bat',
             'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat',
             'launcher_settings.json', 'dafeiyu-vtuber/.env', 'dafeiyu-vtuber/config.yaml',
@@ -52,9 +56,10 @@ class SourceSelectionTest(unittest.TestCase):
             file.write_bytes(b'committed\n')
         self.git('add', '-f', '--', *included, *excluded)
         self.git('commit', '-qm', 'Fixture')
-        (self.repo / source).write_bytes(b'staged edit\n')
-        self.git('add', '--', source)
-        (self.repo / source).write_bytes(b'worktree edit\n')
+        for name in (source, 'tools/windows/Build-Go.bat'):
+            (self.repo / name).write_bytes(b'staged edit\n')
+            self.git('add', '--', name)
+            (self.repo / name).write_bytes(b'worktree edit\n')
         (self.repo / 'cmd/openlive/main_test.go').write_bytes(b'untracked\n')
         _, files = exporter.read_sources(self.repo)
         self.assertEqual(files, {name: b'committed\n' for name in included})
@@ -102,14 +107,17 @@ class CandidateTest(unittest.TestCase):
             self.assertFalse(set(path.parts) & {'..', '.git', '.env', 'vendor', 'runtime',
                                                 'dsh-whale', 'whale-maid', 'launcher_settings.json'}, name)
             self.assertFalse(name.startswith('dafeiyu-vtuber/memory/'), name)
-        self.assertIn('Build-Go.bat', self.files)
+        self.assertIn('tools/windows/Build-Go.bat', self.files)
         self.assertIn('legacy/desktop-pet/Pet-Go.bat', self.files)
-        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat',
+        for name in ('Build-Go.bat', 'OpenLive-Go.bat', 'pet.py', 'pet.bat', 'Pet-Go.bat',
                      'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat'):
             self.assertNotIn(name, self.files)
         readme = self.files['README.md'].decode()
+        self.assertIn('tools\\windows\\Build-Go.bat', readme)
         self.assertIn('legacy\\desktop-pet\\Pet-Go.bat', readme)
         self.assertIn('--with-pet', readme)
+        self.assertIn(r'.\OpenLiveGo.exe -offline', readme)
+        self.assertNotIn('build\\OpenLiveGo.exe', readme)
         self.assertNotIn('build\\OpenLiveGo-pet.exe', readme)
         self.assertIn('docs/GO.md', self.files)
         self.assertIn('docs/GO_PLUGINS.md', self.files)

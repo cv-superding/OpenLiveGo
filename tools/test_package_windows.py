@@ -76,7 +76,9 @@ class LegacyEntryTest(unittest.TestCase):
         self.legacy.mkdir(parents=True)
         for name in ('pet.py', 'pet.bat', 'Pet-Go.bat'):
             shutil.copyfile(ROOT / 'legacy/desktop-pet' / name, self.legacy / name)
-        shutil.copyfile(ROOT / 'launcher_paths.py', self.project / 'launcher_paths.py')
+        launcher = self.project / 'legacy/python-launcher'
+        launcher.mkdir()
+        shutil.copyfile(ROOT / 'legacy/python-launcher/launcher_paths.py', launcher / 'launcher_paths.py')
 
     def test_three_root_entries_are_physically_moved(self):
         for name in ('pet.py', 'pet.bat', 'Pet-Go.bat'):
@@ -118,12 +120,18 @@ class LegacyEntryTest(unittest.TestCase):
         self.assertEqual(Path(json.loads((self.project / 'called.json').read_text(encoding='utf-8'))),
                          self.project)
 
+    def test_root_go_batch_entries_are_retired(self):
+        self.assertTrue((ROOT / 'tools/windows/Build-Go.bat').is_file())
+        for name in ('Build-Go.bat', 'OpenLive-Go.bat'):
+            with self.subTest(name=name):
+                self.assertFalse((ROOT / name).exists(), 'old root entry remains')
+
     def test_go_batch_uses_legacy_output_and_preserves_arguments(self):
         script = (ROOT / 'legacy/desktop-pet/Pet-Go.bat').read_bytes()
         self.assertTrue(script.isascii())
         source = script.decode('ascii')
         self.assertIn('build\\legacy\\desktop-pet\\OpenLiveGo-pet.exe', source)
-        self.assertIn('call "%ROOT%Build-Go.bat" --with-pet', source)
+        self.assertIn('call "%ROOT%tools\\windows\\Build-Go.bat" --with-pet', source)
         self.assertRegex(source, r'(?m)^start "" "[^"\r\n]*OpenLiveGo-pet[.]exe" %\*')
         self.assertIn('pushd "%ROOT%"', source)
 
@@ -136,8 +144,11 @@ class LegacyEntryTest(unittest.TestCase):
             stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
 
     def fake_build(self, *args):
-        script = self.project / 'Build-Go.bat'
-        shutil.copyfile(ROOT / 'Build-Go.bat', script)
+        source = ROOT / 'tools/windows/Build-Go.bat'
+        self.assertTrue(source.is_file(), 'build script has not been moved')
+        script = self.project / 'tools/windows/Build-Go.bat'
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(source, script)
         tools = self.work / 'fake tools'
         tools.mkdir()
         # CMD comes first; go.exe only satisfies the real script's where check.
@@ -169,8 +180,9 @@ class LegacyEntryTest(unittest.TestCase):
         self.assertEqual(len(calls), 2, calls)
         self.assertTrue(calls[0].startswith('run -C tools\\winicon '), calls)
         self.assertTrue(calls[1].endswith('./cmd/openlive'), calls)
-        self.assertEqual([p.relative_to(self.project / 'build').as_posix()
-                          for p in (self.project / 'build').rglob('*.exe')], ['OpenLiveGo.exe'])
+        self.assertEqual([p.relative_to(self.project).as_posix()
+                          for p in self.project.rglob('*.exe')], ['OpenLiveGo.exe'])
+        self.assertFalse((self.project / 'build').exists())
 
     @unittest.skipUnless(os.name == 'nt', 'Windows batch regression requires cmd.exe')
     def test_explicit_pet_build_only_adds_nested_legacy_executable(self):
@@ -178,9 +190,9 @@ class LegacyEntryTest(unittest.TestCase):
         self.assertEqual(len(calls), 3, calls)
         self.assertTrue(calls[-1].endswith('./cmd/pet'), calls)
         self.assertIn('-o build\\legacy\\desktop-pet\\OpenLiveGo-pet.exe', calls[-1])
-        self.assertEqual({p.relative_to(self.project / 'build').as_posix()
-                          for p in (self.project / 'build').rglob('*.exe')},
-                         {'OpenLiveGo.exe', 'legacy/desktop-pet/OpenLiveGo-pet.exe'})
+        self.assertEqual({p.relative_to(self.project).as_posix()
+                          for p in self.project.rglob('*.exe')},
+                         {'OpenLiveGo.exe', 'build/legacy/desktop-pet/OpenLiveGo-pet.exe'})
 
 
 class PackagingTest(unittest.TestCase):
@@ -211,8 +223,9 @@ class PackagingTest(unittest.TestCase):
         self.assertFalse((source / '.git').exists())
         self.assertFalse((source / 'launcher_settings.json').exists())
         self.assertFalse((source / 'dafeiyu-vtuber/.env').exists())
+        self.assertTrue((source / 'tools/windows/Build-Go.bat').is_file())
         self.assertTrue((source / 'legacy/desktop-pet/Pet-Go.bat').is_file())
-        for name in ('pet.py', 'pet.bat', 'Pet-Go.bat',
+        for name in ('Build-Go.bat', 'OpenLive-Go.bat', 'pet.py', 'pet.bat', 'Pet-Go.bat',
                      'legacy/desktop-pet/pet.py', 'legacy/desktop-pet/pet.bat'):
             self.assertFalse((source / name).exists(), name)
         self.build_tree = source

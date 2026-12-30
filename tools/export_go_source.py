@@ -63,7 +63,7 @@ GO_DESCRIPTIONS = {
 
 def source_paths():
     paths = set('''
-        LICENSE go.mod go.sum Build-Go.bat OpenLive-Go.bat legacy/desktop-pet/Pet-Go.bat
+        LICENSE go.mod go.sum tools/windows/Build-Go.bat legacy/desktop-pet/Pet-Go.bat
         tools/winicon/main.go tools/winicon/go.mod tools/winicon/go.sum
         launcher_ui/index.html launcher_ui/app.css launcher_ui/desktop.css launcher_ui/app.js launcher_ui/embed.go
         internal/desktop/bridge.js internal/desktop/launcher.test.mjs internal/live/uitest/subtitle.test.mjs
@@ -278,14 +278,14 @@ README = r'''# OpenLiveGo · 大肥鱼直播助手
 ## 在 Windows 上启动
 
 1. 解压完整目录，安装 Go 1.25 或更高版本。首次构建需要能获取 Go 依赖或已有模块缓存。启动器需要 Microsoft Edge WebView2 运行时。
-2. 双击 `Build-Go.bat`，默认只构建直播程序，再打开 `build\OpenLiveGo.exe`。点击「本地预览」启动离线主播，打开形象预览后可在控制台发送测试弹幕。关闭窗口会停止它启动的服务。
+2. 双击 `tools\windows\Build-Go.bat`，默认只在项目根目录生成 `OpenLiveGo.exe`，再双击它启动直播程序。点击「本地预览」启动离线主播，打开形象预览后可在控制台发送测试弹幕。关闭窗口会停止它启动的服务。
 
-请保留 EXE 外的形象、配置和插件目录。历史桌宠仅供开发兼容，不是直播所需组件。确需使用时，运行 `Build-Go.bat --with-pet`，再用 `legacy\desktop-pet\Pet-Go.bat` 启动；桌宠 EXE 位于 `build\legacy\desktop-pet\OpenLiveGo-pet.exe`。本 Go 源码包不包含 Python 桌宠入口。
+请保留 EXE 外的形象、配置和插件目录。历史桌宠仅供开发兼容，不是直播所需组件。确需使用时，运行 `tools\windows\Build-Go.bat --with-pet`，再用 `legacy\desktop-pet\Pet-Go.bat` 启动；桌宠 EXE 位于 `build\legacy\desktop-pet\OpenLiveGo-pet.exe`。本 Go 源码包不包含 Python 桌宠入口。
 
 使用 PowerShell 可以单独测试网页控制室和本地音频。按 Ctrl+C 停止服务。
 
 ```powershell
-.\build\OpenLiveGo.exe -offline -tts tone -open -port 8766
+.\OpenLiveGo.exe -offline -tts tone -open -port 8766
 ```
 
 ## 直播和插件

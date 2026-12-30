@@ -17,7 +17,7 @@
 
 离线彩排无需房间号或 API Key，不会登录直播平台或推流。**单启动程序不等于单物理文件**：请保留随包的 `dafeiyu-vtuber/config.yaml`、`dafeiyu-vtuber/overlay/`、`plugins/` 以及图标、许可声明等资源，不要只复制 EXE，也不用与源码包拼装。
 
-可选的 Edge 在线语音仍需联网、Python 3.10+ 和 `edge-tts`；在线模型需自配 API，可能产生费用。源码构建、历史兼容入口与可选命令行调试另见 [Go 版使用说明](docs/GO.md)，不属于普通用户的启动前置步骤。
+可选的 Edge 在线语音仍需联网、Python 3.10+ 和 `edge-tts`；在线模型需自配 API，可能产生费用。源码构建（`tools/windows/Build-Go.bat`，默认输出根目录 `OpenLiveGo.exe`）、历史兼容入口与可选命令行调试另见 [Go 版使用说明](docs/GO.md)，不属于普通用户的启动前置步骤。
 
 ## 接入直播和插件
 
@@ -66,7 +66,7 @@ Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动�
 
 | 位置 | 用途 | 什么时候需要 |
 |---|---|---|
-| [`launcher.py`](launcher.py)、[`launcher_ui/`](launcher_ui/) | 桌面启动器，Python / pywebview + 本地 HTML | 环境、设置、OBS、插件和控制台 |
+| [`legacy/python-launcher/launcher.py`](legacy/python-launcher/launcher.py)、[`launcher_ui/`](launcher_ui/) | 桌面启动器，Python / pywebview + 本地 HTML | 环境、设置、OBS、插件和控制台 |
 | [`dafeiyu-vtuber/`](dafeiyu-vtuber/) | Python 主播后端、叠层、平台连接与语音 | 启动主播或本地预览 |
 | [`plugins/`](plugins/) | `builtin/` 源码与 `catalog.json` | 安装、更新与开发插件 |
 | [`legacy/desktop-pet/`](legacy/desktop-pet/) | 历史独立桌宠的 Python / Go 开发兼容入口 | 可选，不属于普通直播启动流程 |
@@ -83,18 +83,18 @@ Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动�
 
 ### 2.1 源码方式
 
-1. 取得完整项目源码并解压到一个固定目录，确认能看到 `launcher.py`、`launcher_ui/`、`dafeiyu-vtuber/` 和 `plugins/`。
+1. 取得完整项目源码并解压到一个固定目录，确认能看到 `legacy/python-launcher/launcher.py`、`launcher_ui/`、`dafeiyu-vtuber/` 和 `plugins/`。
 2. 在项目根目录打开 Windows 命令提示符；以下命令均按 CMD 语法书写，不含机器专属路径。
 3. 为启动器解释器安装依赖，再启动窗口：
 
 ```bat
 py -3.13 -m pip install pywebview PyYAML python-dotenv
-py -3.13 launcher.py
+py -3.13 legacy\python-launcher\launcher.py
 ```
 
 国内网络下载慢的话，在上面的 pip 命令后加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`；启动器里的「一键配置环境」默认就用这个镜像，不用自己配代理。
 
-以后可双击根目录的 `启动OpenLive.bat`。若使用其他 Python 版本，就用那个已安装 pywebview 的解释器运行 `launcher.py`；安装依赖和运行时必须是同一解释器。
+以后可双击 `legacy/python-launcher/启动OpenLive.bat`，它会自动定位项目根目录。若使用其他 Python 版本，就用那个已安装 pywebview 的解释器运行 `legacy/python-launcher/launcher.py`；安装依赖和运行时必须是同一解释器。
 
 这里安装的是**启动器依赖**。主播的核心、平台和插件依赖另在「环境」与「插件市场」操作，不要混装进一个不明来源的 Python 环境。
 
@@ -204,7 +204,7 @@ start.bat --install-only
 
 默认卡在 `dafeiyu-vtuber/memory/角色卡.md`，以界面显示的实际路径为准。人设插件是追加内容，安装或启停后要重启主播；不要把角色卡热更新误解为所有插件均热更新。
 
-静态形象可先用于检查画面；动作视频、音乐与自制素材按各自目录说明准备。「控制台」可选择形象和测试动作。历史独立桌宠保留在 `legacy/desktop-pet/`，不属于直播启动流程；开发兼容用法见 [PET-README.md](PET-README.md)。
+静态形象可先用于检查画面；动作视频、音乐与自制素材按各自目录说明准备。「控制台」可选择形象和测试动作。历史独立桌宠保留在 `legacy/desktop-pet/`，不属于直播启动流程；开发兼容用法见 [历史桌宠说明](legacy/desktop-pet/README.md)。
 
 <a id="obs"></a>
 ## 6. OBS：先保存生成，再打开
@@ -451,14 +451,14 @@ fixture、mock HTTP、回环 TCP/UDP、离线 DOM 和真实桌面截图均不能
 
 ### 13.2 重建启动器
 
-修改 `launcher.py`、其导入的启动器模块或 `launcher_ui/` 后，旧 EXE 不会自动读取新 UI，需要重新打包。以下从项目根目录执行，先选全新的输出目录，**不覆盖旧 EXE**：
+修改 `legacy/python-launcher/launcher.py`、其导入的启动器模块或 `launcher_ui/` 后，旧 EXE 不会自动读取新 UI，需要重新打包。以下从项目根目录执行，先选全新的输出目录，**不覆盖旧 EXE**：
 
 ```bat
 py -3.13 -m pip install pyinstaller pywebview PyYAML python-dotenv
-py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-work\launcher-new DaFeiYu-Live.spec
+py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-work\launcher-new legacy/python-launcher/DaFeiYu-Live.spec
 ```
 
-[`DaFeiYu-Live.spec`](DaFeiYu-Live.spec) 以 `launcher.py` 为入口、内嵌 `launcher_ui/`，输出名为 `DaFeiYu-Live.exe`；外置后端、插件和素材仍需配套安排。只修改外置运行文件也要核对版本契约，不能笼统认为“所有 Python/UI 改动都不用重打包”。
+[`legacy/python-launcher/DaFeiYu-Live.spec`](legacy/python-launcher/DaFeiYu-Live.spec) 以 `legacy/python-launcher/launcher.py` 为入口、内嵌 `launcher_ui/`，输出名为 `DaFeiYu-Live.exe`；外置后端、插件和素材仍需配套安排。只修改外置运行文件也要核对版本契约，不能笼统认为“所有 Python/UI 改动都不用重打包”。
 
 本次界面改版**已构建** `DaFeiYu-Live.exe` 并随 `v1.7.1` 发布；上面的命令仍可在自己的环境重建。EXE 只含启动器，外置后端、插件和素材仍需配套安排；未做代码签名，下载后请按发布页的 SHA256 校验。
 
