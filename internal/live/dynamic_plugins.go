@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -272,6 +271,7 @@ func (s *Server) pluginLoop() {
 func (s *Server) cancelPlugin(id string, generation uint64) {
 	s.cancelJobs(func(j job) bool { return j.pluginID == id && (generation == 0 || j.pluginGeneration == generation) }, "plugin-disabled")
 	if s.game.provider == id {
+		s.clearGameDiagnostics()
 		s.applyGame(game.State{})
 	}
 	if p := s.pending; p != nil && p.pluginID == id && (generation == 0 || p.pluginGeneration == generation) {
@@ -323,37 +323,8 @@ func (s *Server) pluginCapability(ctx context.Context, a *pluginActor, e pluginE
 		if decodePluginPayload(raw, &offer) != nil || s.since == nil || len(offer.Text) > 1000 || strings.TrimSpace(offer.Text) == "" || !s.brain.Safe(offer.Text) || offer.TTL < 1 || offer.TTL > 120 || offer.Priority < 40 || offer.Priority > 80 || len(offer.Key) > 80 {
 			return false, nil
 		}
-		for _, source := range e.sources {
-			if !slices.ContainsFunc(s.history, func(item object) bool { return item["id"] == source }) {
-				return false, nil
-			}
-		}
-		a.offers = slices.DeleteFunc(a.offers, func(at time.Time) bool { return now.Sub(at) > time.Minute })
-		if now.Before(a.nextOffer) || len(a.offers) >= 12 {
-			return false, nil
-		}
-		topic := s.pluginOfferTopic(a, offer.Text, now)
-		// A rejected snapshot is not a legacy offer without context.
-		if s.game.provider == a.descriptor.ID && s.game.state.Context != nil && topic.GameContext == nil {
-			return false, nil
-		}
-		a.nextOffer = now.Add(time.Second)
-		var key string
-		if offer.Key != "" {
-			key = fmt.Sprintf("wasm:%s:%d:%s", a.descriptor.ID, a.generation, offer.Key)
-			if now.Before(s.queue.seen[key]) {
-				return false, nil
-			}
-		}
-		expires := now.Add(time.Duration(offer.TTL) * time.Second)
-		if !s.enqueue(job{pluginID: a.descriptor.ID, pluginGeneration: a.generation, topic: topic, sources: e.sources, priority: offer.Priority, expires: expires}) {
-			return false, nil
-		}
-		if key != "" {
-			s.queue.remember(key, now, expires)
-		}
-		a.offers = append(a.offers, now)
-		return true, nil
+		accepted, _ := s.enqueuePluginOffer(a, e.sources, offer, now)
+		return accepted, nil
 	case "game.state":
 		if s.since == nil || a.descriptor.Runtime.Role != "game" || s.game.provider != a.descriptor.ID {
 			return nil, denied

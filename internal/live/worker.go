@@ -87,7 +87,7 @@ func (s *Server) generationCurrent(j *job) bool {
 	if used := j.topic.GameContext; used != nil {
 		now := time.Now()
 		if !s.gameJobCurrent(j, now) || used != s.game.state.Context && used.Validate(now) != nil {
-			s.queue.cancelGeneration("stale")
+			s.cancelGeneration("stale")
 			return false
 		}
 	}
@@ -107,15 +107,17 @@ func (s *Server) generate(j *job) {
 		j.topic.Persona = s.plugins.Persona()
 	}
 	if !s.gameJobCurrent(j, time.Now()) {
-		s.queue.cancelGeneration("stale")
+		s.cancelGeneration("stale")
 		s.mu.Unlock()
 		return
 	}
 	if j.topic.GameContext != nil {
 		j.topic.GameContext = s.game.state.Context
 	}
+	s.gameNarrationStage(j, "generating", "generating", "")
 	history := slices.Clone(s.dialogue)
 	s.mu.Unlock()
+	failureReason := "generation_failed"
 	line, err := s.brain.Reply(ctx, j.topic, history)
 	var audio speech.Audio
 	if err == nil {
@@ -125,13 +127,18 @@ func (s *Server) generate(j *job) {
 			return
 		}
 		valid := s.player != ""
+		if valid {
+			s.gameNarrationStage(j, "synthesizing", "synthesizing", line.Text)
+		}
 		if valid && j.gate != nil && j.gate.overlap {
 			j.gate.arm()
 		}
 		s.mu.Unlock()
 		if valid {
+			failureReason = "tts_failed"
 			audio, err = s.synthesize(ctx, line.Text)
 		} else {
+			failureReason = "player_unavailable"
 			err = errors.New("播放端已断开")
 		}
 	}
@@ -148,24 +155,41 @@ func (s *Server) generate(j *job) {
 		}
 	}()
 	if s.ctx.Err() != nil {
+		s.gameNarrationStage(j, "canceled", "job_canceled", "")
 		return
 	}
 	if ctx.Err() != nil {
+		if j.gameNarrationID != 0 {
+			s.gameNarrationStage(j, "canceled", "job_expired", "")
+			return
+		}
 		err = errors.New("话题已过期")
 	}
 	if j.gate != nil && j.gate.expired() {
+		s.gameNarrationStage(j, "canceled", "job_expired", "")
 		j.gate.resolve("expired")
 		return
 	}
 	if err != nil {
+		stage := "failed"
+		if failureReason == "player_unavailable" {
+			stage = "blocked"
+		}
+		s.gameNarrationStage(j, stage, failureReason, "")
 		j.gate.resolve("error")
-		s.note("error", err.Error(), nil)
+		if j.gameNarrationID != 0 {
+			s.note("error", "游戏解说未完成，请查看游戏联动面板。", nil)
+		} else {
+			s.note("error", err.Error(), nil)
+		}
 		return
 	}
 	if s.player == "" {
+		s.gameNarrationStage(j, "blocked", "player_unavailable", "")
 		return
 	}
 	if len(audio.Data) == 0 || len(audio.Data) > s.cfg.Audio.MaxBytes {
+		s.gameNarrationStage(j, "failed", "tts_failed", "")
 		s.note("error", "合成音频为空或超过缓存上限", nil)
 		return
 	}
@@ -181,12 +205,13 @@ func (s *Server) play(j *job, line brain.Line, audio speech.Audio) {
 	s.cacheBytes += len(audio.Data)
 	s.prune(now)
 	play := &playback{
-		pluginID: j.pluginID, pluginGeneration: j.pluginGeneration,
+		pluginID: j.pluginID, pluginGeneration: j.pluginGeneration, gameNarrationID: j.gameNarrationID,
 		id: token, owner: s.player, text: line.Text, emotion: line.Emotion,
 		topic: j.topic, sources: append([]string{}, j.sources...), gate: j.gate,
 		deadline: now.Add(seconds(timeout)),
 	}
 	s.pending = play
+	s.gameNarrationStage(j, "waiting_player", "waiting_player", "")
 	s.queue.count++
 	if s.queue.max > 0 && s.queue.count >= s.queue.max {
 		s.cancelJobs(func(job) bool { return true }, "skipped")

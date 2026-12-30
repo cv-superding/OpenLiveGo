@@ -21,6 +21,7 @@ type Event = platform.Event
 type job struct {
 	pluginID         string
 	pluginGeneration uint64
+	gameNarrationID  uint64
 	gate             *gate
 	topic            brain.Topic
 	viewer           string // Source-qualified UID for rate limits; not sent to the model.
@@ -220,7 +221,7 @@ func (s *Server) remove(ids []string) {
 	// The worker has already copied this history. Cancel that request before
 	// failover or synthesis; queued topics will use the corrected history.
 	if len(s.dialogue) != previous && s.queue.cancel != nil {
-		s.queue.cancelGeneration("deleted")
+		s.cancelGeneration("deleted")
 	}
 	s.removeAdvice(remove)
 	s.history = slices.DeleteFunc(s.history, func(o object) bool {
@@ -262,8 +263,10 @@ func (s *Server) enqueue(j job) bool {
 	if idx >= s.cfg.Brain.Queue {
 		return false
 	}
+	s.queueGameNarration(&j)
 	q.jobs = slices.Insert(q.jobs, idx, j)
 	if len(q.jobs) > s.cfg.Brain.Queue {
+		s.gameNarrationStage(&q.jobs[s.cfg.Brain.Queue], "canceled", "queue_replaced", "")
 		q.jobs[s.cfg.Brain.Queue].gate.resolve("skipped")
 		q.jobs = q.jobs[:s.cfg.Brain.Queue]
 	}
@@ -274,7 +277,15 @@ func (s *Server) take(now time.Time) (job, bool) {
 	q := &s.queue
 	b := s.cfg.Brain
 	q.jobs = slices.DeleteFunc(q.jobs, func(j job) bool {
-		return !now.Before(j.expires) || !s.gameJobCurrent(&j, now)
+		if !now.Before(j.expires) {
+			s.gameNarrationStage(&j, "canceled", "job_expired", "")
+			return true
+		}
+		if !s.gameJobCurrent(&j, now) {
+			s.gameNarrationStage(&j, "canceled", "context_stale", "")
+			return true
+		}
+		return false
 	})
 	if s.player == "" || s.pending != nil || len(q.jobs) == 0 || now.Before(q.next) || q.max > 0 && q.count >= q.max {
 		return job{}, false
@@ -322,6 +333,7 @@ func (s *Server) take(now time.Time) (job, bool) {
 		if online {
 			q.requests = append(q.requests, request{now, j.viewer, isChat})
 		}
+		s.gameNarrationStage(&j, "generating", "generating", "")
 		return j, true
 	}
 	return job{}, false

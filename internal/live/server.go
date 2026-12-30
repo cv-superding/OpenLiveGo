@@ -49,6 +49,7 @@ type Server struct {
 	brain       *brain.Brain
 	media       *media.Service
 	mode, voice string
+	online      bool // Actual model mode selected at construction; diagnostics never toggles it.
 	mux         *http.ServeMux
 	releaseTag  func(context.Context) (string, error)
 
@@ -122,7 +123,7 @@ func New(c *config.Config, opt Options) (*Server, error) {
 		return nil, errors.New("不支持该语音引擎，请通过 -tts 选择 tone、windows、edge 或 elevenlabs")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{cfg: c, client: client, ctx: ctx, stop: cancel, brain: model, mode: mode, voice: voice, peers: map[string]*peer{}, wake: make(chan struct{}, 1)}
+	s := &Server{cfg: c, client: client, ctx: ctx, stop: cancel, brain: model, mode: mode, voice: voice, online: opt.Online, peers: map[string]*peer{}, wake: make(chan struct{}, 1)}
 	if opt.AllowUpdateCheck {
 		s.releaseTag = githubRelease
 	}
@@ -198,7 +199,7 @@ func id() string                      { var b [16]byte; rand.Read(b[:]); return 
 func timestamp() float64              { return float64(time.Now().UnixMilli()) / 1000 }
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 func (s *Server) status() object {
-	return object{"banner": s.cfg.Server.Banner, "mode": s.mode, "tts": s.voice, "manual_chat": true, "avatar_ready": s.player != "", "speaking": s.pending != nil, "queue_size": len(s.queue.jobs), "platform": s.source, "bridge": s.bridge, "bilibili": "disabled", "viewers": 0, "game_online": s.game.online(), "game_stream": false, "game_demo": s.game.state.Demo, "game": s.game.state, "layout": s.cfg.Overlay, "stream": object{"live": s.since != nil, "since": s.since, "diary": nil, "dynamic": nil}}
+	return object{"banner": s.cfg.Server.Banner, "mode": s.mode, "tts": s.voice, "manual_chat": true, "avatar_ready": s.player != "", "speaking": s.pending != nil, "queue_size": len(s.queue.jobs), "platform": s.source, "bridge": s.bridge, "bilibili": "disabled", "viewers": 0, "game_online": s.game.online(), "game_stream": false, "game_demo": s.game.state.Demo, "game": s.game.state, "game_diagnostics": s.gameDiagnostics(time.Now()), "layout": s.cfg.Overlay, "stream": object{"live": s.since != nil, "since": s.since, "diary": nil, "dynamic": nil}}
 }
 func (s *Server) snapshot() object {
 	status := s.status()
@@ -249,6 +250,9 @@ func (s *Server) stream(start bool) error {
 		}
 	}
 	s.pluginEpoch++
+	s.clearGameDiagnostics()
+	// A new session must receive its own provider snapshot before manual narration.
+	s.game.state.Context = nil
 	s.dialogue = nil
 	s.cancelJobs(func(job) bool { return true }, "session")
 	if s.pending != nil {

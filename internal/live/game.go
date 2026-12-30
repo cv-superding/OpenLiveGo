@@ -15,15 +15,18 @@ import (
 )
 
 type gameSession struct {
-	provider, endpoint string
-	sourceGeneration   uint64
-	reader             *game.Reader
-	state              game.State
-	advice             []advice
-	version            int
-	nextAdvice         time.Time
-	lines              []time.Time
-	current            *gate
+	provider, endpoint    string
+	sourceGeneration      uint64
+	reader                *game.Reader
+	state                 game.State
+	advice                []advice
+	version               int
+	nextAdvice            time.Time
+	lines                 []time.Time
+	current               *gate
+	narration             gameNarration
+	narrationSequence     uint64
+	observedAt, expiresAt int64 // Last validated capture times, never HTTP fetch times.
 }
 type advice struct {
 	id, name, text string
@@ -81,6 +84,9 @@ func (s *Server) applyGame(state game.State) {
 	publicUnchanged := state.Character == g.state.Character && state.Location == g.state.Location && state.Demo == g.state.Demo && state.Line == g.state.Line
 	changed := state.Character != g.state.Character || state.Demo != g.state.Demo
 	g.state = state
+	if c := state.Context; s.since != nil && s.gameProviderReady(s.runtimePlugins[g.provider]) && c != nil && c.Demo() == state.Demo && c.Validate(time.Now()) == nil {
+		g.observedAt, g.expiresAt = c.ObservedAtMS, c.ExpiresAtMS
+	}
 	// A heartbeat can refresh a snapshot, but withdrawing it invalidates even
 	// pending commentary when the public projection hasn't changed.
 	stale := func(topic brain.Topic, owner string, gate *gate) bool {

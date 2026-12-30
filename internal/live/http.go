@@ -33,12 +33,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host = r.Host
 	}
 	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		reject(w, 403, "仅允许本机访问")
+		if r.URL.Path == "/api/game/narrate" {
+			rejectGameNarration(w, http.StatusForbidden, "invalid_origin")
+		} else {
+			reject(w, 403, "仅允许本机访问")
+		}
 		return
 	}
 	origin := r.Header.Get("Origin")
 	if (origin != "" || r.Method == http.MethodPost) && origin != "http://"+r.Host {
-		reject(w, 403, "仅允许同源请求")
+		if r.URL.Path == "/api/game/narrate" {
+			rejectGameNarration(w, http.StatusForbidden, "invalid_origin")
+		} else {
+			reject(w, 403, "仅允许同源请求")
+		}
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -57,8 +65,9 @@ func (s *Server) routes() *http.ServeMux {
 	m.HandleFunc("POST /api/update-check", s.updateCheck)
 	m.HandleFunc("GET /api/plugins", s.pluginsHTTP)
 	m.HandleFunc("POST /api/plugins/action", s.pluginsHTTP)
- m.HandleFunc("POST /api/plugins/control", s.pluginControlHTTP)
+	m.HandleFunc("POST /api/plugins/control", s.pluginControlHTTP)
 	m.HandleFunc("POST /api/narrate", s.narrate)
+	m.HandleFunc("POST /api/game/narrate", s.gameNarrateHTTP)
 	m.HandleFunc("POST /api/memory/clear", s.clearMemory)
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

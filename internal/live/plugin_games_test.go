@@ -216,7 +216,7 @@ func TestGameContextHeartbeatPreservesOffersAndDoesNotBroadcast(t *testing.T) {
 		t.Fatal("private context leaked into game event", string(broadcast.event.Data))
 	}
 	statusJSON, err := json.Marshal(s.status())
-	if err != nil || strings.Contains(string(statusJSON), "context") || strings.Contains(string(statusJSON), "checkpoint") {
+	if err != nil || strings.Contains(string(statusJSON), `"context":`) || strings.Contains(string(statusJSON), `"game_context":`) || strings.Contains(string(statusJSON), "checkpoint") {
 		t.Fatal("private context leaked into status", string(statusJSON), err)
 	}
 	s.applyGame(game.State{})

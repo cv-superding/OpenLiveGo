@@ -26,6 +26,7 @@ type peer struct {
 type playback struct {
 	pluginID                 string
 	pluginGeneration         uint64
+	gameNarrationID          uint64
 	gate                     *gate
 	topic                    brain.Topic
 	id, owner, text, emotion string
@@ -199,6 +200,7 @@ func (s *Server) receive(p *peer, m object) {
 					play.gate.resolve("started")
 				}
 				play.started = true
+				s.gamePlaybackStage(play, "playing", "playing")
 				s.broadcast("subtitle_go", object{"id": play.id})
 			}
 		} else if state, _ := m["status"].(string); state == "ended" || state == "error" {
@@ -209,6 +211,20 @@ func (s *Server) receive(p *peer, m object) {
 func (s *Server) finish(reason string) {
 	play := s.pending
 	s.pending = nil
+	stage, code := "canceled", "job_canceled"
+	switch reason {
+	case "ended":
+		stage, code = "played", "played"
+	case "error":
+		stage, code = "failed", "playback_failed"
+	case "timeout":
+		stage, code = "failed", "playback_timeout"
+	case "stale":
+		code = "context_stale"
+	case "skipped":
+		code = "playback_skipped"
+	}
+	s.gamePlaybackStage(play, stage, code)
 	play.gate.resolve(reason)
 	p := s.peers[play.owner]
 	if reason == "ended" {

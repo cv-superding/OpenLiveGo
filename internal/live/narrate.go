@@ -55,11 +55,16 @@ func (s *Server) cancelJobs(match func(job) bool, reason string) {
 		if !match(j) {
 			return false
 		}
+		code := "job_canceled"
+		if reason == "stale" {
+			code = "context_stale"
+		}
+		s.gameNarrationStage(&j, "canceled", code, "")
 		j.gate.resolve(reason)
 		return true
 	})
 	if j := q.generating; j != nil && match(*j) {
-		q.cancelGeneration(reason)
+		s.cancelGeneration(reason)
 	}
 }
 

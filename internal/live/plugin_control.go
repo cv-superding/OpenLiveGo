@@ -72,6 +72,7 @@ func (s *Server) PluginControl(ctx context.Context, req plugins.ControlRequest) 
 		}
 		s.game.provider, s.game.endpoint = req.ID, req.Endpoint
 		s.game.sourceGeneration++
+		s.clearGameDiagnostics()
 		if a := s.runtimePlugins[req.ID]; a != nil {
 			a.nextFetch, a.lastFetch, a.lastGame = time.Time{}, time.Time{}, time.Time{}
 		}
