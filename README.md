@@ -34,7 +34,7 @@ Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动�
 
 **制作插件**：[制作指南](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGIN_DEVELOPMENT.md) · [可复制示例](https://github.com/cv-superding/OpenLiveGo-plugin-market/tree/main/examples) · [Go 动态插件说明](docs/GO_PLUGINS.md)。WASM 作者需要 Go 1.25+，普通用户的离线彩排不需要 Go 或 Python。
 
-自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。公开的 Windows 使用包与独立 Go 源码包均沿用导出工具生成的 MIT「泡泡鱼」示例素材，不包含个人原图、资料或本机配置；不要将仓库中的其他形象视为同等授权。开发者的打包与源码导出命令见 [Go 版使用说明](docs/GO.md)。
+自有代码和文档采用 [MIT 许可证](LICENSE)。Python 抖音组件和部分形象素材有独立条款，使用或分发前请阅读[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。Windows 使用包保留原图标和启动页品牌素材，依各自原有授权，不因根目录 MIT 许可证而统一重新授权；默认叠层仍使用 MIT「泡泡鱼」示例。独立 Go 源码包继续使用导出工具净化后的示例素材，与 Windows 包的品牌保留行为分开。开发者的打包与源码导出命令见 [Go 版使用说明](docs/GO.md)。
 
 ## Python 版使用指南
 
@@ -476,6 +476,6 @@ py -3.13 -m PyInstaller --distpath build-output\launcher-new --workpath build-wo
 | 17 个插件包 | 各包内 `LICENSE` 与清单 `license`，例如 [主题包 MIT](plugins/builtin/theme-default/LICENSE) | 全部插件包已声明 MIT；外部服务与第三方素材仍按各自许可 |
 | 形象、桌宠、视频、音乐 | 见对应资源包与 [桌宠说明](PET-README.md) | 素材单独核对，界面标注仅限非商用的不能当作商用授权 |
 
-复制代码时请保留原作者、版权与许可原文。商业直播或重新打包 EXE 前，还要核对所用形象、图标及其他素材的授权。详见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
+复制代码时请保留原作者、版权与许可原文。商业直播或重新打包 EXE 前，还要核对所用形象、图标及其他素材的授权。Windows 使用包保留的原图标与启动页品牌素材依各自原有授权，不因根目录 MIT 许可证而统一重新授权。详见[第三方与素材授权说明](THIRD_PARTY_NOTICES.md)。
 
 进一步阅读：[插件开发与清单](plugins/README.md) · [市场 PLUGINS.md](https://github.com/cv-superding/OpenLiveGo-plugin-market/blob/main/PLUGINS.md) · [后端说明](dafeiyu-vtuber/README.md) · [详细说明](dafeiyu-vtuber/docs/详细说明.md) · [桌宠与素材](PET-README.md)。版本行为有差异时，以配套源码、实际界面和对应插件 README 为准。
