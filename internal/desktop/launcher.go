@@ -513,8 +513,13 @@ func (l *Launcher) chooseFolder(ctx context.Context, kind string) map[string]any
 	if path == "" {
 		return map[string]any{"ok": false, "cancelled": true}
 	}
-	if layoutProgram(l.root, kind, map[string]any{kind: path})["source"] != "saved" {
+	// A picker must validate only the chosen folder, never another installation.
+	item := detectProgram(l.root, kind, map[string]any{kind: path}, nil)
+	if item["source"] != "saved" {
 		return failure("所选目录未找到对应的程序")
+	}
+	if kind == "companion" {
+		path = item["path"].(string)
 	}
 	if _, err := config.SaveDesktopPath(l.root, kind, path, view.Revision); err != nil {
 		return failure(err.Error())

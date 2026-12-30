@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
 	"github.com/wailsapp/go-webview2/webviewloader"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (
@@ -336,6 +340,71 @@ func pickPluginZip(owner uintptr) (string, error) {
 		return "", errFilePickerCancelled
 	}
 	return "", errors.New("Windows ZIP 文件选择器失败")
+}
+
+// Read only local uninstall keys. The caller can stop at the first verified
+// installation; registry values are never treated as commands.
+func uninstallEntries(yield func(uninstallEntry) bool) {
+	const path = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
+	for _, hive := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+		for _, view := range []uint32{registry.WOW64_64KEY, registry.WOW64_32KEY} {
+			root, err := registry.OpenKey(hive, path, registry.ENUMERATE_SUB_KEYS|view)
+			if err != nil {
+				continue
+			}
+			names, _ := root.ReadSubKeyNames(-1)
+			root.Close()
+			for _, name := range names {
+				key, err := registry.OpenKey(hive, path+`\`+name, registry.QUERY_VALUE|view)
+				if err != nil {
+					continue
+				}
+				more := yield(func(field string) string {
+					value, typ, err := key.GetStringValue(field)
+					if err == nil && typ == registry.EXPAND_SZ && field != "DisplayName" {
+						value, err = registry.ExpandString(value)
+					}
+					if err != nil {
+						return ""
+					}
+					return value
+				})
+				key.Close()
+				if !more {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Only inspect the specified local volume. A drive letter alone may refer to
+// a mapped network share, and a junction along the way can redirect the probe.
+func localCompanionDir(dir string) bool {
+	volume := filepath.VolumeName(dir)
+	if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(dir) {
+		return false
+	}
+	root := volume + `\`
+	drive, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return false
+	}
+	switch windows.GetDriveType(drive) {
+	case windows.DRIVE_FIXED, windows.DRIVE_REMOVABLE, windows.DRIVE_RAMDISK:
+	default:
+		return false
+	}
+	for part := range strings.SplitSeq(filepath.Clean(dir)[len(root):], `\`) {
+		if !filepath.IsLocal(part) {
+			return false
+		}
+		root = filepath.Join(root, part)
+		if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func pickFolder(owner uintptr, kind string) string {

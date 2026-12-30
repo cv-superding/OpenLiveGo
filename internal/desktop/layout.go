@@ -4,10 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/cv-superding/OpenLiveGo/internal/config"
 	"github.com/cv-superding/OpenLiveGo/internal/obs"
@@ -149,9 +152,34 @@ func layoutExport(root string, collection map[string]any) error {
 	return r.Rename(tmp, layoutScene)
 }
 
-// Probe only local files at saved and conventional installation paths. A
-// download URL is display metadata, not a request to open or fetch it.
+// An entry's values are only available until the next uninstall key is opened.
+// Read DisplayName first, so unrelated programs never need to expose their paths.
+type uninstallEntry func(field string) string
+
+var (
+	companionProduct = regexp.MustCompile(`^(?:抖音)?直播伴侣(?:[ \t]+[vV]?[0-9]+(?:\.[0-9]+)*)?$`)
+	iconIndex        = regexp.MustCompile(`,\s*-?[0-9]+$`)
+)
+
+// Unlike a saved project-relative path, an installer record must stand on its
+// own. Never turn a partial path, command line or device name into a probe.
+func registrationPath(raw string) string {
+	path := strings.TrimSpace(raw)
+	if len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"' {
+		path = path[1 : len(path)-1]
+	}
+	if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, `\`, "/"), "//") ||
+		strings.ContainsAny(path, `"<>|?*`) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return filepath.Clean(path)
+}
+
 func layoutProgram(root, kind string, paths map[string]any) map[string]any {
+	return detectProgram(root, kind, paths, uninstallEntries)
+}
+
+func detectProgram(root, kind string, paths map[string]any, entries iter.Seq[uninstallEntry]) map[string]any {
 	label, download := "OBS Studio", "https://obsproject.com/download"
 	exes := []string{"obs64.exe"}
 	dirs := []string{"obs-studio", "OBS Studio"}
@@ -180,8 +208,13 @@ func layoutProgram(root, kind string, paths map[string]any) map[string]any {
 		candidates := []string{dir}
 		if kind == "obs" {
 			candidates = []string{filepath.Join(dir, "bin", "64bit"), dir}
+		} else if !strings.EqualFold(filepath.Base(dir), "webcast_mate") {
+			candidates = append(candidates, filepath.Join(dir, "webcast_mate"))
 		}
 		for _, candidate := range candidates {
+			if kind == "companion" && !localCompanionDir(candidate) {
+				continue
+			}
 			for _, exe := range exes {
 				if info, err := os.Lstat(filepath.Join(candidate, exe)); err == nil && info.Mode().IsRegular() {
 					item["ok"], item["path"], item["source"] = true, candidate, source
@@ -192,8 +225,25 @@ func layoutProgram(root, kind string, paths map[string]any) map[string]any {
 		return false
 	}
 	saved, _ := paths[kind].(string)
-	if probe(saved, "saved") {
+	if probe(saved, "saved") || entries == nil { // picker: no automatic fallback
 		return item
+	}
+	if kind == "companion" {
+		for entry := range entries {
+			if !companionProduct.MatchString(strings.TrimSpace(entry("DisplayName"))) {
+				continue
+			}
+			if probe(registrationPath(entry("InstallLocation")), "registry") {
+				return item
+			}
+			// Remove only a trailing numeric resource index; commas are legal in paths.
+			icon := registrationPath(iconIndex.ReplaceAllString(strings.TrimSpace(entry("DisplayIcon")), ""))
+			for _, exe := range exes {
+				if strings.EqualFold(filepath.Base(icon), exe) && probe(icon, "registry") {
+					return item
+				}
+			}
+		}
 	}
 	bases := []string{root, os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")}
 	if local := os.Getenv("LOCALAPPDATA"); local != "" && kind == "companion" {

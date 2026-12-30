@@ -204,6 +204,152 @@ func TestLayoutPathsOnlyReturnRecognizedLocalTargets(t *testing.T) {
 	}
 }
 
+func TestCompanionUninstallRecords(t *testing.T) {
+	root, _ := layoutTestRoot(t)
+	parent := filepath.Join(t.TempDir(), "自定义安装, 目录", "直播工具")
+	dir := filepath.Join(parent, "webcast_mate")
+	exe := filepath.Join(dir, "直播伴侣 Launcher.exe")
+	layoutTestWrite(t, exe, "fixture")
+	for _, tc := range []struct {
+		name, display, location, icon string
+		want                          bool
+	}{
+		{"versioned name", "直播伴侣 9.8.7", dir, exe, true},
+		{"parent", "抖音直播伴侣", parent, "", true},
+		{"quoted location", "直播伴侣", `"` + dir + `"`, "", true},
+		{"stale location, quoted icon", "抖音直播伴侣 2.4", filepath.Join(root, "missing"), `"` + exe + `",-12`, true},
+		{"unquoted icon", "直播伴侣", "", exe + ",0", true},
+		{"unrelated product", "其他直播伴侣 9.8.7", dir, exe, false},
+		{"plugin", "直播伴侣 插件", dir, exe, false},
+		{"version suffix", "直播伴侣 1.2 helper", dir, exe, false},
+		{"command line", "直播伴侣", "", `"` + exe + `" /start`, false},
+		{"bad icon index", "直播伴侣", "", `"` + exe + `",run`, false},
+		{"other icon executable", "直播伴侣", "", filepath.Join(dir, "helper.exe"), false},
+		{"no executable", "直播伴侣", root, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := func(yield func(uninstallEntry) bool) {
+				record := map[string]string{"DisplayName": tc.display, "InstallLocation": tc.location, "DisplayIcon": tc.icon}
+				yield(func(key string) string { return record[key] })
+			}
+			got := detectProgram(root, "companion", nil, entries)
+			if got["ok"] != tc.want || tc.want && (got["source"] != "registry" || got["path"] != dir) ||
+				!tc.want && (got["path"] != nil || got["source"] != nil) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestCompanionProbeOrderAndRecheck(t *testing.T) {
+	root, _ := layoutTestRoot(t)
+	saved := filepath.Join(root, "saved")
+	known := filepath.Join(root, "DouyinMoyu")
+	registered := filepath.Join(t.TempDir(), "custom")
+	for _, dir := range []string{saved, known, registered} {
+		layoutTestWrite(t, filepath.Join(dir, "直播伴侣.exe"), "fixture")
+	}
+	paths := map[string]any{"companion": saved}
+	visits := 0
+	entries := func(yield func(uninstallEntry) bool) {
+		visits++
+		yield(func(key string) string {
+			if key != "DisplayName" {
+				t.Fatal("unrelated product path read")
+			}
+			return "other app"
+		})
+		yield(func(key string) string {
+			switch key {
+			case "DisplayName":
+				return "直播伴侣 8.2"
+			case "InstallLocation":
+				return registered
+			}
+			return ""
+		})
+	}
+	check := func(path, source string, scans int) {
+		t.Helper()
+		got := detectProgram(root, "companion", paths, entries)
+		if got["path"] != path || got["source"] != source || visits != scans || paths["companion"] != saved {
+			t.Fatal(got, visits, paths)
+		}
+	}
+	detectProgram(root, "obs", paths, entries)
+	check(saved, "saved", 0)
+	if err := os.Remove(filepath.Join(saved, "直播伴侣.exe")); err != nil {
+		t.Fatal(err)
+	}
+	check(registered, "registry", 1)
+	if err := os.Remove(filepath.Join(registered, "直播伴侣.exe")); err != nil {
+		t.Fatal(err)
+	}
+	check(known, "known", 2)
+	layoutTestWrite(t, filepath.Join(registered, "直播伴侣.exe"), "fixture")
+	check(registered, "registry", 3)
+	if _, err := os.Stat(filepath.Join(root, "launcher_settings.json")); !os.IsNotExist(err) {
+		t.Fatal("automatic discovery must not persist a path", err)
+	}
+}
+
+func TestCompanionRejectsRelativeRegistrationAndNonFiles(t *testing.T) {
+	root, _ := layoutTestRoot(t)
+	layoutTestWrite(t, filepath.Join(root, "relative", "直播伴侣.exe"), "fixture")
+	fake := filepath.Join(root, "fake")
+	if err := os.MkdirAll(filepath.Join(fake, "直播伴侣 Launcher.exe"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"relative", filepath.Join("relative", "直播伴侣.exe"), fake} {
+		entries := func(yield func(uninstallEntry) bool) {
+			yield(func(key string) string {
+				if key == "DisplayName" {
+					return "直播伴侣"
+				}
+				return value
+			})
+		}
+		if got := detectProgram(root, "companion", nil, entries); got["ok"] != false || got["path"] != nil || got["source"] != nil {
+			t.Fatal("not an installed companion", got)
+		}
+	}
+}
+
+func TestCompanionRegistrationRejectsNonlocalPathsBeforeProbing(t *testing.T) {
+	for _, path := range []string{
+		`\\server\share\webcast_mate`, `//server/share/webcast_mate`, `\\.\C:\app`,
+		`\\?\C:\app`, `\??\C:\app`, `\rooted`, `C:relative`, `../webcast_mate`,
+		`relative`, `"relative"`, `https://example.invalid/app`,
+	} {
+		if got := registrationPath(path); got != "" {
+			t.Errorf("non-local/relative registration %q accepted: %q", path, got)
+		}
+	}
+}
+
+func TestCompanionPickerSavesProgramDirNotParent(t *testing.T) {
+	root, _ := layoutTestRoot(t)
+	parent := filepath.Join(t.TempDir(), "应用 空间", "直播工具")
+	dir := filepath.Join(parent, "webcast_mate")
+	layoutTestWrite(t, filepath.Join(dir, "直播伴侣 Launcher.exe"), "fixture")
+	settings := filepath.Join(root, "launcher_settings.json")
+	layoutTestWrite(t, settings, `{"paths":{"obs":"my-obs"},"other":42}`)
+	app := &Launcher{root: root, pick: func(string) string { return parent }}
+	result := invoke(t, app, "choose_folder", "companion")
+	if result["ok"] != true || result["path"] != dir {
+		t.Fatal("expected the actual webcast_mate directory", result)
+	}
+	view, err := config.ReadDesktopLayout(root, nil)
+	if err != nil || view.Paths["companion"] != dir || view.Paths["obs"] != "my-obs" {
+		t.Fatal("wrong saved program path", view.Paths, err)
+	}
+	before := layoutTestRead(t, settings)
+	app.pick = func(string) string { return root }
+	if result := invoke(t, app, "choose_folder", "companion"); result["ok"] != false || layoutTestRead(t, settings) != before {
+		t.Fatal("an unrelated folder must not be accepted or saved", result)
+	}
+}
+
 func TestLayoutRejectsMalformedOrNonWhitelistedEditsWithoutRotatingBackup(t *testing.T) {
 	root, cfg := layoutTestRoot(t)
 	file := filepath.Join(root, "launcher_settings.json")
