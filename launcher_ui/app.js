@@ -781,6 +781,24 @@ function syncEnvHostRunning() {
   });
 }
 
+// Console and games share an in-flight read, never a cached success.
+let statusRequest = null;
+function readHostStatus() {
+  if (!api) return Promise.resolve({ ok: false });
+  if (statusRequest) return statusRequest;
+  let deadline;
+  const read = Promise.resolve().then(() => api.get_status()).catch(() => ({ ok: false }));
+  const unavailable = new Promise(resolve => {
+    deadline = window.setTimeout?.(() => resolve({ ok: false }), 7000);
+  });
+  const request = Promise.race([read, unavailable]).finally(() => {
+    window.clearTimeout?.(deadline);
+    if (statusRequest === request) statusRequest = null;
+  });
+  statusRequest = request;
+  return request;
+}
+
 async function pollStatus() {
   const card = document.querySelector('.live-card');
   const empty = $('consoleEmpty');
@@ -788,8 +806,7 @@ async function pollStatus() {
   if (!api) return;
 
   const seq = ++statusSeq;
-  let d = null;
-  try { d = await api.get_status(); } catch { /* 服务可能刚好断，下一轮再试 */ }
+  const d = await readHostStatus();
   if (seq !== statusSeq) return;   // 慢请求不能覆盖新状态
 
   if (!d || !d.ok) {
@@ -1014,6 +1031,7 @@ function startPolling() {
 
 function stopPolling() {
   if (statusTimer) { clearInterval(statusTimer); statusTimer = 0; }
+  ++statusSeq;
 }
 
 async function toggleLive() {
@@ -1025,13 +1043,13 @@ async function toggleLive() {
   const btn = $('btnLive');
   btn.disabled = true;
   try {
-    const r = await api.stream(liveNow ? 'end' : 'start');
-    appendLog(r.message || '', r.ok ? 'ok' : 'bad');
+    const r = liveNow ? await api.stream('end') : goDesktop ? await startConfirmedSession() : await api.stream('start');
+    if (!r?.canceled) appendLog(r?.ok ? (r.message || '彩排操作已受理，以实际状态为准。') : gameReason(r?.reason), r?.ok ? 'ok' : 'bad');
   } catch (err) {
     appendLog(`操作失败：${err}`, 'bad');
   }
   btn.disabled = false;
-  setTimeout(pollStatus, 900);
+  window.setTimeout?.(() => { if (statusTimer) pollStatus(); }, 900);
 }
 
 /* ---------- 形象切换与手动动作 ---------- */
@@ -1110,6 +1128,261 @@ function bindAvatarPicker() {
       sel.disabled = false;
     }
   });
+}
+
+/* ---------- 游戏联动：只使用受控公开诊断，不从配置或端口推断运行成功 ---------- */
+
+let gamesPageActive = false;
+let gamesStatusTimer = null;
+let gamesStatusSeq = 0;
+let gamesPageEpoch = 0;
+let gameStatusSnapshot = null;
+let gameActionBusy = false;
+let gameNextAction = 'setup';
+
+const GAME_REASONS = Object.freeze({
+  session_inactive: '彩排场次尚未开始', provider_unavailable: '当前没有可用的游戏插件',
+  runtime_loading: '插件运行时仍在加载', runtime_failed: '插件加载失败',
+  runtime_unavailable: '插件运行时不可用', permission_denied: '插件尚未获得所需授权',
+  context_unavailable: '游戏或独立适配器尚未送来可靠局势', context_stale: '游戏数据已过期',
+  demo_mismatch: '演示数据与当前模式不匹配', player_unavailable: '形象语音播放器尚未连接',
+  game_rate_disabled: '游戏解说频率已关闭', offline_mode: '离线模式只支持固定演示，不是 AI 理解',
+  model_unavailable: '模型服务不可用', voice_unavailable: '语音服务不可用',
+  offer_throttled: '解说请求过于频繁', duplicate_offer: '相同局势已有解说请求',
+  offer_budget_exceeded: '本轮解说预算已用完', game_rate_limited: '已达到游戏解说频率限制',
+  budget_exhausted: '解说预算已用完', queue_full: '解说队列已满',
+  invalid_request: '请求未通过后端校验', invalid_origin: '请求来源未通过后端校验',
+  online_confirmation_required: '需要明确确认在线调用',
+  queued: '已排队，尚未生成或播放', generating: '模型正在生成游戏解说',
+  synthesizing: '语音正在合成', waiting_player: '等待形象播放器接收',
+  playing: '正在播放，尚未收到完成回执', played: '已收到实际播放完成回执',
+  generation_failed: '模型生成失败', tts_failed: '语音合成失败', playback_failed: '语音播放失败',
+  playback_timeout: '等待播放回执超时', job_expired: '解说任务已过期',
+  job_canceled: '解说任务已取消', queue_replaced: '任务已被新队列替换', playback_skipped: '本次播放已跳过',
+  mode_mismatch: '当前主播模式不同，请明确切换并重启', unsupported: '当前后端不支持此操作',
+});
+const GAME_STAGES = Object.freeze({idle: '尚未请求', queued: '排队等待', generating: '生成中',
+  synthesizing: '合成中', waiting_player: '等待播放器', playing: '正在播放', played: '已播放',
+  blocked: '已阻塞', failed: '失败', canceled: '已取消'});
+function gameReason(code) {
+  return Object.hasOwn(GAME_REASONS, code) ? `${GAME_REASONS[code]} · ${code}` : '原因未知（后端未提供可识别原因）';
+}
+function gameText(id, value) {
+  const el = $(id);
+  if (el && el.textContent !== value) el.textContent = value;
+}
+function gameFeedback(text, tone = 'idle') {
+  gameText('gameActionFeedback', text);
+  if ($('gameActionFeedback')) $('gameActionFeedback').dataset.tone = tone;
+}
+function gameDiagnostics(data) {
+  const d = data?.game_diagnostics;
+  return data?.ok === true && d?.supported === true ? d : null;
+}
+function gameModeKnown(d) {
+  return typeof d?.online === 'boolean' && typeof d?.voice_online === 'boolean';
+}
+function gameHasFreshData(d) {
+  const now = Date.now();
+  return d?.source_status === 'fresh' && Number.isFinite(d.observed_at_ms) && d.observed_at_ms > 0 &&
+    d.observed_at_ms <= now && Number.isFinite(d.expires_at_ms) && d.expires_at_ms > now &&
+    d.expires_at_ms >= d.observed_at_ms;
+}
+function gameCanNarrate(d) {
+  return gameModeKnown(d) && d.online === true && d.demo === false && d.session_active === true &&
+    d.runtime_status === 'loaded' && gameHasFreshData(d) && d.context_available === true &&
+    d.can_narrate === true && !d.block_reason;
+}
+function gameLinkPart(name, stateText, detail, tone = 'idle') {
+  gameText(`game${name}State`, stateText);
+  gameText(`game${name}Detail`, detail);
+  if ($(`game${name}Link`)) $(`game${name}Link`).dataset.tone = tone;
+}
+function renderGameDiagnostics(data) {
+  gameStatusSnapshot = data?.ok === true ? data : null;
+  const d = gameDiagnostics(data), available = data?.ok === true;
+  const modeKnown = gameModeKnown(d), fresh = gameHasFreshData(d);
+  const expired = d && d.expires_at_ms > 0 && d.expires_at_ms <= Date.now();
+  const stage = Object.hasOwn(GAME_STAGES, d?.narration?.stage) ? d.narration.stage : '';
+  const failure = stage === 'failed';
+  let title = '联动状态暂不可取', note = '未取得可信主播诊断，已撤下上一轮成功状态。',
+    next = '点击「刷新诊断」重试；若主播未启动，先启动所需模式。', tone = 'idle';
+  gameNextAction = 'env';
+  if (hostProbe === false && !available) {
+    title = '主播程序未启动'; note = '程序未启动，彩排、游戏数据与语音状态均未确认。';
+    next = '启动 AI 联动模式；也可去运行环境启动本地离线演示。';
+  } else if (available && !d) {
+    title = '当前后端尚不支持游戏联动诊断';
+    note = '旧版 Python / 兼容接口未提供 game_diagnostics；不把配置、端口或空 diagnostics 当作实时状态。';
+    next = '可继续编辑接入设置；请使用支持该诊断与受控解说操作的桌面后端。'; gameNextAction = 'setup';
+  } else if (d) {
+    note = '运行中的主播、已开始的彩排、已加载的插件、新鲜数据和已播放语音，是五件不同的事。';
+    if (!modeKnown) {
+      title = '在线模式未知，操作已暂停'; next = '刷新诊断确认模型与语音模式；不会按 dry-run、preview 或端口猜测。';
+    } else if (d.runtime_status === 'failed' || d.block_reason === 'runtime_failed') {
+      title = '游戏插件加载失败'; next = '打开插件详情，检查授权与运行失败原因；修复后再显式重启主播。'; tone = 'bad'; gameNextAction = 'detail';
+    } else if (d.online === false) {
+      title = '当前是离线固定演示，不是 AI 理解';
+      next = '切换到 AI 联动模式，再单独开始彩排；离线固定演示不代表接通了真实游戏。'; tone = 'warn';
+    } else if (d.demo === true) {
+      title = '当前是合成演示数据，不是真实对局';
+      next = '在线模型可处理演示样本，但不能据此验证真实游戏联动。展开接入设置，连接游戏 / 独立适配器的新鲜数据。'; gameNextAction = 'setup'; tone = 'warn';
+    } else if (d.session_active !== true) {
+      title = '联动彩排尚未开始'; next = '点击「开始联动彩排」建立本地场次；这不会向平台开播。';
+    } else if (!d.provider_id || d.block_reason === 'provider_unavailable') {
+      title = '尚未接入游戏插件'; next = '前往插件市场安装、授权并启用只读游戏适配器，再选择对应游戏。'; gameNextAction = 'plugins';
+    } else if (d.runtime_status !== 'loaded') {
+      title = d.runtime_status === 'loading' ? '游戏插件仍在加载' : '游戏插件尚未确认加载';
+      next = '打开插件详情查看实际运行时；安装或启用不等于已经加载。'; gameNextAction = 'detail';
+    } else if (!fresh || d.context_available !== true) {
+      title = expired || d.source_status === 'stale' ? '游戏数据已过期' : d.source_status === 'disconnected' ? '游戏数据已断开' : '尚无新鲜、可靠的游戏局势';
+      next = '游戏 / 独立适配器尚未送来新鲜数据。查看接入设置，检查地址与适配器；刷新不会代替它读取游戏。';
+      gameNextAction = 'setup'; tone = 'warn';
+    } else if (failure) {
+      title = '最近一次游戏解说失败'; next = `${gameReason(d.narration.reason)}。查看下方实际阶段；修复服务后再手动重试。`;
+      gameNextAction = ['playback_failed', 'playback_timeout'].includes(d.narration.reason) ? 'player' : 'env'; tone = 'bad';
+    } else if (d.block_reason) {
+      title = '联动仍有阻塞'; note = gameReason(d.block_reason);
+      next = d.block_reason === 'player_unavailable' ? '前往 OBS / 形象页面，显式打开形象预览以连接语音播放器；再刷新诊断。'
+        : '按下方原因检查设置；只有后端允许且数据新鲜时，才能手动解说。';
+      gameNextAction = d.block_reason === 'player_unavailable' ? 'player' : 'env'; tone = 'warn';
+    } else if (gameCanNarrate(d)) {
+      title = '已取得可靠局势，可以解说当前局势';
+      next = '手动点击「解说当前局势」；请求接受只代表排队，须等到实际播放回执。'; tone = 'ok'; gameNextAction = 'setup';
+    } else {
+      title = '局势可读，解说尚未就绪'; next = '后端尚未允许解说。刷新诊断或查看接入设置，不会自动调用模型。'; gameNextAction = 'setup';
+    }
+    if (d.block_reason && !note.includes(d.block_reason)) note += ` 当前阻塞：${gameReason(d.block_reason)}。`;
+  }
+  gameText('gameLinkTitle', title); gameText('gameLinkNote', note); gameText('gameNextStep', `下一步：${next}`);
+  if ($('gameLinkSummary')) $('gameLinkSummary').dataset.tone = tone;
+  gameText('gameModeNote', !d || !modeKnown ? '模型 / 语音在线状态未知；暂不允许开始彩排或手动解说。'
+    : d.online === false ? `离线模式只是固定演示，不是 AI 对游戏的理解。${d.voice_online ? '语音为在线服务，仍可能外发文本并产生费用。' : '当前语音未标记为在线。'}`
+      : `${d.demo === true ? '合成演示数据，不代表真实对局。' : ''}模型在线${d.voice_online ? ' · 语音在线' : ' · 语音本地'}；游戏是否接通仍取决于插件与数据。`);
+  gameLinkPart('Session', d ? d.session_active === true ? '已开始 · 本地场次' : d.session_active === false ? '未开始' : '未知' : '未知', '主播运行不等于彩排开始', d?.session_active === true ? 'ok' : 'idle');
+  gameLinkPart('Provider', !d ? '未知' : d.runtime_status === 'loaded' ? '已加载' : d.runtime_status === 'failed' ? '加载失败' : d.runtime_status === 'loading' ? '加载中' : '未确认加载',
+    typeof d?.provider_name === 'string' && d.provider_name ? d.provider_name : '尚未确认当前游戏插件', d?.runtime_status === 'loaded' ? 'ok' : d?.runtime_status === 'failed' ? 'bad' : 'idle');
+  const age = d?.observed_at_ms > 0 && d.observed_at_ms <= Date.now() ? `${Math.floor((Date.now() - d.observed_at_ms) / 1000)} 秒前` : '无可靠时间';
+  const sourceText = !d ? '未知' : d.demo === true ? '合成演示数据' : expired || d.source_status === 'stale' ? '已过期' : d.source_status === 'disconnected' ? '已断开' : fresh ? '新鲜快照' : d.source_status === 'inactive' ? '未启用' : d.source_status === 'waiting' ? '等待数据' : '时间 / 数据未知';
+  gameLinkPart('Source', sourceText, age, fresh && d?.demo === false ? 'ok' : 'idle');
+  const generated = ['synthesizing', 'waiting_player', 'playing', 'played'].includes(stage);
+  gameLinkPart('Generation', !d ? '尚未确认' : stage === 'generating' ? '生成中' : generated ? '已生成台词' : stage === 'failed' ? '失败' : stage === 'blocked' ? '已阻塞' : stage === 'canceled' ? '已取消' : stage === 'queued' ? '排队等待' : '尚未生成',
+    d?.online === false ? '固定离线演示，不是 AI 生成' : d?.demo === true ? '模型处理的是合成演示样本' : '只认后端实际生成阶段', failure ? 'bad' : generated ? 'ok' : 'idle');
+  gameLinkPart('Voice', stage === 'played' ? '已播放 · 收到回执' : stage === 'playing' ? '正在播放' : stage === 'synthesizing' ? '合成中' : stage === 'waiting_player' ? '等待播放器' : failure ? '失败 / 未确认播放' : d ? '尚未播放' : '尚未确认',
+    d?.demo === true ? '演示播放，不代表 AI 理解' : '排队 / 生成均不等于已播放', stage === 'played' ? 'ok' : failure ? 'bad' : 'idle');
+  gameText('gameDataAge', `数据年龄：${age}`);
+  gameText('gameCharacter', typeof d?.character === 'string' && d.character ? d.character : '未知');
+  gameText('gameLocation', typeof d?.location === 'string' && d.location ? d.location : '未知');
+  gameText('gameContextVerdict', !d ? '未知，不能确认 AI 获得了局势' : d.online === false ? '仅固定离线演示，不是 AI 理解' : d.demo === true ? '合成演示样本，不代表真实对局；暂不验证手动实况解说' : fresh && d.context_available === true ? '当前有可靠公开快照；不代表实时战斗全貌' : '尚无可靠新鲜局势，不能据此解说');
+  gameText('gameSourceCaveat', '仅展示插件公开的角色与位置；保存点 / 快照不是实时战斗值，不推测手牌、血量或敌方意图。');
+  gameText('gameNarrationStage', stage ? `${d.demo === true ? '演示 · ' : ''}${GAME_STAGES[stage]} · ${stage}` : '尚未确认');
+  gameText('gameNarrationText', typeof d?.narration?.text === 'string' && d.narration.text ? d.narration.text.slice(0, 1000) : '尚无可确认的游戏解说台词。');
+  gameText('gameNarrationReason', d?.narration?.reason ? gameReason(d.narration.reason) : '暂无实际原因回执；排队成功不代表已经播放。');
+  const at = d?.narration?.at_ms;
+  gameText('gameNarrationTime', Number.isFinite(at) && at > 0 && at <= Date.now() ? `阶段回执：${new Date(at).toLocaleTimeString('zh-CN', { hour12: false })}` : '无可靠回执时间');
+  const rehearse = $('btnGameRehearse'), narrate = $('btnGameNarrate'), online = $('btnGameOnline');
+  if (rehearse) { rehearse.disabled = gameActionBusy || !modeKnown || !d || d.session_active === true || typeof api?.stream !== 'function'; rehearse.textContent = d?.session_active === true ? '彩排场次已开始' : d?.online === false ? '开始离线固定演示' : '开始联动彩排'; }
+  if (narrate) narrate.disabled = gameActionBusy || !gameCanNarrate(d) || typeof api?.narrate_current_game !== 'function';
+  if (online) {
+    online.hidden = !goDesktop || (d?.online === true && modeKnown);
+    online.disabled = gameActionBusy || (!available && hostProbe !== false) || (available && !d) || typeof api?.start_host !== 'function' || typeof api?.restart_host !== 'function';
+    online.textContent = available || hostProbe === true ? '切换到 AI 联动模式' : '启动 AI 联动模式';
+  }
+  gameText('btnGameSetup', {setup: '查看接入设置', env: '前往运行环境', plugins: '打开插件市场', detail: '查看插件详情', player: '前往 OBS / 形象播放页'}[gameNextAction]);
+}
+
+async function pollGameStatus() {
+  if (!gamesPageActive || !api) return;
+  const seq = ++gamesStatusSeq, epoch = gamesPageEpoch;
+  const data = await readHostStatus();
+  if (!gamesPageActive || epoch !== gamesPageEpoch || seq !== gamesStatusSeq) return;
+  renderGameDiagnostics(data);
+}
+function startGamePolling() {
+  if (!gamesPageActive) { gamesPageActive = true; ++gamesPageEpoch; }
+  renderGameDiagnostics(null);
+  pollGameStatus();
+  if (gamesStatusTimer) clearInterval(gamesStatusTimer);
+  gamesStatusTimer = setInterval(pollGameStatus, 3000);
+}
+function stopGamePolling() {
+  if (gamesStatusTimer) clearInterval(gamesStatusTimer);
+  gamesStatusTimer = null;
+  if (gamesPageActive) { ++gamesPageEpoch; ++gamesStatusSeq; statusRequest = null; }
+  gamesPageActive = false;
+  gameStatusSnapshot = null;
+  gameFeedback('');
+}
+
+const GAME_ONLINE_WARNING = '本次操作可能将游戏摘要 / 解说文本发送给已配置的模型或在线语音服务，并可能产生费用。这里只做本地彩排，不会向平台开播。';
+function confirmGameCost(d, action) {
+  if (!gameModeKnown(d)) return false;
+  return !(d.online || d.voice_online) || (typeof window.confirm === 'function' && window.confirm(`${action}\n\n${GAME_ONLINE_WARNING}\n是否继续？`));
+}
+async function startConfirmedSession(data) {
+  const current = data || await readHostStatus();
+  const d = gameDiagnostics(current);
+  if (d?.session_active === true) return { ok: true, message: '彩排场次已开始，无需重复开始。' };
+  if (!d || !gameModeKnown(d)) return { ok: false, reason: 'unsupported' };
+  if (!confirmGameCost(d, '开始联动彩排？')) return { ok: false, canceled: true };
+  return api.stream('start');
+}
+async function gameRunAction(action) {
+  if (!api || gameActionBusy || !gamesPageActive) return;
+  gameActionBusy = true;
+  const epoch = gamesPageEpoch;
+  renderGameDiagnostics(gameStatusSnapshot);
+  try { await action(() => gamesPageActive && epoch === gamesPageEpoch); }
+  catch { if (gamesPageActive && epoch === gamesPageEpoch) gameFeedback('操作未得到可信响应，请刷新诊断；不会视为已成功。', 'bad'); }
+  finally {
+    gameActionBusy = false;
+    if (gamesPageActive && epoch === gamesPageEpoch) { renderGameDiagnostics(gameStatusSnapshot); await pollGameStatus(); }
+  }
+}
+async function startGameRehearsal() {
+  return gameRunAction(async currentPage => {
+    const data = await readHostStatus();
+    if (!currentPage()) return;
+    renderGameDiagnostics(data);
+    const result = await startConfirmedSession(data);
+    if (!currentPage() || result?.canceled) return;
+    gameFeedback(result?.ok ? '已请求开始本地彩排；以刷新后的场次状态为准，尚不代表游戏或语音已接通。' : gameReason(result?.reason), result?.ok ? 'idle' : 'bad');
+  });
+}
+async function narrateCurrentGame() {
+  return gameRunAction(async currentPage => {
+    const data = await readHostStatus();
+    if (!currentPage()) return;
+    renderGameDiagnostics(data);
+    const d = gameDiagnostics(data);
+    if (!gameCanNarrate(d) || typeof api.narrate_current_game !== 'function') return gameFeedback('当前尚不能手动解说；请按上方下一步处理可靠局势与在线模式。', 'warn');
+    if (!confirmGameCost(d, '解说当前局势？仅请求这一条游戏解说。')) return;
+    const result = await api.narrate_current_game({ confirm_online: true });
+    if (!currentPage()) return;
+    gameFeedback(result?.ok && result.accepted === true ? '请求已排队，等待实际生成与播放回执；尚未播放。' : gameReason(result?.reason), result?.ok && result.accepted === true ? 'idle' : 'bad');
+  });
+}
+async function startGameOnlineMode() {
+  if (!goDesktop || !gameStatusSnapshot && hostProbe !== false) return;
+  return gameRunAction(async currentPage => {
+    const running = gameStatusSnapshot?.ok === true || hostProbe === true;
+    if (typeof window.confirm !== 'function' || !window.confirm(`${running ? '切换到 AI 联动模式将重启主播，取消当前彩排并中断语音。' : '启动 AI 联动模式？'}\n\n${GAME_ONLINE_WARNING}\n只启动主播，不会自动开始彩排。请确认已保存模型与语音配置。`)) return;
+    const result = await api[running ? 'restart_host' : 'start_host']('online', { confirm_online: true });
+    if (!currentPage()) return;
+    if (result?.ok === true) {
+      gameConfigRestartRequired = false;
+      gameStatusSnapshot = null;
+      gameFeedback('AI 联动模式已请求启动。请刷新确认后，单独点击「开始联动彩排」。', 'idle');
+    } else gameFeedback(gameReason(result?.reason), 'bad');
+  });
+}
+function openGameNextStep() {
+  if (gameNextAction === 'plugins') return openGameMarket();
+  if (gameNextAction === 'detail') return openActiveGamePluginDetail();
+  if (gameNextAction === 'player') return switchTab('obs');
+  if (gameNextAction === 'env') return switchTab('env');
+  if ($('gameConnectionSettings')) $('gameConnectionSettings').open = true;
+  $('gameConnectionSettings')?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
 }
 
 /* ---------- 游戏配置 ---------- */
@@ -1273,7 +1546,7 @@ function renderGameEnvironment(env) {
   if (goDesktop) {
     const empty = !active.id;
     const hasAdapter = Object.keys(gamesCache?.kinds || {}).length > 0;
-    $('gamePage').classList.toggle('is-empty', empty);
+    $('gamePage').classList.toggle('is-config-empty', empty);
     $('btnGamePluginDetail').hidden = empty;
     $('btnGameMarket').textContent = empty && !hasAdapter ? '去插件市场' : '更多插件';
     $('btnGameMarket').className = empty && !hasAdapter ? 'btn btn-primary' : 'ghost-btn';
@@ -1708,6 +1981,11 @@ function bindGames() {
   $('btnSaveGames')?.addEventListener('click', saveGames);
   $('btnAddGame')?.addEventListener('click', addGame);
   $('btnReloadGames')?.addEventListener('click', () => loadGamePage(true));
+  $('btnGameRefresh')?.addEventListener('click', pollGameStatus);
+  $('btnGameRehearse')?.addEventListener('click', startGameRehearsal);
+  $('btnGameNarrate')?.addEventListener('click', narrateCurrentGame);
+  $('btnGameOnline')?.addEventListener('click', startGameOnlineMode);
+  $('btnGameSetup')?.addEventListener('click', openGameNextStep);
 }
 
 /* ---------- AI 生成（画图 / 视频，贴到画面） ---------- */
@@ -2112,12 +2390,13 @@ function switchTab(name) {
   const panel = document.querySelector('.panel.is-active');
   if (panel) panel.scrollTop = 0;
   syncTitlebarPage(name);
+  if (name !== 'games') stopGamePolling();
   if (name === 'console') {
     startPolling();
     loadMusic();
     loadMediaHistory();
   } else stopPolling();
-  if (name === 'games') loadGamePage();
+  if (name === 'games') { startGamePolling(); loadGamePage(); }
   if (goDesktop) showRelay(name === 'obs');
   if (name === 'obs') {
     loadObs();
@@ -3633,14 +3912,22 @@ async function stopHostAction() {
 
 async function restartHostAction() {
   if (!api || toolBusy) return;
-  if (!window.confirm('重启主播程序？正在播放的语音会中断。')) return;
+  let onlineRestart = false;
+  if (goDesktop) {
+    const current = await readHostStatus();
+    const d = gameDiagnostics(current);
+    if (!gameModeKnown(d)) return appendLog('模型与语音模式未知；请刷新诊断后再重启，不会暗中联网或切换模式。', 'bad');
+    onlineRestart = d.online || d.voice_online;
+    if (!confirmGameCost(d, '重启主播程序将取消当前彩排并中断语音。')) return;
+  }
+  if (!onlineRestart && (typeof window.confirm !== 'function' || !window.confirm('重启主播程序？正在播放的语音会中断，当前彩排会取消。'))) return;
   toolBusy = true;
   setToolBusy(true);
   setObsBusy(true);
   setProgress(5, '重启主播程序…');
   const restartingSignature = gameRuntimeSignature(gamesPersisted);
   try {
-    const result = await api.restart_host();
+    const result = onlineRestart ? await api.restart_host('online', { confirm_online: true }) : await api.restart_host();
     const ok = result?.ok === true;
     if (ok && restartingSignature === gameRuntimeSignature(gamesPersisted)) gameConfigRestartRequired = false;
     const message = result?.message || (ok ? '主播程序重启完成' : '主播程序重启失败');
@@ -5526,7 +5813,7 @@ function bindDesktop() {
   document.querySelector('.live-card').append($('liveHint'));
   $('liveHint').setAttribute('role', 'status');
   text('#tabCreation', '形象素材');
-  text('#panel-games .page-head p', '选择已安装的只读适配器，使用 demo 样例或本机 HTTP JSON 地址。');
+  text('#panel-games .page-head p', '先看当前联动，再决定下一步。刷新不会开始彩排或调用模型。');
   text('#panel-plugins .page-head p', '管理内置与本地插件。WASM 需授权后启用；导入不会运行 ZIP 中的 Python 代码。');
   text('#panel-obs .page-head p', '调整画面布局，导出场景集合后在 OBS 中手动导入。');
   text('#btnObsApply', '保存并导出场景');

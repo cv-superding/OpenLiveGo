@@ -671,7 +671,7 @@
         <header class="page-head" id="gameWorkspaceHead">
           <div class="game-workspace-copy">
             <h1>游戏</h1>
-            <p>每款游戏独立配置，切换分页查看与编辑</p>
+            <p>先看当前联动，再决定下一步。刷新不会开始彩排或调用模型。</p>
           </div>
           <button class="btn btn-ghost" id="btnAddGame" type="button">+ 添加游戏</button>
         </header>
@@ -679,7 +679,57 @@
         <div class="game-tabs" id="gameTabs" role="tablist" aria-label="游戏" aria-orientation="horizontal"></div>
 
         <div id="gamePageScroll">
-          <div class="game-page" id="gamePage" role="tabpanel" tabindex="0" aria-label="游戏配置">
+          <div class="game-page" id="gamePage" role="tabpanel" tabindex="0" aria-label="游戏联动与接入设置">
+            <section class="game-link-summary" id="gameLinkSummary" data-tone="idle" aria-labelledby="gameLinkTitle">
+              <div class="game-link-heading">
+                <div>
+                  <span class="game-eyebrow">当前主播 · 游戏联动</span>
+                  <h2 id="gameLinkTitle">正在读取联动状态</h2>
+                </div>
+                <button class="btn btn-ghost" id="btnGameRefresh" type="button">刷新诊断</button>
+              </div>
+              <p id="gameLinkNote">只读取主播诊断，不会自动开始彩排、调用模型或播放语音。</p>
+              <p class="game-next-step" id="gameNextStep">下一步：等待可信诊断。</p>
+              <p class="game-mode-note" id="gameModeNote">模型和语音模式未知；不会据端口或运行标签判断游戏已接通。</p>
+              <div class="game-link-actions">
+                <button class="btn btn-primary" id="btnGameRehearse" type="button" disabled>开始联动彩排</button>
+                <button class="btn btn-ghost" id="btnGameNarrate" type="button" disabled>解说当前局势</button>
+                <button class="btn btn-ghost" id="btnGameOnline" type="button" hidden disabled>启动 AI 联动模式</button>
+                <button class="ghost-btn" id="btnGameSetup" type="button">查看接入设置</button>
+              </div>
+              <p class="game-action-feedback" id="gameActionFeedback" role="status" aria-live="polite"></p>
+              <p class="game-boundary-note">这里只做本地彩排，不代表已向平台开播。模型或在线语音可能外发摘要 / 文本并产生费用，每次开始前都会确认。</p>
+            </section>
+
+            <ol class="game-link-chain" aria-label="游戏解说的五段链路">
+              <li id="gameSessionLink"><span class="game-link-index">01 · 彩排</span><strong id="gameSessionState">未知</strong><small id="gameSessionDetail">尚未确认场次</small></li>
+              <li id="gameProviderLink"><span class="game-link-index">02 · 插件加载</span><strong id="gameProviderState">未知</strong><small id="gameProviderDetail">尚未确认运行时</small></li>
+              <li id="gameSourceLink"><span class="game-link-index">03 · 新鲜游戏数据</span><strong id="gameSourceState">未知</strong><small id="gameSourceDetail">无可靠时间</small></li>
+              <li id="gameGenerationLink"><span class="game-link-index">04 · 解说生成</span><strong id="gameGenerationState">尚未确认</strong><small id="gameGenerationDetail">等待实际生成状态</small></li>
+              <li id="gameVoiceLink"><span class="game-link-index">05 · 语音播放</span><strong id="gameVoiceState">尚未确认</strong><small id="gameVoiceDetail">排队不等于已播放</small></li>
+            </ol>
+
+            <div class="game-observation-grid">
+              <section class="game-observation" aria-labelledby="gameSituationTitle">
+                <div class="game-observation-heading"><h3 id="gameSituationTitle">AI 现在能看到什么</h3><span id="gameDataAge">无可靠时间</span></div>
+                <dl class="game-facts">
+                  <div><dt>当前角色</dt><dd id="gameCharacter">未知</dd></div>
+                  <div><dt>当前位置</dt><dd id="gameLocation">未知</dd></div>
+                  <div class="game-context-fact"><dt>可靠局势</dt><dd id="gameContextVerdict">尚未确认</dd></div>
+                </dl>
+                <p class="game-source-caveat" id="gameSourceCaveat">仅展示插件公开的角色与位置；保存点 / 快照不是实时战斗值，不推测手牌、血量或敌方意图。</p>
+              </section>
+              <section class="game-observation game-narration" aria-labelledby="gameNarrationTitle">
+                <div class="game-observation-heading"><h3 id="gameNarrationTitle">最新游戏解说</h3><span id="gameNarrationStage">尚未确认</span></div>
+                <p class="game-narration-text" id="gameNarrationText">尚无可确认的游戏解说台词。</p>
+                <p class="game-narration-reason" id="gameNarrationReason">等待实际阶段与原因。</p>
+                <p class="game-narration-time" id="gameNarrationTime">无可靠回执时间</p>
+              </section>
+            </div>
+
+            <details class="game-connection-settings" id="gameConnectionSettings">
+              <summary><span>接入设置</span><small>适配器、地址、启用与备注 · 不会随诊断刷新覆盖草稿</small></summary>
+              <p class="game-settings-note">以下编辑的是所选游戏配置；上方始终展示当前主播实际诊断。保存不等于运行时已加载，必要时需重启主播。</p>
             <div class="game-hero" id="gameHero">
               <div class="game-hero-main">
                 <span class="game-eyebrow">游戏插件</span>
@@ -699,14 +749,14 @@
 
             <h3 class="game-section-title">运行环境</h3>
             <div class="game-env-grid" id="gameEnvGrid"><p class="empty-note">读取环境…</p></div>
+            <footer class="game-page-actions" id="gamePageActions">
+              <button class="btn btn-primary" id="btnSaveGames" type="button">保存游戏配置</button>
+              <button class="btn btn-ghost" id="btnReloadGames" type="button">重新读取</button>
+              <span class="save-hint" id="gamesHint" role="status" aria-live="polite"></span>
+            </footer>
+            </details>
           </div>
         </div>
-
-        <footer class="game-page-actions" id="gamePageActions">
-          <button class="btn btn-primary" id="btnSaveGames" type="button">保存游戏配置</button>
-          <button class="btn btn-ghost" id="btnReloadGames" type="button">重新读取</button>
-          <span class="save-hint" id="gamesHint" role="status" aria-live="polite"></span>
-        </footer>
       </section>
 
       <section class="panel" id="panel-obs">

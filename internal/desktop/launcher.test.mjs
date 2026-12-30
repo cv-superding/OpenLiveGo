@@ -13,6 +13,10 @@ function desktop(go = true) {
   const calls = [];
   const listeners = new Map();
   const controls = new Map();
+  const timers = new Map();
+  let timerId = 0;
+  const setInterval = fn => { timers.set(++timerId, fn); return timerId; };
+  const clearInterval = id => timers.delete(id);
   const window = {
     addEventListener(type, fn) { listeners.set(type, fn); },
     removeEventListener(type) { listeners.delete(type); },
@@ -25,18 +29,263 @@ function desktop(go = true) {
   const document = {
     addEventListener() {},
     querySelector: name => control(name),
+    querySelectorAll: () => [],
     getElementById: name => control(name),
   };
   function control(name) {
-    if (!controls.has(name)) controls.set(name, { dataset: {}, setAttribute() {}, closest() {} });
+    if (!controls.has(name)) {
+      const classes = new Set();
+      const handlers = new Map();
+      controls.set(name, {
+        dataset: {}, textContent: '', innerHTML: '', disabled: false, hidden: false,
+        setAttribute() {}, removeAttribute() {}, closest() {},
+        addEventListener(type, fn) { handlers.set(type, fn); },
+        dispatchEvent(event) { return handlers.get(event.type)?.(event); },
+        classList: {add: value => classes.add(value), remove: value => classes.delete(value),
+          toggle(value, on) { if (on ?? !classes.has(value)) classes.add(value); else classes.delete(value); },
+          contains: value => classes.has(value)},
+      });
+    }
     return controls.get(name);
   }
-  const context = vm.createContext({window, document, Event});
+  const context = vm.createContext({window, document, Event, setInterval, clearInterval});
   const run = source => vm.runInContext(source, context);
   if (go) run(bridge);
   run(launcher);
-  return {window, calls, control, run};
+  return {window, calls, control, run, timers};
 }
+
+const gameStatus = (changes = {}) => ({ok: true, mode: 'dry-run', game_diagnostics: {
+  supported: true, session_active: true, online: true, voice_online: false,
+  provider_id: 'slay', provider_name: '杀戮尖塔', runtime_status: 'loaded',
+  source_status: 'fresh', demo: false, observed_at_ms: Date.now() - 2000,
+  expires_at_ms: Date.now() + 15000, character: '铁甲战士', location: '第一幕 · 保存点',
+  context_available: true, can_narrate: true, block_reason: '',
+  narration: {stage: 'idle', reason: '', at_ms: 0}, ...changes,
+}});
+const renderGame = (run, data) => run(`renderGameDiagnostics(${JSON.stringify(data)})`);
+const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+
+test('games diagnostics separates the five links and does not invent combat or playback', () => {
+  const {run, control} = desktop();
+  run('api = window.pywebview.api');
+  renderGame(run, gameStatus());
+  assert.match(control('gameSessionState').textContent, /已开始/);
+  assert.match(control('gameProviderState').textContent, /已加载/);
+  assert.match(control('gameSourceState').textContent, /新鲜/);
+  assert.match(control('gameGenerationState').textContent, /尚未/);
+  assert.match(control('gameVoiceState').textContent, /尚未/);
+  assert.equal(control('gameCharacter').textContent, '铁甲战士');
+  assert.equal(control('gameLocation').textContent, '第一幕 · 保存点');
+  assert.match(control('gameSourceCaveat').textContent, /保存点.*不是实时战斗/);
+  assert.equal(control('btnGameNarrate').disabled, false);
+  renderGame(run, gameStatus({session_active: false, can_narrate: false, block_reason: 'session_inactive'}));
+  assert.match(control('gameLinkTitle').textContent, /彩排.*未开始/);
+  assert.equal(control('btnGameNarrate').disabled, true);
+});
+
+test('games unknown, expired, disconnected, demo and failed states remove old success conservatively', () => {
+  const {run, control} = desktop();
+  run('api = window.pywebview.api');
+  for (const changes of [
+    {source_status: 'stale'}, {source_status: 'disconnected'},
+    {observed_at_ms: 0, expires_at_ms: 0}, {expires_at_ms: Date.now() - 1000},
+    {online: undefined}, {runtime_status: 'failed', can_narrate: false},
+  ]) {
+    renderGame(run, gameStatus(changes));
+    assert.equal(control('btnGameNarrate').disabled, true, JSON.stringify(changes));
+    assert.doesNotMatch(control('gameLinkTitle').textContent, /可以解说当前局势/);
+  }
+  renderGame(run, gameStatus({online: false, voice_online: true, demo: true}));
+  assert.equal(control('btnGameNarrate').disabled, true);
+  assert.match(control('gameModeNote').textContent, /固定演示.*不是.*AI/);
+  assert.equal(control('btnGameOnline').hidden, false);
+  renderGame(run, gameStatus({narration: {stage: 'failed', reason: 'tts_failed', at_ms: Date.now()}}));
+  assert.match(control('gameNarrationStage').textContent, /失败/);
+  assert.match(control('gameNarrationReason').textContent, /tts_failed/);
+  renderGame(run, {ok: false});
+  assert.equal(control('btnGameNarrate').disabled, true);
+  assert.equal(control('gameCharacter').textContent, '未知');
+  assert.doesNotMatch(control('gameVoiceState').textContent, /已播放/);
+  renderGame(run, {ok: true, diagnostics: {}});
+  assert.match(control('gameLinkNote').textContent, /兼容|旧版/);
+  assert.equal(control('btnGameRehearse').disabled, true);
+});
+
+test('games status polling is read-only, shares console requests, keeps drafts and ignores page-leave replies', async () => {
+  const {run, window, calls, control, timers} = desktop();
+  run(`api = window.pywebview.api;
+    gamesCache = {active:'slay', games:[{id:'slay',kind:'slay',baseUrl:'demo',enabled:true,notes:'草稿'}]};
+    gamesOriginalSignature = 'saved';
+    renderGames = () => { throw new Error('poll must not replace the form'); };
+    loadGamePage = () => {}; stopVoicePreview = () => {};
+    loadPlugins = () => {}; stopAvatarRefresh = () => {};
+    applyStatusData = () => {}; syncEnvHostRunning = () => {}; setStatus = () => {};`);
+  run('startPolling()');
+  run("switchTab('games')");
+  await settle();
+  assert.deepEqual(calls.map(c => c.method), ['get_status']);
+  window.dispatchEvent({type:'message', data:JSON.stringify({id:calls.at(-1).id, result:gameStatus()})});
+  await settle();
+  assert.equal(control('gameCharacter').textContent, '铁甲战士');
+  assert.equal(run('gamesCache.games[0].notes'), '草稿');
+  assert.equal(timers.size, 1);
+  const pending = run('pollGameStatus()');
+  await settle();
+  const request = calls.at(-1);
+  run("switchTab('plugins')");
+  window.dispatchEvent({type:'message', data:JSON.stringify({id:request.id, result:gameStatus({character:'迟到数据'})})});
+  await pending;
+  assert.notEqual(control('gameCharacter').textContent, '迟到数据');
+  assert.equal(timers.size, 0);
+  assert.deepEqual(calls.map(c => c.method), ['get_status', 'get_status']);
+});
+
+test('games actions require per-action cost confirmation, send no context and accepted is not played', async () => {
+  const {run, window, calls, control} = desktop();
+  run('api = window.pywebview.api; gamesPageActive = true');
+  renderGame(run, gameStatus());
+  const confirmations = [];
+  window.confirm = text => { confirmations.push(text); return false; };
+  run(`readHostStatus = async () => (${JSON.stringify(gameStatus())})`);
+  await run('narrateCurrentGame()');
+  run(`readHostStatus = async () => (${JSON.stringify(gameStatus({session_active:false}))})`);
+  await run('startGameRehearsal()');
+  assert.equal(calls.length, 0);
+  assert.equal(confirmations.length, 2);
+  assert.match(confirmations[0], /摘要.*文本|文本.*摘要/);
+  assert.match(confirmations[0], /费用/);
+  window.confirm = () => true;
+  run(`readHostStatus = async () => (${JSON.stringify(gameStatus())}); pollGameStatus = async () => {}`);
+  const accepted = run('narrateCurrentGame()');
+  await settle();
+  assert.deepEqual(calls.at(-1), {id:1, method:'narrate_current_game', args:[{confirm_online:true}]});
+  window.dispatchEvent({type:'message', data:JSON.stringify({id:1,result:{ok:true,accepted:true,reason:'queued'}})});
+  await accepted;
+  assert.match(control('gameActionFeedback').textContent, /排队/);
+  assert.doesNotMatch(control('gameNarrationStage').textContent, /已播放/);
+  assert.match(control('gameVoiceState').textContent, /尚未/);
+  run(`readHostStatus = async () => (${JSON.stringify(gameStatus({session_active:false}))})`);
+  const start = run('startGameRehearsal()');
+  await settle();
+  assert.deepEqual(calls.at(-1).args, ['start']);
+  assert.equal(calls.at(-1).method, 'stream');
+  window.dispatchEvent({type:'message', data:JSON.stringify({id:2,result:{ok:true}})});
+  await start;
+});
+
+test('voice-only online still requires cost confirmation and unknown modes cannot trigger calls', async () => {
+  const {run, window, calls} = desktop();
+  run('api = window.pywebview.api; gamesPageActive = true');
+  const confirmations = [];
+  window.confirm = text => { confirmations.push(text); return false; };
+  const voiceOnly = gameStatus({online:false, voice_online:true, session_active:false});
+  renderGame(run, voiceOnly);
+  run(`readHostStatus = async () => (${JSON.stringify(voiceOnly)})`);
+  await run('startGameRehearsal()');
+  assert.match(confirmations[0], /费用/);
+  await run('narrateCurrentGame()');
+  const unknown = gameStatus({online:undefined});
+  renderGame(run, unknown);
+  run(`readHostStatus = async () => (${JSON.stringify(unknown)})`);
+  await run('startGameRehearsal()');
+  assert.equal(calls.length, 0);
+});
+
+test('AI host mode uses only the confirmed explicit online bridge and never starts a session automatically', async () => {
+  const {run, window, calls, control} = desktop();
+  run('api = window.pywebview.api; gamesPageActive = true; hostProbe = true; pollGameStatus = async () => {}');
+  renderGame(run, gameStatus({online:false, voice_online:false}));
+  let confirmation = '';
+  window.confirm = text => { confirmation = text; return false; };
+  await run('startGameOnlineMode()');
+  assert.equal(calls.length, 0);
+  assert.match(confirmation, /重启.*彩排/);
+  assert.match(confirmation, /费用/);
+  window.confirm = () => true;
+  const online = run('startGameOnlineMode()');
+  await settle();
+  assert.deepEqual(calls.at(-1), {id:1,method:'restart_host',args:['online',{confirm_online:true}]});
+  window.dispatchEvent({type:'message',data:JSON.stringify({id:1,result:{ok:true,mode:'online'}})});
+  await online;
+  assert.equal(calls.some(call => call.method === 'stream'), false);
+  assert.match(control('gameActionFeedback').textContent, /开始.*彩排/);
+  run('hostProbe = false');
+  renderGame(run, {ok:false});
+  const start = run('startGameOnlineMode()');
+  await settle();
+  assert.equal(calls.at(-1).method, 'start_host');
+  assert.deepEqual(calls.at(-1).args, ['online',{confirm_online:true}]);
+  window.dispatchEvent({type:'message',data:JSON.stringify({id:2,result:{ok:true,mode:'online'}})});
+  await start;
+});
+
+test('online demo is labeled as synthetic input, never confused with offline fixed output or real play', () => {
+  const {run, control} = desktop();
+  renderGame(run, gameStatus({demo:true}));
+  assert.match(control('gameLinkTitle').textContent, /合成演示.*不是真实/);
+  assert.match(control('gameModeNote').textContent, /模型在线/);
+  assert.doesNotMatch(control('gameGenerationDetail').textContent, /不是 AI 生成/);
+  assert.equal(control('btnGameNarrate').disabled, true);
+});
+
+test('an already active session is a no-op without a second charge confirmation or start', async () => {
+  const {run, window, calls} = desktop();
+  run(`api = window.pywebview.api; readHostStatus = async () => (${JSON.stringify(gameStatus())})`);
+  window.confirm = () => { throw new Error('already started must not confirm again'); };
+  const result = await run('startConfirmedSession()');
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 0);
+});
+
+test('console start shares the online confirmation while legacy Python keeps its explicit stream action', async () => {
+  const go = desktop();
+  go.run(`api = window.pywebview.api; appendLog = () => {}; readHostStatus = async () => (${JSON.stringify(gameStatus({session_active:false}))})`);
+  go.window.confirm = () => false;
+  await go.run('toggleLive()');
+  assert.equal(go.calls.length, 0);
+  go.run('liveNow = true');
+  const end = go.run('toggleLive()');
+  assert.equal(go.calls.at(-1).method, 'stream');
+  assert.deepEqual(go.calls.at(-1).args, ['end']);
+  go.window.dispatchEvent({type:'message',data:JSON.stringify({id:1,result:{ok:true}})});
+  await end;
+  const python = desktop(false);
+  let started = '';
+  python.window.api = {stream: async action => { started = action; return {ok:true}; }};
+  python.run('api = window.api; appendLog = () => {}; state.linkReady = true');
+  await python.run('toggleLive()');
+  assert.equal(started, 'start');
+});
+
+test('global online restart cannot use a silent unparameterized bridge call', async () => {
+  const {run, window, calls} = desktop();
+  run(`api = window.pywebview.api; readHostStatus = async () => (${JSON.stringify(gameStatus())});
+    setToolBusy = () => {}; setObsBusy = () => {}; setProgress = () => {};
+    appendLog = () => {}; setPluginFeedback = () => {}; hideProgress = () => {}; refresh = () => {};`);
+  window.confirm = () => false;
+  await run('restartHostAction()');
+  assert.equal(calls.length, 0);
+  window.confirm = () => true;
+  const restart = run('restartHostAction()');
+  await settle();
+  assert.deepEqual(calls.at(-1), {id:1,method:'restart_host',args:['online',{confirm_online:true}]});
+  window.dispatchEvent({type:'message',data:JSON.stringify({id:1,result:{ok:false}})});
+  await restart;
+});
+
+test('game projection and narration are rendered as text, with safe fallback for unknown reasons', () => {
+  const {run, control} = desktop();
+  const injection = '<img src=x onerror="globalThis.injected=true">';
+  renderGame(run, gameStatus({character:injection,location:injection,provider_name:injection,
+    narration:{stage:'failed',reason:injection,at_ms:Date.now(),text:injection}}));
+  assert.equal(control('gameCharacter').textContent, injection);
+  assert.equal(control('gameNarrationText').textContent, injection);
+  assert.equal(control('gameCharacter').innerHTML, '');
+  assert.equal(control('gameNarrationText').innerHTML, '');
+  assert.doesNotMatch(control('gameNarrationReason').textContent, /<img/);
+  assert.equal(run('globalThis.injected'), undefined);
+});
 
 test('desktop readiness follows binding and WebView request echoes are not replies', async () => {
   const {window, calls, run} = desktop();

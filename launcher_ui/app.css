@@ -2509,6 +2509,84 @@ button.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 
 .game-adapter-note .link-btn { color: var(--warn); text-decoration: underline; text-underline-offset: 2px; height: auto; padding: 0; }
 
+/* 游戏联动：诊断是正文，接入配置是按需展开的次要工作区。 */
+#gamePage > * { min-width: 0; }
+.game-link-summary { padding: 20px 22px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: var(--r-l); background: var(--surface); }
+.game-link-summary[data-tone="ok"] { border-left-color: var(--ok); }
+.game-link-summary[data-tone="warn"] { border-left-color: var(--warn); }
+.game-link-summary[data-tone="bad"] { border-left-color: var(--bad); }
+.game-link-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.game-link-heading > div { min-width: 0; }
+.game-link-heading > .btn { flex: none; }
+.game-link-heading h2 { margin: 5px 0 0; font-size: 20px; line-height: 1.45; font-weight: 650; letter-spacing: -.35px; overflow-wrap: anywhere; }
+#gameLinkNote, .game-next-step, .game-mode-note { margin: 10px 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+#gameLinkNote { color: var(--text-2); font-size: 12px; }
+.game-next-step { color: var(--text); font-size: 13px; font-weight: 560; }
+.game-mode-note { color: var(--warn); font-size: 12px; }
+.game-link-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.game-link-actions .btn, .game-link-actions .ghost-btn { height: auto; min-height: var(--h); white-space: normal; text-align: center; }
+.game-boundary-note { margin: 12px 0 0; color: var(--text-3); font-size: 11px; line-height: 1.65; }
+.game-action-feedback { margin: 12px 0 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.game-action-feedback:empty { display: none; }
+.game-action-feedback[data-tone="bad"] { color: var(--bad); }
+.game-action-feedback[data-tone="warn"] { color: var(--warn); }
+.game-link-chain { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); overflow: hidden; }
+.game-link-chain li { min-width: 0; padding: 14px 12px 15px; border-right: 1px solid var(--line); }
+.game-link-chain li:last-child { border-right: 0; }
+.game-link-index { display: block; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+.game-link-chain strong { display: block; margin-top: 7px; font-size: 12px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.game-link-chain small { display: block; margin-top: 4px; color: var(--text-3); font-size: 10.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.game-link-chain li[data-tone="ok"] strong { color: var(--ok); }
+.game-link-chain li[data-tone="bad"] strong { color: var(--bad); }
+.game-observation-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.game-observation { min-width: 0; padding: 17px 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.game-observation-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; }
+.game-observation-heading h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.game-observation-heading > span { font-size: 10.5px; color: var(--text-3); overflow-wrap: anywhere; }
+.game-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin: 17px 0 0; }
+.game-facts > div { min-width: 0; }
+.game-facts dt { color: var(--text-3); font-size: 11px; }
+.game-facts dd { margin: 5px 0 0; font-size: 13px; line-height: 1.6; font-weight: 550; overflow-wrap: anywhere; }
+.game-facts .game-context-fact { grid-column: 1 / -1; }
+.game-context-fact dd { font-size: 12px; font-weight: 450; }
+.game-source-caveat { margin: 14px 0 0; padding-top: 11px; border-top: 1px solid var(--line); font-size: 10.5px; line-height: 1.7; color: var(--text-3); }
+.game-narration-text { min-height: 48px; margin: 17px 0 14px; font-size: 14px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.game-narration-reason, .game-narration-time { color: var(--text-3); font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.game-narration-time { margin: 4px 0 0; }
+.game-connection-settings { border-top: 1px solid var(--line); padding-top: 2px; }
+.game-connection-settings > summary { padding: 15px 2px; cursor: pointer; font-size: 13px; color: var(--text-2); }
+.game-connection-settings > summary > span { font-weight: 600; }
+.game-connection-settings > summary > small { margin-left: 10px; color: var(--text-3); font-size: 11px; line-height: 1.7; }
+.game-connection-settings > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-s); }
+.game-settings-note { margin: 0 0 14px; color: var(--text-3); font-size: 11.5px; line-height: 1.7; }
+.game-connection-settings .game-hero { margin-bottom: 14px; }
+.game-connection-settings .game-section-title { margin-top: 20px; }
+.game-connection-settings .game-page-actions { margin-top: 16px; padding-inline: 0; }
+@media (max-width: 1000px) {
+  .game-link-chain { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .game-link-chain li { border-bottom: 1px solid var(--line); }
+  .game-link-chain li:nth-child(3) { border-right: 0; }
+  .game-link-chain li:nth-child(n+4) { border-bottom: 0; }
+}
+@media (max-width: 760px) {
+  .game-link-summary { padding: 16px; }
+  .game-link-heading h2 { font-size: 18px; }
+  .game-observation-grid { grid-template-columns: minmax(0, 1fr); }
+  .game-link-chain { grid-template-columns: minmax(0, 1fr); }
+  .game-link-chain li { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: baseline; gap: 4px 12px; padding: 11px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .game-link-chain li:nth-child(n+4) { border-bottom: 1px solid var(--line); }
+  .game-link-chain li:last-child { border-bottom: 0; }
+  .game-link-chain strong { margin-top: 0; }
+  .game-link-chain small { grid-column: 2; margin-top: 0; }
+  .game-link-heading { flex-wrap: wrap; }
+  .game-connection-settings > summary > small { display: block; margin-left: 16px; }
+}
+@media (max-width: 440px) {
+  .game-link-chain li { grid-template-columns: 1fr; }
+  .game-link-chain small { grid-column: 1; }
+  .game-link-actions > .btn { flex: 1 1 100%; }
+}
+
 /* ============ 响应式 ============ */
 
 @media (max-width: 1200px) {
