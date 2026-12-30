@@ -180,8 +180,25 @@
                   <svg viewBox="0 0 400 240" fill="none">
                     <circle cx="232" cy="167" r="141" fill="currentColor" opacity=".09"/>
                     <circle cx="232" cy="167" r="155" stroke="currentColor" opacity=".22"/>
-                    <path d="M-80 212C51 210 94 119 209 158S343 241 448 131M-80 226C51 224 99 124 214 163S343 254 448 145" stroke="currentColor" opacity=".26"/>
-                    <path d="M76 78q2 11 11 12-9 2-11 12-2-10-11-12 9-1 11-12M357 42q2 13 12 14-10 2-12 14-2-12-12-14 10-1 12-14M52 130q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7" fill="currentColor" opacity=".55"/>
+                    <defs>
+                      <path id="previewOrbit" pathLength="100" d="M-80 212C51 210 94 119 209 158S343 241 448 131"/>
+                    </defs>
+                    <g stroke="currentColor" opacity=".26">
+                      <use href="#previewOrbit"/>
+                      <path d="M-80 226C51 224 99 124 214 163S343 254 448 145"/>
+                    </g>
+                    <g class="preview-comet" stroke="currentColor" stroke-linecap="round" opacity="0">
+                      <use href="#previewOrbit" stroke-dasharray="6 110" stroke-width="2" opacity=".32"/>
+                      <use href="#previewOrbit" stroke-dasharray="3 110" stroke-width="2" stroke="white" opacity=".85"/>
+                      <use href="#previewOrbit" stroke-dasharray=".05 110" stroke-width="16" opacity=".12"/>
+                      <use href="#previewOrbit" stroke-dasharray=".05 110" stroke-width="10" opacity=".35"/>
+                      <use href="#previewOrbit" stroke-dasharray=".05 110" stroke-width="6" stroke="white"/>
+                    </g>
+                    <g class="preview-stars" fill="currentColor">
+                      <path opacity=".55" d="M76 78q2 11 11 12-9 2-11 12-2-10-11-12 9-1 11-12"/>
+                      <path opacity=".55" d="M357 42q2 13 12 14-10 2-12 14-2-12-12-14 10-1 12-14"/>
+                      <path opacity=".55" d="M52 130q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7"/>
+                    </g>
                     <g stroke="currentColor" opacity=".45"><circle cx="108" cy="57" r="5"/><circle cx="376" cy="106" r="7"/><circle cx="338" cy="25" r="3"/></g>
                   </svg>
                 </div>
@@ -197,6 +214,12 @@
                   </button>
                 </div>
                 <p id="previewFeedback" role="status" hidden></p>
+                <button id="btnPreviewMotion" type="button" aria-label="播放欢迎动画" hidden>
+                  <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path class="preview-play" d="M4 2.8a.8.8 0 0 1 1.2-.7l8.2 5.2a.8.8 0 0 1 0 1.4l-8.2 5.2a.8.8 0 0 1-1.2-.7Z"/>
+                    <path class="preview-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/>
+                  </svg>
+                </button>
               </section>
 
               <h2 class="options-heading" id="optionsTitle">可选配置</h2>

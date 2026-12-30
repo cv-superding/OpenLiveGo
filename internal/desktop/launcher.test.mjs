@@ -485,6 +485,107 @@ test('offline settings bind the saved engine; Python still receives only text', 
   assert.match(run('ttsPreviewHtml()'), /重启主播程序/);
 });
 
+function previewMotion(reduced = false) {
+  const fixture = desktop();
+  const {run, window, control} = fixture;
+  const banner = control('previewBanner');
+  const toggle = control('btnPreviewMotion');
+  toggle.hidden = true;
+  toggle.setAttribute = (name, value) => { toggle[name] = value; };
+  const preference = new EventTarget();
+  preference.matches = reduced;
+  window.matchMedia = query => {
+    assert.equal(query, '(prefers-reduced-motion: reduce)');
+    return preference;
+  };
+  let intersection;
+  window.IntersectionObserver = class {
+    constructor(callback) { intersection = callback; }
+    observe(node) { assert.equal(node, banner); }
+  };
+  window.page = new EventTarget();
+  run(`api = window.pywebview.api; document.addEventListener = window.page.addEventListener.bind(window.page);
+    showPreviewState('ready'); bindPreviewMotion()`);
+  return {...fixture, banner, toggle,
+    visible: value => intersection([{isIntersecting:value}]),
+    hidden(value) {
+      run(`document.hidden = ${value}`);
+      window.page.dispatchEvent(new Event('visibilitychange'));
+    },
+    reduce(value) {
+      preference.matches = value;
+      preference.dispatchEvent(new Event('change'));
+    },
+  };
+}
+
+test('overview motion stops out of view or in the background and never changes the host or calls the bridge', () => {
+  const {banner, control, visible, hidden, calls, timers} = previewMotion();
+  visible(true);
+  assert.equal(banner.dataset.motion, 'running');
+  visible(false);
+  assert.equal(banner.dataset.motion, 'paused');
+  hidden(true);
+  visible(true);
+  assert.equal(banner.dataset.motion, 'paused');
+  hidden(false);
+  assert.equal(banner.dataset.motion, 'running');
+  assert.equal(banner.dataset.state, 'ready');
+  assert.equal(control('btnPrimary').disabled, false);
+  assert.equal(control('previewTitle').textContent, '开始本地试播');
+  assert.equal(calls.length, 0);
+  assert.equal(timers.size, 0);
+});
+
+test('a manual pause survives leaving the overview and refreshing the real host state', () => {
+  const {banner, toggle, visible, hidden, run, calls} = previewMotion();
+  visible(true);
+  assert.equal(toggle.hidden, false);
+  assert.match(toggle['aria-label'], /暂停/);
+  toggle.dispatchEvent({type:'click'});
+  assert.match(toggle['aria-label'], /恢复/);
+  visible(false);
+  hidden(true);
+  run(`showPreviewState('blocked')`);
+  visible(true);
+  hidden(false);
+  assert.equal(banner.dataset.motion, 'paused');
+  toggle.dispatchEvent({type:'click'});
+  assert.equal(banner.dataset.motion, 'running');
+  assert.equal(banner.dataset.state, 'blocked');
+  assert.equal(calls.length, 0);
+});
+
+test('reduced motion starts static, requires an explicit local play and resets when the OS switches back to reduce', () => {
+  const {banner, toggle, visible, reduce, calls} = previewMotion(true);
+  visible(true);
+  assert.equal(banner.dataset.motion, undefined);
+  assert.equal(toggle.hidden, false);
+  assert.match(toggle['aria-label'], /播放/);
+  toggle.dispatchEvent({type:'click'});
+  assert.equal(banner.dataset.motion, 'running');
+  assert.equal(banner.dataset.motionOptIn, 'true');
+  assert.match(toggle['aria-label'], /暂停/);
+  toggle.dispatchEvent({type:'click'});
+  assert.equal(banner.dataset.motion, 'paused');
+  toggle.dispatchEvent({type:'click'});
+  reduce(false);
+  assert.equal(banner.dataset.motion, 'running');
+  reduce(true);
+  assert.equal(banner.dataset.motion, undefined);
+  assert.equal(banner.dataset.motionOptIn, undefined);
+  assert.match(toggle['aria-label'], /播放/);
+  assert.equal(calls.length, 0);
+});
+
+test('without visibility support the overview keeps the static artwork and no motion control', () => {
+  const {control, run} = desktop();
+  control('btnPreviewMotion').hidden = true;
+  run('bindPreviewMotion()');
+  assert.equal(control('previewBanner').dataset.motion, undefined);
+  assert.equal(control('btnPreviewMotion').hidden, true);
+});
+
 test('home checks only the offline voice and ignores a delayed reply after leaving', async () => {
   const {window, run, control, calls} = desktop();
   const btn = control('btnVoiceCheck');

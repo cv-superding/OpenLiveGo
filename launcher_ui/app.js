@@ -5722,9 +5722,42 @@ async function openPluginDir() {
 
 /* ---------- 启动 ---------- */
 
+// 切页、滚出概览或隐藏窗口只临时暂停。减少动效时的主动播放仅限本窗口。
+function bindPreviewMotion() {
+  const banner = $('previewBanner');
+  const toggle = $('btnPreviewMotion');
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  if (!goDesktop || !banner || !toggle || !reduced?.addEventListener || !window.IntersectionObserver) return;
+  let visible = false;
+  let paused = false;
+  function sync() {
+    const still = reduced.matches && !banner.dataset.motionOptIn;
+    if (still) delete banner.dataset.motion;
+    else banner.dataset.motion = visible && !document.hidden && !paused ? 'running' : 'paused';
+    toggle.title = still ? '播放欢迎动画' : paused ? '恢复欢迎动画' : '暂停欢迎动画';
+    toggle.setAttribute('aria-label', toggle.title);
+  }
+  toggle.addEventListener('click', () => {
+    if (reduced.matches && !banner.dataset.motionOptIn) {
+      banner.dataset.motionOptIn = 'true';
+      paused = false;
+    } else paused = !paused;
+    sync();
+  });
+  reduced.addEventListener('change', () => { delete banner.dataset.motionOptIn; sync(); });
+  document.addEventListener('visibilitychange', sync);
+  new window.IntersectionObserver(entries => {
+    visible = entries[entries.length - 1].isIntersecting;
+    sync();
+  }).observe(banner);
+  sync();
+  toggle.hidden = false;
+}
+
 // 使用原表单本身，折叠、切页和重新检查都不重建输入框。
 function bindDesktopPrep() {
   $('desktopPrep').hidden = false;
+  bindPreviewMotion();
   $('previewActions').prepend($('btnPrimary'));
   $('btnPrimary').disabled = true;
   const voiceCheck = $('btnVoiceCheck');
