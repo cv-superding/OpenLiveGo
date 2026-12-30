@@ -66,6 +66,10 @@ class PackagingTest(unittest.TestCase):
         cls.work = Path(temporary.name)
         cls.source_zip = cls.work / 'source.zip'
         cls.revision, cls.source_digest = exporter.export(ROOT, cls.source_zip)
+        cls.brand = {p: subprocess.check_output(['git', '--no-replace-objects', 'show',
+                     cls.revision + ':' + p], cwd=ROOT) for p in (
+                         'app-icon.ico', 'app-icon.png', 'launcher_ui/mark.png',
+                         'launcher_ui/studio-portrait.webp')}
         with ZipFile(cls.source_zip) as archive:
             cls.sources = {n.removeprefix('OpenLiveGo/'): archive.read(n) for n in archive.namelist()}
 
@@ -77,9 +81,8 @@ class PackagingTest(unittest.TestCase):
         self.output = self.case / 'OpenLiveGo-windows-amd64.zip'
 
     def fake_build(self, source, executable):
-        self.assertEqual((source / 'app-icon.ico').read_bytes(), self.sources['app-icon.ico'])
-        self.assertEqual((source / 'launcher_ui/studio-portrait.webp').read_bytes(),
-                         self.sources['launcher_ui/studio-portrait.webp'])
+        for name, content in self.brand.items():
+            self.assertEqual((source / name).read_bytes(), content, name)
         self.assertFalse((source / '.git').exists())
         self.assertFalse((source / 'launcher_settings.json').exists())
         self.assertFalse((source / 'dafeiyu-vtuber/.env').exists())
@@ -110,7 +113,7 @@ class PackagingTest(unittest.TestCase):
         for name in ('app-icon.ico', 'app-icon.png', 'launcher_ui/mark.png',
                      'dafeiyu-vtuber/config.yaml', 'plugins/go/livego/plugin.json',
                      'plugins/go/livego/README.md', 'licenses/wazero-LICENSE'):
-            self.assertEqual(files[name], self.sources[name], name)
+            self.assertEqual(files[name], self.brand.get(name, self.sources[name]), name)
         for name in files:
             path = PurePosixPath(name)
             self.assertNotIn(path.suffix.lower(), {'.go', '.bat', '.cmd', '.ps1', '.syso', '.pyc'})
@@ -125,6 +128,11 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(metadata['formatVersion'], 1)
         self.assertEqual(metadata['sourceCommit'], self.revision)
         self.assertEqual(metadata['sourceExportSHA256'], self.source_digest)
+        self.assertEqual(metadata['sourceExportScope'], 'sanitized-baseline-before-branding')
+        self.assertEqual(metadata['brandAssets'], {p: hashlib.sha256(b).hexdigest()
+                                                 for p, b in self.brand.items()})
+        for path in self.brand:
+            self.assertNotEqual(self.brand[path], self.sources[path])  # source exporter stays independent
         self.assertEqual(metadata['goVersion'], 'go1.27.1')
         self.assertEqual(metadata['target'], 'windows/amd64')
         self.assertEqual(metadata['files'], {p: hashlib.sha256(b).hexdigest()
@@ -134,6 +142,11 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn('无编译产物', files['THIRD_PARTY_NOTICES.md'].decode())
         self.assertIn('yaml', files['THIRD_PARTY_NOTICES.md'].decode())
         self.assertIn('Apache', files['THIRD_PARTY_NOTICES.md'].decode())
+        notice = files['THIRD_PARTY_NOTICES.md'].decode()
+        for path in self.brand:
+            self.assertIn(path, notice)
+        self.assertIn('不能按根 MIT', notice)
+        self.assertNotIn('图标、启动器内嵌图片、overlay 图层和插件图标均', notice)
         second = self.case / 'repeat.zip'
         with mock.patch.object(packager, 'build_windows', self.fake_build):
             packager.package(ROOT, second)
@@ -247,7 +260,7 @@ class PackagingTest(unittest.TestCase):
         repo = self.case / 'repo'
         repo.mkdir()
         _, raw = exporter.read_sources(ROOT)
-        for name, content in raw.items():
+        for name, content in (raw | self.brand).items():
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
@@ -261,7 +274,9 @@ class PackagingTest(unittest.TestCase):
         revision = git('rev-parse', 'HEAD').decode().strip()
         original = (repo / 'cmd/openlive/main.go').read_bytes()
         (repo / 'cmd/openlive/main.go').write_bytes(b'dirty source')
-        git('add', 'cmd/openlive/main.go')
+        for path in self.brand:
+            (repo / path).write_bytes(b'dirty brand, not a Git HEAD input')
+        git('add', 'cmd/openlive/main.go', *self.brand)
         for name in ('launcher_settings.json', 'dafeiyu-vtuber/.env', 'cmd/openlive/private.go',
                      'build/OpenLiveGo.exe'):
             path = repo / name
@@ -277,6 +292,22 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual((repo / 'build/OpenLiveGo.exe').read_bytes(), b'private')
         with ZipFile(self.output) as archive:
             self.assertEqual(json.loads(archive.read('OpenLiveGo/SOURCE.json'))['sourceCommit'], revision)
+
+    def test_branding_is_pinned_to_revision_and_missing_or_symlink_blobs_fail_closed(self):
+        with mock.patch.object(packager.subprocess, 'check_output',
+                               wraps=subprocess.check_output) as git:
+            self.assertEqual(packager.read_branding(ROOT, self.revision), self.brand)
+        for call in git.call_args_list:
+            command = call.args[0]
+            self.assertIn('--no-replace-objects', command)
+            self.assertTrue(any(arg == self.revision or arg.startswith(self.revision + ':')
+                                for arg in command), command)
+        tree = b''.join(b'100644 blob ' + b'0' * 40 + b'\t' + p.encode() + b'\0'
+                        for p in self.brand)
+        for invalid in (b'', tree.replace(b'100644', b'120000', 1)):
+            with mock.patch.object(packager.subprocess, 'check_output', return_value=invalid), \
+                    self.assertRaisesRegex(ValueError, 'brand|Brand'):
+                packager.read_branding(ROOT, self.revision)
 
     def test_dependency_lock_changes_require_license_review(self):
         files = dict(self.sources)

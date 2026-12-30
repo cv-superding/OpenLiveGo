@@ -18,6 +18,8 @@ import export_go_source as exporter
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_NAME = 'OpenLiveGo-windows-amd64.zip'
+BRAND_ASSETS = ('app-icon.ico', 'app-icon.png', 'launcher_ui/mark.png',
+                'launcher_ui/studio-portrait.webp')
 STUB_IDS = ('break-reminder', 'chat-milestones', 'stream-welcome', 'hourly-chime',
             'keyword-checkin', 'game-ats', 'game-ets2', 'game-minecraft')
 STUB = b'# Metadata stub only. OpenLive implements this plugin in Go.\n'
@@ -51,7 +53,8 @@ Edge 联网语音是可选功能，需要另装 Python 3.10+ 和 edge-tts，并�
 游戏插件的 3 个 JSON fixtures 是“游戏样例”运行数据，不是开发测试。
 本包不包含桌宠程序、Python 宿主、LiveGo/OBS 程序或用户配置。
 个人设置、密钥、生成媒体及运行数据仅在使用后于本机产生，请勿随意转发。
-SOURCE.json 记录 Git 提交、净化源码归档摘要、构建目标、工具链和各发行文件摘要。
+窗口品牌与 EXE 图标保留来源提交原图；overlay 形象仍为独立净化示例，素材授权不能混同。
+SOURCE.json 记录 Git 提交、恢复品牌前的净化基线归档摘要、原品牌素材摘要、构建目标及发行文件摘要。
 授权范围及第三方许可见 THIRD_PARTY_NOTICES.md 与 licenses/，并非整包统一 MIT。
 '''
 
@@ -84,6 +87,20 @@ def read_export(archive):
         names = [i.filename.removeprefix('OpenLiveGo/') for i in entries]
         validate_paths(names)
         return {name: source.read(entry) for name, entry in zip(names, entries)}
+
+
+def read_branding(root, revision):
+    # Restore only these blobs from the exporter's pinned commit, never the worktree or a later HEAD.
+    if not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', revision):
+        raise ValueError('Branding requires a full Git commit ID')
+    def git(*args):
+        return subprocess.check_output(['git', '--no-replace-objects', *args], cwd=root)
+    tree = git('ls-tree', '-r', '-z', revision, '--', *BRAND_ASSETS)
+    entries = {name.decode('utf-8'): header.split()[:2]
+               for header, name in (entry.split(b'\t', 1) for entry in tree.split(b'\0') if entry)}
+    if set(entries) != set(BRAND_ASSETS) or any(value != [b'100644', b'blob'] for value in entries.values()):
+        raise ValueError('Missing or non-regular Git branding assets')
+    return {name: git('cat-file', 'blob', revision + ':' + name) for name in BRAND_ASSETS}
 
 
 def materialize(root, files):
@@ -224,8 +241,12 @@ def notices(licenses):
 本包含编译后的 OpenLiveGo.exe。项目自有代码使用根目录 LICENSE；这不是对整包的统一 MIT 授权。
 上游主播代码及保留的适配声明见 dafeiyu-vtuber/LICENSE 和 dafeiyu-vtuber/third_party/。
 内置插件自有代码各保留插件目录的 LICENSE。LiveGo 适配器按根 MIT 许可，不含 LiveGo 程序。
-图标、启动器内嵌图片、overlay 图层和插件图标均由净化导出器以项目自有 MIT 图形替换。
-不含原始桌宠/角色美术、Python 主播或 AGPL 平台采集器。
+保留项目原图标及启动器图片，依原有素材授权，不由项目 MIT 重新授权；不能按根 MIT 将这些素材统一授权。
+品牌原文件为 app-icon.ico、app-icon.png、launcher_ui/mark.png、launcher_ui/studio-portrait.webp，
+逐字节取自 SOURCE.json 记录的同一 Git 提交，不重画、不从工作区复制。
+原仓库素材声明明确：图标、立绘等不因在仓库或 EXE 中出现就获得再分发许可，需另行核实素材授权。
+overlay 图层和插件图标仍使用净化导出器的项目自有 MIT 示例图形，与上述品牌原图分开。
+不含原始桌宠资源、whale-maid/dsh-whale 角色美术包、Python 主播或 AGPL 平台采集器。
 
 链接依赖及许可原文（NOTICE 为独立保留的上游声明，不由根 MIT 替代）：
 - Go 标准库/运行时：BSD-3-Clause，见 licenses/Go-LICENSE。
@@ -261,6 +282,7 @@ def package(root, output):
         work = Path(temporary)
         revision, source_digest = exporter.export(root, work / 'source.zip')
         sources = read_export(work / 'source.zip')
+        sources.update(read_branding(root, revision))
         validate_locks(sources)
         files = select_runtime(sources)
         source = work / 'source'
@@ -277,6 +299,8 @@ def package(root, output):
                       'THIRD_PARTY_NOTICES.md': notices(licenses)})
         files['SOURCE.json'] = exporter.json_bytes({
             'formatVersion': 1, 'sourceCommit': revision, 'sourceExportSHA256': source_digest,
+            'sourceExportScope': 'sanitized-baseline-before-branding',
+            'brandAssets': {p: hashlib.sha256(sources[p]).hexdigest() for p in BRAND_ASSETS},
             'target': 'windows/amd64', 'goVersion': version, 'cgoEnabled': False,
             'buildFlags': ['-mod=readonly', '-trimpath', '-buildvcs=false', '-ldflags=-H windowsgui'],
             'files': {p: hashlib.sha256(b).hexdigest() for p, b in sorted(files.items())},
