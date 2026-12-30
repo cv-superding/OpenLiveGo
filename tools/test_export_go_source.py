@@ -34,6 +34,7 @@ class SourceSelectionTest(unittest.TestCase):
     def test_reads_only_selected_blobs_from_head(self):
         source = 'cmd/openlive/main.go'
         included = (source, 'internal/game/context.go', 'internal/game/context_test.go',
+                    'internal/live/game_diagnostics.go', 'internal/live/game_diagnostics_test.go',
                     'tools/windows/Build-Go.bat', 'legacy/desktop-pet/Pet-Go.bat')
         excluded = (
             'Build-Go.bat', 'OpenLive-Go.bat', 'tools/windows/private.bat',
@@ -203,6 +204,14 @@ class CandidateTest(unittest.TestCase):
                     ['git', '--no-replace-objects', 'show', f'HEAD:{path}'], cwd=ROOT))
                 if name == 'edge.go':
                     self.assertIn(b'//go:embed edge_bridge.py', self.files[path].splitlines())
+
+    def test_game_diagnostics_sources_match_head(self):
+        for name in ('game_diagnostics.go', 'game_diagnostics_test.go'):
+            path = 'internal/live/' + name
+            with self.subTest(path=path):
+                self.assertTrue(path in self.files, path)
+                self.assertEqual(self.files[path], subprocess.check_output(
+                    ['git', '--no-replace-objects', 'show', f'HEAD:{path}'], cwd=ROOT))
 
     def test_edge_runtime_requirements(self):
         readme = self.files['README.md'].decode()

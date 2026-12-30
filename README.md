@@ -28,7 +28,7 @@
 | 查看编码后的画面 | Windows x64 桌面版可启用 [LiveGo 本机中转](plugins/go/livego/README.md)，再到「OBS 预设」下载组件并启动。OBS 推到本机 RTMP 后，可用 HTTP-FLV 或 HLS 播放。中转只监听 `127.0.0.1`。 |
 | 试用游戏解说 | 启用 ETS2、ATS 或 Minecraft 插件，在「游戏」里选择 `demo` 或填写本机 HTTP JSON 地址。游戏数据只读。 |
 | 接收弹幕 | 通过 `-stdin` 输入 JSON 行，或使用 `-platform` 和 `-bridge` 连接已获授权的本机事件源。仅保存房间号不会建立连接。 |
-| 使用在线模型 | 在「设置」中配置模型，再按 [Go 版说明](docs/GO.md) 显式使用 `-dry-run`。**在线彩排可能产生 API 费用。** 请勿提交 `.env`、`launcher_settings.json` 或个人数据。 |
+| 使用在线模型 | 在「设置」中保存模型和语音配置，再到「游戏」单独确认「启动 AI 联动模式」；命令行也可按 [Go 版说明](docs/GO.md) 显式使用 `-dry-run`。**在线彩排可能产生 API 费用，启动 AI 不会自动开始场次或平台推流。** 请勿提交 `.env`、`launcher_settings.json` 或个人数据。 |
 
 Go 版可安装主程序构建时不存在的新 ID：人设、主题、启动预设直接读取包内数据，互动和游戏以 WASM 在宿主内嵌的 WASI 运行时执行，不需要重新编译 `OpenLiveGo.exe`。不执行市场 ZIP 中的 Python 脚本，也不加载 DLL/EXE。要使用 Python 插件请切回下方的 Python 版；切换前先停止正在运行的主播，两版共用本机启动器设置。
 

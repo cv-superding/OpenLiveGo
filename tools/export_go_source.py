@@ -21,7 +21,8 @@ GO_FILES = {
                         'launcher launcher_test layout layout_test persona persona_test preferences preferences_test '
                         'plugin_market plugin_market_test relay relay_test webview_windows window_other window_windows',
     'internal/game': 'context context_test game game_test',
-    'internal/live': 'context_test dynamic_plugins dynamic_plugins_test game game_test http live_test media_test '
+    'internal/live': 'context_test dynamic_plugins dynamic_plugins_test game game_diagnostics '
+                     'game_diagnostics_test game_test http live_test media_test '
                      'memory memory_test narrate narrate_test plugin_control plugin_games plugin_games_test '
                      'plugins plugins_test queue queue_test runtime_status_test server settings settings_test '
                      'socket source_test update worker',
@@ -294,7 +295,7 @@ README = r'''# OpenLiveGo · 大肥鱼直播助手
 - Windows x64 桌面版可在插件市场安装并启用 [LiveGo 本机中转](plugins/go/livego/README.md)，再进入「OBS 预设」单独下载和启动中转。
 - 其余 17 个内置插件也可在网页控制室管理，独立插件市场仓库采用 MIT 许可证。八个 `plugin.py` 只保留目录兼容所需的注释。互动和游戏逻辑由 Go 实现。游戏可用 `demo` 或带端口的本机 HTTP JSON 地址。
 - 输入房间号不会直接登录平台。可用 `-stdin` 输入 JSON 行，或通过 `-platform` 和 `-bridge` 连接本机的标准化事件源。用 `-help` 查看参数。
-- 桌面预览无需模型密钥。在线模型彩排需显式使用 `-dry-run`，可能产生费用。请勿提交 `.env`、`launcher_settings.json`、本机数据和个人素材。
+- 桌面预览无需模型密钥。在线模型彩排可在「游戏」页单独确认「启动 AI 联动模式」，或在命令行显式使用 `-dry-run`，可能产生模型/语音费用；不会自动开始场次、连接平台或推流。游戏页步骤见 [Go 使用说明](docs/GO.md)。请勿提交 `.env`、`launcher_settings.json`、本机数据和个人素材。
 
 ## 自检
 
