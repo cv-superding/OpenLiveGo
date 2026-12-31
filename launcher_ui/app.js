@@ -2524,7 +2524,18 @@ function ttsPreviewHtml() {
       <button type="button" class="ghost-btn" id="btnTtsPreview">试听</button>
     </div>
     <p class="ep-test ep-wide" id="ttsResult" hidden></p>
-    <p class="ep-tip ep-wide">${goDesktop ? '试听使用最新保存的设置，无需重启，最多 150 字。Edge 每次确认后才会把试听文本发送到微软。首页试音和本地预览保持离线。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
+    <p class="ep-tip ep-wide">${goDesktop ? '概览和设置页都按最新保存的音色和语速试听，无需重启。试听文本最多 150 字。使用 Edge 时，每次确认后才会将文本发送到微软。本地预览仍使用离线语音。' : '试听使用当前已生效的语音配置；改了 .env 后需要重启主播程序。'}</p>`;
+}
+
+function voicePreviewWarning(provider, text) {
+  if (provider === 'elevenlabs') return 'ElevenLabs 按用量计费，桌面版仅保存配置，不提供试听。';
+  if (!['windows', 'tone', 'edge'].includes(provider)) return '请选择支持的语音引擎并保存。';
+  if ([...text].length > 150) return '试听内容最多 150 字。';
+  return '';
+}
+
+function confirmVoicePreview(provider, text) {
+  return provider !== 'edge' || window.confirm(`Edge 会将${text ? '本次试听文本' : '默认问候文本'}发送到微软在线语音服务。确定发送并试听？`) === true;
 }
 
 function bindTtsPreview() {
@@ -2546,10 +2557,9 @@ function bindTtsPreview() {
         ['EDGE_TTS_VOICE', 'EDGE_TTS_RATE'].some(key => $(`set-env-${key}`)?.value !== envOriginal[key]))) {
       return warn('语音设置有改动，请先保存或重新读取后再试听。');
     }
-    if (provider === 'elevenlabs') return warn('ElevenLabs 按用量计费，桌面版仅保存配置，不提供试听。');
-    if (!['windows', 'tone', 'edge'].includes(provider)) return warn('请选择支持的语音引擎并保存。');
-    if ([...text].length > 150) return warn('试听内容最多 150 字。');
-    if (provider === 'edge' && !window.confirm(`Edge 会将${text ? '本次试听文本' : '默认问候文本'}发送到微软在线语音服务。确定发送并试听？`)) return;
+    const warning = voicePreviewWarning(provider, text);
+    if (warning) return warn(warning);
+    if (!confirmVoicePreview(provider, text)) return;
     return previewVoice(btn, out, () => api.tts_preview(text, provider));
   });
 }
@@ -2566,7 +2576,7 @@ function stopVoicePreview() {
 }
 
 // 首页只在按钮内展示进度，不能占用试播启动失败的反馈行。
-async function checkOfflineVoice() {
+async function previewSavedVoice() {
   const btn = $('btnVoiceCheck');
   if (!api || btn.disabled) return;
   stopVoicePreview();
@@ -2574,7 +2584,7 @@ async function checkOfflineVoice() {
   const caption = btn.querySelector('span');
   const label = caption.textContent;
   btn.disabled = true;
-  caption.textContent = '合成中…';
+  caption.textContent = '读取中…';
   clearVoiceCheck = () => { btn.disabled = false; caption.textContent = label; };
   function finish(message) {
     if (request !== voiceRequest) return;
@@ -2585,11 +2595,20 @@ async function checkOfflineVoice() {
     status.tabIndex = 0;
     clearVoiceCheck = () => { status.textContent = ''; status.removeAttribute('tabindex'); };
   }
-  const failed = () => finish('离线试音失败，请检查本机的语音包和音频输出。');
+  const failed = () => finish('试听失败，请检查语音设置和音频输出。');
   try {
-    const r = await api.tts_check();
+    const saved = await api.get_tts_provider();
     if (request !== voiceRequest) return;
-    if (!r?.ok || !r.audioUrl) return finish(r?.message || '离线试音合成失败。');
+    if (saved?.ok !== true) return finish(saved?.message || '无法读取已保存的语音引擎。');
+    const {provider} = saved;
+    const warning = voicePreviewWarning(provider, '');
+    if (warning) return finish(warning);
+    if (!confirmVoicePreview(provider, '')) return finish();
+    if (request !== voiceRequest) return;
+    caption.textContent = '合成中…';
+    const r = await api.tts_preview('', provider);
+    if (request !== voiceRequest) return;
+    if (!r?.ok || !r.audioUrl) return finish(r?.message || '试听合成失败。');
     const audio = new Audio(r.audioUrl);
     previewAudio = audio;
     audio.addEventListener('ended', () => finish());
@@ -2630,7 +2649,7 @@ async function previewVoice(btn, out, synthesize) {
   } catch (err) {
     if (request !== voiceRequest) { out.hidden = true; return; }
     out.dataset.tone = 'bad';
-    out.textContent = goDesktop ? '语音试听失败，请检查本机的语音包和音频输出。' : String(err);
+    out.textContent = goDesktop ? '试听失败，请检查语音设置和音频输出。' : String(err);
   } finally {
     btn.disabled = false;
     caption.textContent = label;
@@ -3008,7 +3027,7 @@ function ttsGroupHtml(fields) {
     provider ? fieldHtml(provider, 'env') : '',
     ...common.map((f) => fieldHtml(f, 'env')),
     group('edge', 'Edge TTS', edge, '微软在线神经语音；需 Python 和网络，不用系统语音'),
-    group('elevenlabs', 'ElevenLabs', eleven, '音色更自然，按字符计费'),
+    group('elevenlabs', 'ElevenLabs', eleven, goDesktop ? '按用量计费，桌面版仅保存配置，不提供试听' : '音色更自然，按字符计费'),
     ttsPreviewHtml(),
   ].join('');
 }
@@ -5802,7 +5821,7 @@ function bindDesktopPrep() {
   bindPreviewMotion();
   $('previewActions').prepend($('btnPrimary'));
   $('btnPrimary').disabled = true;
-  $('btnVoiceCheck').addEventListener('click', checkOfflineVoice);
+  $('btnVoiceCheck').addEventListener('click', previewSavedVoice);
   $('btnGuideSaveKey').className = 'btn btn-primary';
   for (const id of ['envGuideBadge', 'btnGuideSkip', 'envNext', 'setupStepper', 'healthFoot']) $(id).hidden = true;
   for (const node of document.querySelectorAll('#envSectionGuide > .health-strip, .env-guide-foot, .guide-panels')) node.hidden = true;

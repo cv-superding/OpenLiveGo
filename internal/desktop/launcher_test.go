@@ -90,19 +90,34 @@ func TestTTSPreviewRejectsStaleHostSettings(t *testing.T) {
 			t.Errorf("%s: want %s, got %v, calls %v", method, want, out, calls)
 		}
 	}
+	checkProvider := func(want string) {
+		t.Helper()
+		calls = nil
+		out := invoke(t, app, "get_tts_provider")
+		if len(calls) != 0 || len(out) != 2 || out["ok"] != true || out["provider"] != want {
+			t.Errorf("want only saved provider %q without synthesis, got %v, calls %v", want, out, calls)
+		}
+	}
+	checkProvider("windows")
 	check("windows:你好，欢迎来到 OpenLive！", "tts_preview", "", "windows")
 	for _, provider := range []string{"elevenlabs", "edge"} {
 		prefCall(t, root, "save_env_config", true, map[string]string{"TTS_PROVIDER": provider})
+		checkProvider(provider)
 		check("", "tts_preview", "合成测试文本")
+		check("", "tts_preview", "", "windows") // provider changed after lookup
 	}
 	prefCall(t, root, "save_env_config", true, map[string]string{"EDGE_TTS_VOICE": "zh-CN-XiaoyiNeural", "EDGE_TTS_RATE": "+7%"})
+	checkProvider("edge")
+	check("edge:zh-CN-XiaoyiNeural:+7%:你好，欢迎来到 OpenLive！", "tts_preview", "", "edge")
 	check("windows:你好，欢迎来到 OpenLive！", "tts_check")
 	check("", "tts_check", "自定义文本")
 	check("", "tts_preview", "文本", "windows")
 	check("edge:zh-CN-XiaoyiNeural:+7%:文本", "tts_preview", "文本", "edge")
 	prefCall(t, root, "save_env_config", true, map[string]string{"TTS_PROVIDER": "tone"})
 	app.host.cfg.Env["TTS_PROVIDER"] = "edge"
-	check("", "tts_preview", "文本", "edge")
+	check("", "tts_preview", "", "edge")
+	checkProvider("tone")
+	check("tone:你好，欢迎来到 OpenLive！", "tts_preview", "", "tone")
 	check("tone:文本", "tts_preview", "文本", "tone")
 }
 
@@ -125,16 +140,29 @@ func TestTTSPreviewFailsClosed(t *testing.T) {
 			t.Errorf("expected safe rejection for %v, got %v", args, out)
 		}
 	}
+	rejectLookup := func(args ...any) {
+		t.Helper()
+		out := invoke(t, app, "get_tts_provider", args...)
+		msg, _ := out["message"].(string)
+		if out["ok"] != false || len(out) != 2 || msg == "" || strings.Contains(msg, root) || strings.Contains(msg, "PRIVATE") {
+			t.Errorf("expected safe provider lookup failure, got %v", out)
+		}
+	}
+	rejectLookup()
 	reject("文本", "windows") // missing config.yaml
 	prefPut(t, dir, "config.yaml", "{}")
+	prefPut(t, dir, ".env", "TTS_PROVIDER=PRIVATE")
+	rejectLookup()
 	for _, provider := range []string{"PRIVATE", "elevenlabs"} {
 		prefPut(t, dir, ".env", "TTS_PROVIDER="+provider+"\nELEVENLABS_API_KEY=PRIVATE\nELEVENLABS_VOICE_ID=abc")
 		reject("文本", strings.ToLower(provider))
 		reject("文本", "windows")
 	}
 	prefPut(t, dir, ".env", "TTS_PROVIDER=edge\nOTHER=\"unfinished")
+	rejectLookup()
 	reject("文本", "edge")
 	prefPut(t, dir, ".env", "TTS_PROVIDER=edge")
+	rejectLookup("windows")
 	reject()
 	reject(nil, "edge")
 	reject("文本", true)

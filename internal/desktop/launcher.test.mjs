@@ -609,7 +609,8 @@ test('without visibility support the overview keeps the static artwork and no mo
 function homeVoice() {
   const {window, run, control, calls} = desktop();
   const btn = control('btnVoiceCheck');
-  const label = {textContent: '离线试音'};
+  const html = script('../../launcher_ui/index.html');
+  const label = {textContent: html.match(/id="btnVoiceCheck"[^>]*>[^]*?<span>([^<]+)<\/span>/)[1]};
   const host = control('previewFeedback');
   host.hidden = true;
   btn.querySelector = () => label;
@@ -624,29 +625,107 @@ function homeVoice() {
     for (const id of ['guideLlmBaseUrl', 'guideDeepseekKey', 'guideLlmModel', 'guideDouyinRoom']) $(id).before = () => {};
     bindDesktopPrep()`);
   const click = () => btn.dispatchEvent({type: 'click'});
-  const reply = (index, result = {ok: true, audioUrl: 'data:audio/wav;base64,'}) =>
+  const reply = async (result = {ok: true, audioUrl: 'data:audio/wav;base64,'}, index = calls.length - 1) => {
     window.dispatchEvent({type: 'message', data: JSON.stringify({id: calls[index].id, result})});
+    await settle();
+  };
   return {btn, label, host, error: control('voiceCheckStatus'), calls, run, click, reply, players, window};
 }
 
-test('home voice progress stays in the button until playback ends, with one offline request', async () => {
-  const {btn, label, host, error, calls, click, reply, players} = homeVoice();
+test('home voice reads the saved engine on every click and only sends the greeting after explicit Edge consent', async () => {
+  const {btn, label, error, calls, click, reply, players, window, run} = homeVoice();
+  run(`envOriginal = {TTS_PROVIDER: 'windows'}; $('ttsText').value = '设置页草稿'`);
+  const prompts = [];
+  window.confirm = message => { prompts.push(message); return prompts.length === 2; };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const before = calls.length;
+    click();
+    click(); // disabled while loading
+    assert.deepEqual(calls.slice(before).map(c => [c.method, c.args]), [['get_tts_provider', []]]);
+    assert.equal(prompts.length, attempt - 1);
+    await reply({ok: true, provider: 'edge'});
+    assert.equal(prompts.length, attempt);
+    assert.match(prompts.at(-1), /Edge.*默认问候.*发送.*微软/);
+    if (attempt === 2) {
+      assert.deepEqual(calls.slice(before + 1).map(c => [c.method, c.args]), [['tts_preview', ['', 'edge']]]);
+      await reply({ok: true, audioUrl: 'data:audio/mpeg;base64,'});
+      players[0].dispatchEvent(new Event('ended'));
+    } else {
+      assert.equal(calls.length, before + 1);
+    }
+    assert.equal(btn.disabled, false);
+    assert.equal(label.textContent, '试听音色');
+    assert.equal(error.textContent, '');
+  }
+  assert.equal(players.length, 1);
+});
+
+test('an engine change rejects the same Edge greeting as settings, without fallback or stuck progress', async () => {
+  const settings = voiceSettings('edge');
+  settings.control('ttsText').value = '';
+  settings.window.confirm = () => true;
+  await settings.btn.click();
+  const {btn, label, error, calls, click, reply, players, window} = homeVoice();
+  window.confirm = () => true;
   click();
-  assert.equal(btn.disabled, true);
-  assert.match(label.textContent, /合成/);
-  assert.equal(host.hidden, true);
-  assert.equal(error.textContent, '');
-  reply(0);
-  await settle();
-  assert.match(label.textContent, /播放/);
-  assert.equal(btn.disabled, true);
-  assert.equal(host.hidden, true);
-  players[0].dispatchEvent(new Event('ended'));
-  assert.equal(label.textContent, '离线试音');
+  await reply({ok: true, provider: 'edge'});
+  await reply({ok: false, message: '语音引擎与已保存的设置不一致'});
+  assert.deepEqual(calls.map(c => c.method), ['get_tts_provider', 'tts_preview']);
+  assert.deepEqual(calls[1].args, Array.from(settings.window.sent[0]));
+  assert.match(error.textContent, /不一致/);
+  assert.equal(players.length, 0);
   assert.equal(btn.disabled, false);
-  assert.equal(error.textContent, '');
-  assert.equal(host.hidden, true);
-  assert.deepEqual(calls.map(c => [c.method, c.args]), [['tts_check', []]]);
+  assert.equal(label.textContent, '试听音色');
+});
+
+test('home voice follows saved offline engines without prompts and keeps progress in the button', async () => {
+  const {btn, label, host, error, calls, click, reply, players, window} = homeVoice();
+  let prompts = 0;
+  window.confirm = () => { prompts++; return true; };
+  for (const provider of ['windows', 'tone']) {
+    const before = calls.length;
+    click();
+    assert.equal(btn.disabled, true);
+    assert.equal(host.hidden, true);
+    assert.equal(error.textContent, '');
+    await reply({ok: true, provider});
+    assert.deepEqual(calls.slice(before).map(c => [c.method, c.args]), [
+      ['get_tts_provider', []], ['tts_preview', ['', provider]],
+    ]);
+    assert.match(label.textContent, /合成/);
+    await reply();
+    assert.match(label.textContent, /播放/);
+    assert.equal(btn.disabled, true);
+    assert.equal(host.hidden, true);
+    players.at(-1).dispatchEvent(new Event('ended'));
+    assert.equal(label.textContent, '试听音色');
+    assert.equal(btn.disabled, false);
+    assert.equal(error.textContent, '');
+    assert.equal(host.hidden, true);
+  }
+  assert.equal(prompts, 0);
+});
+
+test('home voice never synthesizes paid, unknown or unreadable settings and allows retry', async () => {
+  const {btn, label, error, calls, click, reply, players, window} = homeVoice();
+  let prompts = 0;
+  window.confirm = () => { prompts++; return true; };
+  for (const result of [{ok: true, provider: 'elevenlabs'}, {ok: true, provider: 'other'},
+    {ok: true}, {ok: false, provider: 'edge'}]) {
+    click();
+    await reply(result);
+    assert.equal(btn.disabled, false);
+    assert.equal(label.textContent, '试听音色');
+    assert.match(error.textContent, result.provider === 'elevenlabs' ? /ElevenLabs/ : /引擎|读取/);
+  }
+  assert.deepEqual(calls.map(c => c.method), Array(4).fill('get_tts_provider'));
+  assert.equal(prompts, 0);
+  assert.equal(players.length, 0);
+  window.chrome.webview.postMessage = () => { throw new Error('bridge unavailable'); };
+  await click();
+  assert.equal(btn.disabled, false);
+  assert.equal(label.textContent, '试听音色');
+  assert.match(error.textContent, /失败|读取/);
 });
 
 test('voice failures keep the original host error intact and allow a retry', async () => {
@@ -655,50 +734,70 @@ test('voice failures keep the original host error intact and allow a retry', asy
   host.textContent = '端口已占用';
   const message = '无法试听：<本机语音> ' + '长错误详情'.repeat(80);
   click();
-  reply(0, {ok: false, message});
-  await settle();
+  await reply({ok: true, provider: 'windows'});
+  await reply({ok: false, message});
   assert.equal(host.textContent, '端口已占用');
   assert.equal(error.textContent, message);
   assert.equal(btn.disabled, false);
   click();
   assert.equal(error.textContent, '');
-  reply(1);
-  await settle();
+  await reply({ok: true, provider: 'windows'});
+  await reply();
   players[0].dispatchEvent(new Event('error'));
   assert.match(error.textContent, /失败/);
   assert.equal(btn.disabled, false);
   window.Audio.prototype.play = () => Promise.reject(new Error('no output'));
   click();
-  reply(2);
-  await settle();
+  await reply({ok: true, provider: 'windows'});
+  await reply();
   assert.match(error.textContent, /失败/);
   assert.equal(btn.disabled, false);
   assert.equal(host.hidden, false);
   assert.equal(host.textContent, '端口已占用');
 });
 
-test('leaving the overview resets pending voice immediately and stale replies and audio cannot change a retry', async () => {
-  const {btn, label, error, click, reply, players, run} = homeVoice();
+test('leaving the overview during lookup or confirmation cannot send a greeting', async () => {
+  const {btn, label, error, click, reply, run, calls, window} = homeVoice();
+  let prompts = 0;
+  window.confirm = () => { prompts++; run(`loadSettings = () => {}; switchTab('settings')`); return true; };
   click();
   run(`switchEnvSection('log')`);
   assert.equal(btn.disabled, false);
-  assert.equal(label.textContent, '离线试音');
+  assert.equal(label.textContent, '试听音色');
   run(`switchEnvSection('guide')`);
   click();
-  reply(0);
-  await settle();
+  await reply({ok: true, provider: 'edge'}, 0);
+  assert.equal(prompts, 0);
+  assert.equal(btn.disabled, true);
+  await reply({ok: true, provider: 'edge'});
+  assert.equal(prompts, 1);
+  assert.deepEqual(calls.map(c => c.method), ['get_tts_provider', 'get_tts_provider']);
+  assert.equal(btn.disabled, false);
+  assert.equal(error.textContent, '');
+});
+
+test('leaving the overview resets pending voice immediately and stale replies and audio cannot change a retry', async () => {
+  const {btn, label, error, click, reply, players, run} = homeVoice();
+  click();
+  await reply({ok: true, provider: 'tone'});
+  run(`switchEnvSection('log')`);
+  assert.equal(btn.disabled, false);
+  assert.equal(label.textContent, '试听音色');
+  run(`switchEnvSection('guide')`);
+  click();
+  await reply({ok: true, provider: 'windows'});
+  await reply(undefined, 1);
   assert.equal(players.length, 0);
   assert.equal(btn.disabled, true);
   assert.match(label.textContent, /合成/);
-  reply(1);
-  await settle();
+  await reply();
   run(`loadSettings = () => {}; switchTab('settings')`);
   assert.equal(players[0].paused, true);
   assert.equal(btn.disabled, false);
   run(`switchTab('env')`);
   click();
-  reply(2);
-  await settle();
+  await reply({ok: true, provider: 'windows'});
+  await reply();
   players[0].dispatchEvent(new Event('ended'));
   players[0].dispatchEvent(new Event('error'));
   assert.equal(btn.disabled, true);
@@ -707,7 +806,7 @@ test('leaving the overview resets pending voice immediately and stale replies an
   run(`loadPaths = () => {}; switchEnvSection('paths')`);
   assert.equal(players[1].paused, true);
   assert.equal(btn.disabled, false);
-  assert.equal(label.textContent, '离线试音');
+  assert.equal(label.textContent, '试听音色');
 });
 
 test('environment section changes do not cancel the settings player', async () => {

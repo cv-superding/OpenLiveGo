@@ -104,10 +104,24 @@ func previewResult(audio speech.Audio, err error) map[string]any {
 	return map[string]any{"ok": true, "audioUrl": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(audio.Data)}
 }
 
+// Read again at synthesis time: a save can happen while the user confirms Edge.
+func (l *Launcher) savedPreviewEnv() (prefEnv, map[string]any) {
+	// The editor rejects linked or malformed settings that config.Load may accept.
+	const unreadable = "无法读取已保存的语音设置，请检查配置后重试"
+	if preferencesCall(l.root, "get_env_form", nil)["ok"] != true {
+		return nil, failure(unreadable)
+	}
+	cfg, err := config.Load(l.root, l.custom, l.port)
+	if err != nil {
+		return nil, failure(unreadable)
+	}
+	return cfg.Env, nil
+}
+
 func (l *Launcher) previewVoice(ctx context.Context, args []json.RawMessage) map[string]any {
 	var input *string // Only an explicit empty string requests the greeting, not JSON null.
 	if len(args) != 2 || !utf8.Valid(args[0]) || json.Unmarshal(args[0], &input) != nil || input == nil || strings.ContainsRune(*input, 0) {
-		return failure("试听参数不正确，请从设置页重新发起")
+		return failure("试听参数不正确，请重新发起试听")
 	}
 	text := *input
 	if text == "" {
@@ -116,16 +130,11 @@ func (l *Launcher) previewVoice(ctx context.Context, args []json.RawMessage) map
 	if utf8.RuneCountInString(text) > 150 {
 		return failure("试听内容最多 150 字")
 	}
-	// The editor rejects linked or malformed settings that config.Load may accept.
-	// Never use the running host's snapshot or let the UI override the saved engine.
-	if preferencesCall(l.root, "get_env_form", nil)["ok"] != true {
-		return failure("无法读取已保存的语音设置，请检查配置后重试")
+	env, rejected := l.savedPreviewEnv()
+	if rejected != nil {
+		return rejected
 	}
-	cfg, err := config.Load(l.root, l.custom, l.port)
-	if err != nil {
-		return failure("无法读取已保存的语音设置，请检查配置后重试")
-	}
-	saved := prefEnv(cfg.Env).provider()
+	saved := env.provider()
 	if saved != arg(args, 1) {
 		return failure("语音引擎与已保存的设置不一致，请保存或重新读取后再试听")
 	}
@@ -133,9 +142,9 @@ func (l *Launcher) previewVoice(ctx context.Context, args []json.RawMessage) map
 	case "windows":
 		return previewResult(l.previewSAPI(ctx, text, 30))
 	case "tone":
-		return previewResult(l.previewSpeech(ctx, nil, cfg.Env, text, true, 30))
+		return previewResult(l.previewSpeech(ctx, nil, env, text, true, 30))
 	case "edge":
-		return previewResult(l.previewSpeech(ctx, nil, cfg.Env, text, false, 30))
+		return previewResult(l.previewSpeech(ctx, nil, env, text, false, 30))
 	default:
 		return failure("桌面版不支持试听该语音引擎，未发送文本")
 	}
@@ -397,7 +406,20 @@ func (l *Launcher) Call(ctx context.Context, method string, args []json.RawMessa
 			return failure("无法打开预览")
 		}
 		return success("已打开形象预览")
-	case "tts_check":
+	case "get_tts_provider":
+		if len(args) != 0 {
+			return failure("读取语音引擎无需参数")
+		}
+		env, rejected := l.savedPreviewEnv()
+		if rejected != nil {
+			return rejected
+		}
+		provider := env.provider()
+		if !prefValid("TTS_PROVIDER", provider) {
+			return failure("请选择支持的语音引擎并保存")
+		}
+		return map[string]any{"ok": true, "provider": provider}
+	case "tts_check": // Legacy callers never confirm online synthesis. Keep SAPI only.
 		if len(args) != 0 {
 			return failure("本机语音测试无需参数")
 		}

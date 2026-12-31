@@ -93,7 +93,7 @@ func preferencesCall(root string, method string, args []json.RawMessage) map[str
 	result["message"] = "配置已保存，重启主播程序后生效"
 	for key := range updates {
 		if key == "TTS_PROVIDER" || strings.HasPrefix(key, "EDGE_TTS_") || strings.HasPrefix(key, "ELEVENLABS_") {
-			result["message"] = "配置已保存，设置页试听无需重启，本地预览仍使用离线语音"
+			result["message"] = "配置已保存，概览和设置页试听无需重启，本地预览仍使用离线语音"
 			if env.provider() == "elevenlabs" {
 				result["message"] = "配置已保存，桌面版不提供 ElevenLabs 试听，本地预览仍使用离线语音"
 			}
